@@ -3,12 +3,41 @@ name: Build iOS TrollStore IPA
 on:
   workflow_dispatch:
   push:
-    branches: [release/trollstore-1.140.11]
+    branches: [release/trollstore-1.140.12]
 
 permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Analyze and test Flutter
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read Flutter version from .mise.toml
+        id: mise
+        run: grep '^flutter = ' .mise.toml | tr -d ' "' >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: ${{ steps.mise.outputs.flutter }}
+          cache: true
+
+      - name: Install dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+
+      - name: Analyze Flutter app
+        working-directory: apps/mobile
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test Flutter app
+        working-directory: apps/mobile
+        run: flutter test --no-pub
+
   build:
     name: Build unsigned IPA
     runs-on: macos-26
@@ -32,13 +61,9 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
-      - name: Analyze Flutter app
+      - name: Test settings on macOS
         working-directory: apps/mobile
-        run: flutter analyze --no-fatal-infos
-
-      - name: Test Flutter app
-        working-directory: apps/mobile
-        run: flutter test
+        run: flutter test --no-pub test/settings_usage_visibility_test.dart
 
       - name: Build unsigned iOS app
         working-directory: apps/mobile
@@ -95,9 +120,9 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish TrollStore 1.140.11
+    name: Publish TrollStore 1.140.12
     if: github.event_name == 'push'
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -127,18 +152,18 @@ jobs:
               app = plistlib.loads(ipa.read("Payload/Runner.app/Info.plist"))
           expected = {
               "CFBundleIdentifier": "com.zwthys.ccpocket",
-              "CFBundleShortVersionString": "1.140.11",
-              "CFBundleVersion": "274",
+              "CFBundleShortVersionString": "1.140.12",
+              "CFBundleVersion": "275",
           }
           for key, value in expected.items():
               if app.get(key) != value:
                   raise SystemExit(f"{key}: expected {value}, received {app.get(key)}")
           PY
           sha256sum "$IPA" > "$IPA.sha256"
-          awk '/^## \[1\.140\.11\+274 / {notes=1; next} /^## / && notes {exit} notes' \
+          awk '/^## \[1\.140\.12\+275 / {notes=1; next} /^## / && notes {exit} notes' \
             CHANGELOG.md > "$RUNNER_TEMP/trollstore-notes.md"
           test -s "$RUNNER_TEMP/trollstore-notes.md"
-          gh release create 'trollstore/v1.140.11+274' "$IPA" "$IPA.sha256" \
+          gh release create 'trollstore/v1.140.12+275' "$IPA" "$IPA.sha256" \
             --target "$GITHUB_SHA" \
-            --title 'CC Pocket 1.140.11 (274) · TrollStore' \
+            --title 'CC Pocket 1.140.12 (275) · TrollStore' \
             --notes-file "$RUNNER_TEMP/trollstore-notes.md"

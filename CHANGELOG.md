@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-## [1.140.11+274 · TrollStore] - 2026-11-28
+## [1.140.12+275 · TrollStore] - 2026-11-28
+
+### Changed
+
+- Softened the selected colors for the agent and indentation controls in Settings. Light mode uses a pale gray-blue background and muted blue-gray text.
+
+## [1.140.11+274 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.11%2B274) - 2026-11-28
 
 ### Changed
 
