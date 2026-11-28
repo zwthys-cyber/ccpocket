@@ -976,16 +976,11 @@ void main() {
       await tester.pumpAndSettle();
 
       final l = AppLocalizations.of(tester.element(find.byType(Scaffold)));
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('enabled_agents_selector')),
-        180,
-      );
+      final agentSelector = find.byKey(const ValueKey('enabled_agents_selector'));
+      await tester.scrollUntilVisible(agentSelector, 180);
       await tester.pumpAndSettle();
 
-      expect(
-        find.byKey(const ValueKey('enabled_agents_selector')),
-        findsOneWidget,
-      );
+      expect(agentSelector, findsOneWidget);
       expect(find.text(l.settingsNewSessionTabs), findsOneWidget);
       expect(find.text(l.showHiddenDirectories), findsOneWidget);
       expect(
@@ -995,6 +990,29 @@ void main() {
       expect(find.text(l.autoRenameCodexSessions), findsOneWidget);
       expect(find.text(l.showExtendedCodexEfforts), findsOneWidget);
       expect(find.text(l.autoRenameClaudeSessions), findsOneWidget);
+
+      final agentStyle = tester
+          .widget<SegmentedButton<EnabledAgentsMode>>(agentSelector)
+          .style!;
+      final indentSelector = find.byKey(const ValueKey('indent_size_selector'));
+      await tester.scrollUntilVisible(indentSelector, 180);
+      final indentStyle = tester
+          .widget<SegmentedButton<int>>(indentSelector)
+          .style!;
+      const selected = {WidgetState.selected};
+      for (final style in [agentStyle, indentStyle]) {
+        expect(
+          style.backgroundColor!.resolve(selected),
+          const Color(0xFFE4EBF2),
+        );
+        expect(
+          style.foregroundColor!.resolve(selected),
+          const Color(0xFF455B73),
+        );
+        expect(style.textStyle!.resolve(selected)?.fontWeight, FontWeight.w600);
+        expect(style.textStyle!.resolve({})?.fontWeight, FontWeight.w500);
+      }
+      expect(indentStyle.visualDensity, VisualDensity.compact);
 
       await settingsCubit.close();
       await machineManagerCubit.close();
