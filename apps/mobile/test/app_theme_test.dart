@@ -6,6 +6,22 @@ import 'package:ccpocket/theme/app_theme.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('Mist Blue applies to surfaces and chat in both brightness modes', () {
+    final light = AppTheme.lightTheme;
+    final dark = AppTheme.darkTheme;
+
+    expect(light.scaffoldBackgroundColor, const Color(0xFFF4F7FB));
+    expect(light.cardTheme.color, Colors.white);
+    expect(dark.scaffoldBackgroundColor, const Color(0xFF0C1424));
+    expect(dark.cardTheme.color, const Color(0xFF151F2E));
+    for (final theme in [light, dark]) {
+      final colors = theme.extension<AppColors>()!;
+      expect(colors.userBubble, theme.colorScheme.primary);
+      expect(colors.userBubbleText, theme.colorScheme.onPrimary);
+      expect(colors.permissionBubble, colors.warningBubble);
+    }
+  });
+
   test('keeps action and status text readable in both themes', () {
     for (final theme in [AppTheme.lightTheme, AppTheme.darkTheme]) {
       final scheme = theme.colorScheme;
