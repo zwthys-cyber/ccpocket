@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Replaced the saturated blue accent across the app with muted blue-gray in light and dark mode.
 - Applied softer selected colors to segmented controls throughout the app.
 
+### Fixed
+
+- Avoided duplicate minute labels in chat and stopped showing standalone timestamps for tool or completion rows.
+- Aligned the completed-turn badge to the trailing edge of the message list.
+
 ## [1.140.12+275 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.12%2B275) - 2026-11-28
 
 ### Changed

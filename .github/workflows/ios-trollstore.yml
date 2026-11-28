@@ -61,9 +61,14 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
-      - name: Test theme and settings on macOS
+      - name: Test theme, settings and chat on macOS
         working-directory: apps/mobile
-        run: flutter test --no-pub test/app_theme_test.dart test/settings_usage_visibility_test.dart
+        run: >
+          flutter test --no-pub
+          test/app_theme_test.dart
+          test/settings_usage_visibility_test.dart
+          test/chat_message_list_fork_test.dart
+          test/chat_screen/final_result_fallback_test.dart
 
       - name: Build unsigned iOS app
         working-directory: apps/mobile
