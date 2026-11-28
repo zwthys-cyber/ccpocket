@@ -352,6 +352,9 @@ class ChatMessageHandler {
         // per-session chat transcript.
         return const ChatStateUpdate();
       case ErrorMessage(:final message, :final errorCode):
+        if (_isCodexStartupFeatureWarning(msg)) {
+          return const ChatStateUpdate();
+        }
         // Directory probes and listing failures belong to the file browser.
         if (msg.requestId?.startsWith('browser-directory-') ?? false) {
           return const ChatStateUpdate();
@@ -382,6 +385,17 @@ class ChatMessageHandler {
         return ChatStateUpdate(entriesToAdd: [ServerChatEntry(msg)]);
     }
   }
+
+  static final _codexStartupFeatureWarning = RegExp(
+    r'^Under-development features enabled: default_mode_request_user_input\.'
+    r'\s+Under-development features are incomplete and may behave unpredictably\.'
+    r'(?:\s+To suppress this warning, set `suppress_unstable_features_warning = true`'
+    r'\s+in [^\r\n]*config\.toml\.)?$',
+  );
+
+  static bool _isCodexStartupFeatureWarning(ErrorMessage message) =>
+      message.errorCode == 'codex_warning' &&
+      _codexStartupFeatureWarning.hasMatch(message.message.trim());
 
   /// Decide whether to suppress or show a hint for a message type the Bridge
   /// does not support.
@@ -655,6 +669,8 @@ class ChatMessageHandler {
       } else if (m is InputAckMessage || m is InputRejectedMessage) {
         // Runtime cache may contain transient acknowledgements. They should
         // not become visible history entries during cache restoration.
+        continue;
+      } else if (m is ErrorMessage && _isCodexStartupFeatureWarning(m)) {
         continue;
       } else if (m is UserInputMessage) {
         // Skip synthetic and meta messages

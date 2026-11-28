@@ -595,6 +595,54 @@ void main() {
   });
 
   group('History handling — pending state restoration', () {
+    test('hides only the known single-feature Codex startup warning', () {
+      const caveat =
+          'Under-development features are incomplete and may behave unpredictably.';
+      const startup = ErrorMessage(
+        message:
+            'Under-development features enabled: default_mode_request_user_input.\n'
+            '$caveat',
+        errorCode: 'codex_warning',
+      );
+      const multiFeature = ErrorMessage(
+        message:
+            'Under-development features enabled: default_mode_request_user_input, another_feature. '
+            '$caveat',
+        errorCode: 'codex_warning',
+      );
+      const permissionError = ErrorMessage(
+        message: 'Unable to read the project directory',
+        errorCode: 'codex_warning',
+      );
+
+      expect(
+        handler.handle(startup, isBackground: false).entriesToAdd,
+        isEmpty,
+      );
+      for (final warning in [multiFeature, permissionError]) {
+        expect(handler.handle(warning, isBackground: false).entriesToAdd, [
+          isA<ServerChatEntry>().having(
+            (entry) => entry.message,
+            'message',
+            warning,
+          ),
+        ]);
+      }
+
+      final history = handler.handle(
+        const HistoryMessage(
+          messages: [startup, multiFeature, permissionError],
+        ),
+        isBackground: false,
+      );
+      expect(
+        history.entriesToAdd.whereType<ServerChatEntry>().map(
+          (entry) => entry.message,
+        ),
+        [multiFeature, permissionError],
+      );
+    });
+
     test('restores startup metadata and keeps warnings visible in history', () {
       const codexInit = SystemMessage(
         subtype: 'init',

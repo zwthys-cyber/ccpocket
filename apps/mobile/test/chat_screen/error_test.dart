@@ -20,7 +20,7 @@ void main() {
 
   group('Error display', () {
     testWidgets(
-      'Codex startup shows the model in the header and the warning in chat',
+      'Codex startup keeps the header and hides the known feature warning',
       (tester) async {
         await tester.pumpWidget(
           await buildTestCodexSessionScreen(bridge: bridge),
@@ -49,7 +49,15 @@ void main() {
           init,
           init,
           ErrorMessage(
-            message: 'Experimental feature enabled',
+            message:
+                'Under-development features enabled: default_mode_request_user_input. '
+                'Under-development features are incomplete and may behave unpredictably. '
+                'To suppress this warning, set `suppress_unstable_features_warning = true` '
+                'in /root/.codex/config.toml.',
+            errorCode: 'codex_warning',
+          ),
+          ErrorMessage(
+            message: 'Unable to read the project directory',
             errorCode: 'codex_warning',
           ),
         ]);
@@ -59,7 +67,14 @@ void main() {
         expect(find.text('Session started'), findsNothing);
         expect(find.text('System: init'), findsNothing);
         expect(find.text('Codex Warning'), findsOneWidget);
-        expect(find.text('Experimental feature enabled'), findsOneWidget);
+        expect(
+          find.textContaining('default_mode_request_user_input'),
+          findsNothing,
+        );
+        expect(
+          find.text('Unable to read the project directory'),
+          findsOneWidget,
+        );
       },
     );
 
