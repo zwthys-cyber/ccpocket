@@ -1,0 +1,25 @@
+name: Supersede the palette-only TrollStore build
+on:
+  push:
+    branches: [ci/supersede-trollstore-276]
+
+permissions:
+  actions: write
+
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Cancel the exact superseded release run
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/46188517393"
+          test "$(gh api "$run" --jq .head_sha)" = '0027e2297b424d1414488695878b57bbad51d3b1'
+          state="$(gh api "$run" --jq .status)"
+          if [ "$state" != completed ]; then
+            gh api --method POST "$run/cancel"
+          else
+            test "$(gh api "$run" --jq .conclusion)" != success
+          fi
