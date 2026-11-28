@@ -23,7 +23,7 @@ export 'bubbles/ask_user_question_widget.dart';
 
 class ChatEntryWidget extends StatelessWidget {
   final ChatEntry entry;
-  final ChatEntry? previous;
+  final bool showTimestamp;
   final String? httpBaseUrl;
   final void Function(UserChatEntry)? onRetryMessage;
   final void Function(UserChatEntry)? onRewindMessage;
@@ -47,7 +47,7 @@ class ChatEntryWidget extends StatelessWidget {
   const ChatEntryWidget({
     super.key,
     required this.entry,
-    this.previous,
+    this.showTimestamp = false,
     this.httpBaseUrl,
     this.onRetryMessage,
     this.onRewindMessage,
@@ -67,8 +67,7 @@ class ChatEntryWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        if (_shouldShowTimestamp())
-          _TimestampWidget(timestamp: entry.timestamp),
+        if (showTimestamp) _TimestampWidget(timestamp: entry.timestamp),
         switch (entry) {
           ServerChatEntry(:final message) => ServerMessageWidget(
             message: message,
@@ -116,15 +115,6 @@ class ChatEntryWidget extends StatelessWidget {
           ),
       ],
     );
-  }
-
-  bool _shouldShowTimestamp() {
-    if (previous == null) return true;
-    // Show if sender type changed
-    if (entry.runtimeType != previous.runtimeType) return true;
-    // Show if more than 2 minutes apart
-    final diff = entry.timestamp.difference(previous!.timestamp);
-    return diff.inMinutes >= 2;
   }
 }
 

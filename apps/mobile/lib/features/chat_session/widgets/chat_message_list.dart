@@ -34,6 +34,41 @@ import 'anchor_maintaining_auto_scroll_controller.dart';
 import 'maintain_reading_position_physics.dart';
 
 @visibleForTesting
+Set<int> chatTimestampEntryIndices(
+  List<ChatEntry> entries, {
+  Set<int> excludedEntryIndices = const {},
+}) {
+  final indices = <int>{};
+  DateTime? previousMessageTime;
+  int? lastShownMinute;
+  for (var index = 0; index < entries.length; index++) {
+    if (excludedEntryIndices.contains(index)) continue;
+    final entry = entries[index];
+    final isUserMessage = entry is UserChatEntry;
+    final hasAssistantText = switch (entry) {
+      ServerChatEntry(message: AssistantServerMessage(:final message)) =>
+        message.content.whereType<TextContent>().any(
+          (content) => content.text.trim().isNotEmpty,
+        ),
+      _ => false,
+    };
+    if (!isUserMessage && !hasAssistantText) continue;
+
+    final time = entry.timestamp;
+    final minute = time.millisecondsSinceEpoch ~/ Duration.millisecondsPerMinute;
+    if (minute != lastShownMinute &&
+        (previousMessageTime == null ||
+            isUserMessage ||
+            time.difference(previousMessageTime).inMinutes >= 2)) {
+      indices.add(index);
+      lastShownMinute = minute;
+    }
+    previousMessageTime = time;
+  }
+  return indices;
+}
+
+@visibleForTesting
 bool shouldShowForkForAssistant(List<ChatEntry> entries, int entryIndex) {
   if (entryIndex < 0 || entryIndex >= entries.length) return false;
   final entry = entries[entryIndex];
@@ -635,7 +670,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
                               entry: StreamingChatEntry(
                                 text: streamingState.text,
                               ),
-                              previous: null,
                               httpBaseUrl: widget.httpBaseUrl,
                               onRetryMessage: null,
                               collapseToolResults: null,
@@ -651,9 +685,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
                   }
 
                   final entry = allEntries[entryIndex];
-                  final previous = entryIndex > 0
-                      ? allEntries[entryIndex - 1]
-                      : null;
                   final onForkMessage =
                       widget.isCodex &&
                           derivedData.forkableAssistantEntryIndices.contains(
@@ -689,7 +720,9 @@ class _ChatMessageListState extends State<ChatMessageList> {
                     };
                     child = ChatEntryWidget(
                       entry: entry,
-                      previous: previous,
+                      showTimestamp: derivedData.timestampEntryIndices.contains(
+                        entryIndex,
+                      ),
                       httpBaseUrl: widget.httpBaseUrl,
                       onRetryMessage: widget.onRetryMessage,
                       onRewindMessage: widget.onRewindMessage,
@@ -793,6 +826,13 @@ class _ChatMessageListState extends State<ChatMessageList> {
     final next = _ChatListDerivedData(
       imageGroupMemberIndices: imageGroupMemberIndices,
       imageItemsByAnchor: imageItemsByAnchor,
+      timestampEntryIndices: chatTimestampEntryIndices(
+        entries,
+        excludedEntryIndices: {
+          ...imageGroupMemberIndices,
+          ...imageItemsByAnchor.keys,
+        },
+      ),
       completedGeneratedImageToolUseIds: completedGeneratedImageToolUseIds(
         entries,
       ),
@@ -965,6 +1005,7 @@ class _LayoutSizeReporterRenderBox extends RenderProxyBox {
 class _ChatListDerivedData {
   final Set<int> imageGroupMemberIndices;
   final Map<int, List<GeneratedImagePreviewItem>> imageItemsByAnchor;
+  final Set<int> timestampEntryIndices;
   final Set<String> completedGeneratedImageToolUseIds;
   final Set<int> forkableAssistantEntryIndices;
   final Set<int> successResultFallbackEntryIndices;
@@ -974,6 +1015,7 @@ class _ChatListDerivedData {
   const _ChatListDerivedData({
     required this.imageGroupMemberIndices,
     required this.imageItemsByAnchor,
+    required this.timestampEntryIndices,
     required this.completedGeneratedImageToolUseIds,
     required this.forkableAssistantEntryIndices,
     required this.successResultFallbackEntryIndices,

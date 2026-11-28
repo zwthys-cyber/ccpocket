@@ -36,6 +36,7 @@ class ResultChip extends StatelessWidget {
         (message.subtype != 'success' || showSuccessResultText) &&
         resultText != null &&
         resultText.trim().isNotEmpty;
+    final summary = _TurnResultSummary(message: message);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -88,7 +89,10 @@ class ResultChip extends StatelessWidget {
               ),
             ),
           ),
-        _TurnResultSummary(message: message),
+        if (message.subtype == 'success' && message.stopReason != 'max_tokens')
+          Align(alignment: AlignmentDirectional.centerEnd, child: summary)
+        else
+          summary,
       ],
     );
   }

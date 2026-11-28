@@ -3,6 +3,33 @@ import 'package:ccpocket/models/messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('shows timestamps once for nearby messages and skips result rows', () {
+    final entries = <ChatEntry>[
+      ServerChatEntry(_result(), timestamp: DateTime(2026, 11, 28, 4, 47)),
+      UserChatEntry('next question', timestamp: DateTime(2026, 11, 28, 4, 48)),
+      ServerChatEntry(
+        _assistant('reply'),
+        timestamp: DateTime(2026, 11, 28, 4, 48, 15),
+      ),
+      UserChatEntry(
+        'follow-up',
+        timestamp: DateTime(2026, 11, 28, 4, 48, 40),
+      ),
+      ServerChatEntry(
+        _toolAssistant('call'),
+        timestamp: DateTime(2026, 11, 28, 4, 51),
+      ),
+      ServerChatEntry(
+        _assistant('later answer'),
+        timestamp: DateTime(2026, 11, 28, 4, 52),
+      ),
+      ServerChatEntry(_result(), timestamp: DateTime(2026, 11, 28, 4, 53)),
+      UserChatEntry('another turn', timestamp: DateTime(2026, 11, 28, 4, 54)),
+    ];
+
+    expect(chatTimestampEntryIndices(entries), {1, 5, 7});
+  });
+
   group('shouldShowForkForAssistant', () {
     test('only returns true for the assistant message before result', () {
       final first = _assistant('a1');
