@@ -968,6 +968,7 @@ void main() {
 
       await tester.pumpWidget(
         await _buildScreen(
+          theme: AppTheme.lightTheme,
           bridge: bridge,
           settingsCubit: settingsCubit,
           machineManagerCubit: machineManagerCubit,
@@ -991,14 +992,14 @@ void main() {
       expect(find.text(l.showExtendedCodexEfforts), findsOneWidget);
       expect(find.text(l.autoRenameClaudeSessions), findsOneWidget);
 
-      final agentStyle = tester
-          .widget<SegmentedButton<EnabledAgentsMode>>(agentSelector)
-          .style!;
+      final agentStyle = SegmentedButtonTheme.of(
+        tester.element(agentSelector),
+      ).style!;
       final indentSelector = find.byKey(const ValueKey('indent_size_selector'));
       await tester.scrollUntilVisible(indentSelector, 180);
-      final indentStyle = tester
-          .widget<SegmentedButton<int>>(indentSelector)
-          .style!;
+      final indentStyle = SegmentedButtonTheme.of(
+        tester.element(indentSelector),
+      ).style!;
       const selected = {WidgetState.selected};
       for (final style in [agentStyle, indentStyle]) {
         expect(
@@ -1012,7 +1013,10 @@ void main() {
         expect(style.textStyle!.resolve(selected)?.fontWeight, FontWeight.w600);
         expect(style.textStyle!.resolve({})?.fontWeight, FontWeight.w500);
       }
-      expect(indentStyle.visualDensity, VisualDensity.compact);
+      expect(
+        tester.widget<SegmentedButton<int>>(indentSelector).style!.visualDensity,
+        VisualDensity.compact,
+      );
 
       await settingsCubit.close();
       await machineManagerCubit.close();

@@ -12,12 +12,26 @@ void main() {
 
     expect(light.scaffoldBackgroundColor, const Color(0xFFF4F7FB));
     expect(light.cardTheme.color, Colors.white);
+    expect(light.colorScheme.primary, const Color(0xFF455B73));
     expect(dark.scaffoldBackgroundColor, const Color(0xFF0C1424));
     expect(dark.cardTheme.color, const Color(0xFF151F2E));
+    expect(dark.colorScheme.primary, const Color(0xFFB0C3D7));
     for (final theme in [light, dark]) {
+      final scheme = theme.colorScheme;
       final colors = theme.extension<AppColors>()!;
-      expect(colors.userBubble, theme.colorScheme.primary);
-      expect(colors.userBubbleText, theme.colorScheme.onPrimary);
+      final segmented = theme.segmentedButtonTheme.style!;
+      const selected = {WidgetState.selected};
+      expect(
+        segmented.backgroundColor!.resolve(selected),
+        scheme.primaryContainer,
+      );
+      expect(
+        segmented.foregroundColor!.resolve(selected),
+        scheme.onPrimaryContainer,
+      );
+      expect(colors.userBubble, scheme.primary);
+      expect(colors.userBubbleText, scheme.onPrimary);
+      expect(colors.statusRunning, scheme.primary);
       expect(colors.permissionBubble, colors.warningBubble);
     }
   });

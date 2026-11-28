@@ -225,25 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final segmentLabel = theme.textTheme.labelLarge;
-    final mutedSegmentStyle = SegmentedButton.styleFrom(
-      foregroundColor: cs.onSurfaceVariant,
-      selectedForegroundColor: isDark ? cs.onSurface : const Color(0xFF455B73),
-      selectedBackgroundColor: isDark
-          ? cs.surfaceContainerHighest
-          : const Color(0xFFE4EBF2),
-    ).copyWith(
-      textStyle: WidgetStateProperty.resolveWith(
-        (states) => segmentLabel?.copyWith(
-          fontWeight: states.contains(WidgetState.selected)
-              ? FontWeight.w600
-              : FontWeight.w500,
-        ),
-      ),
-    );
+    final cs = Theme.of(context).colorScheme;
     final shell = WorkspaceShellScreen.maybeOf(context);
     final chrome = resolveWorkspacePaneChrome(
       platform: Theme.of(context).platform,
@@ -640,7 +622,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Expanded(
                             child: SegmentedButton<EnabledAgentsMode>(
                               key: const ValueKey('enabled_agents_selector'),
-                              style: mutedSegmentStyle,
                               segments: [
                                 ButtonSegment(
                                   value: EnabledAgentsMode.both,
@@ -875,7 +856,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               );
                             },
                             showSelectedIcon: false,
-                            style: mutedSegmentStyle.copyWith(
+                            style: const ButtonStyle(
                               visualDensity: VisualDensity.compact,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),

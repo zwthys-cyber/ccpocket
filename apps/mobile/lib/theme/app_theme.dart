@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+const _lightAccent = Color(0xFF455B73);
+const _darkAccent = Color(0xFFB0C3D7);
+
 class AppTheme {
   static const List<String> _zhFontFallback = [
     'Microsoft YaHei', // Windows
@@ -24,10 +27,10 @@ class AppTheme {
       surfaceContainer: Color(0xFFE7EEF8),
       surfaceContainerHigh: Color(0xFFFFFFFF),
       surfaceContainerHighest: Color(0xFFDCE5F2),
-      primary: Color(0xFF1D4ED8),
+      primary: _lightAccent,
       onPrimary: Color(0xFFFFFFFF),
-      primaryContainer: Color(0xFFDCE7FF),
-      onPrimaryContainer: Color(0xFF1E3A8A),
+      primaryContainer: Color(0xFFE4EBF2),
+      onPrimaryContainer: _lightAccent,
       secondary: Color(0xFF0E6575),
       onSecondary: Color(0xFFFFFFFF),
       secondaryContainer: Color(0xFFDAF0F5),
@@ -44,8 +47,8 @@ class AppTheme {
       outlineVariant: Color(0xFFD1DBE8),
       inverseSurface: Color(0xFF26364D),
       onInverseSurface: Color(0xFFEAF0F8),
-      inversePrimary: Color(0xFFA5BFFF),
-      surfaceTint: Color(0xFF1D4ED8),
+      inversePrimary: _darkAccent,
+      surfaceTint: _lightAccent,
     );
 
     return _buildTheme(
@@ -72,10 +75,10 @@ class AppTheme {
       surfaceContainer: Color(0xFF151F2E),
       surfaceContainerHigh: Color(0xFF151F2E),
       surfaceContainerHighest: Color(0xFF243247),
-      primary: Color(0xFFA5BFFF),
+      primary: _darkAccent,
       onPrimary: Color(0xFF0C1424),
-      primaryContainer: Color(0xFF253A64),
-      onPrimaryContainer: Color(0xFFD9E4FF),
+      primaryContainer: Color(0xFF26364A),
+      onPrimaryContainer: Color(0xFFE0EAF4),
       secondary: Color(0xFF90D8E4),
       onSecondary: Color(0xFF0C1424),
       secondaryContainer: Color(0xFF24434D),
@@ -92,8 +95,8 @@ class AppTheme {
       outlineVariant: Color(0xFF344359),
       inverseSurface: Color(0xFFE7EEF8),
       onInverseSurface: Color(0xFF1D2939),
-      inversePrimary: Color(0xFF1D4ED8),
-      surfaceTint: Color(0xFFA5BFFF),
+      inversePrimary: _lightAccent,
+      surfaceTint: _darkAccent,
     );
 
     return _buildTheme(
@@ -257,20 +260,19 @@ class AppTheme {
 
       // SegmentedButton
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          shape: WidgetStatePropertyAll(controlShape),
-          backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.primary;
-            }
-            return null;
-          }),
-          foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.onPrimary;
-            }
-            return null;
-          }),
+        style: SegmentedButton.styleFrom(
+          shape: controlShape,
+          foregroundColor: colorScheme.onSurfaceVariant,
+          selectedBackgroundColor: colorScheme.primaryContainer,
+          selectedForegroundColor: colorScheme.onPrimaryContainer,
+        ).copyWith(
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => textTheme.labelLarge?.copyWith(
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w600
+                  : FontWeight.w500,
+            ),
+          ),
         ),
       ),
 
@@ -640,12 +642,12 @@ class AppColors extends ThemeExtension<AppColors> {
   });
 
   factory AppColors.light() => const AppColors(
-    userBubble: Color(0xFF1D4ED8),
+    userBubble: _lightAccent,
     userBubbleText: Color(0xFFFFFFFF),
     assistantBubble: Color(0xFFFFFFFF),
     toolBubble: Color(0xFFE7EEF8),
     toolBubbleBorder: Color(0xFFD1DBE8),
-    toolIcon: Color(0xFF1E3A8A),
+    toolIcon: _lightAccent,
     errorBubble: Color(0xFFF0DDDB),
     errorBubbleBorder: Color(0xFFB97878),
     errorText: Color(0xFF863A46),
@@ -664,7 +666,7 @@ class AppColors extends ThemeExtension<AppColors> {
     approvalBar: Color(0xFFFFF2D6),
     approvalBarBorder: Color(0xFFD97706),
     statusStarting: Color(0xFF575550),
-    statusRunning: Color(0xFF1D4ED8),
+    statusRunning: _lightAccent,
     statusApproval: Color(0xFF8A4B08),
     statusCompacting: Color(0xFF64566F),
     statusIdle: Color(0xFF52647B),
@@ -684,12 +686,12 @@ class AppColors extends ThemeExtension<AppColors> {
   );
 
   factory AppColors.dark() => const AppColors(
-    userBubble: Color(0xFFA5BFFF),
+    userBubble: _darkAccent,
     userBubbleText: Color(0xFF0C1424),
     assistantBubble: Color(0xFF151F2E),
     toolBubble: Color(0xFF1B2B43),
     toolBubbleBorder: Color(0xFF344359),
-    toolIcon: Color(0xFFA5BFFF),
+    toolIcon: _darkAccent,
     errorBubble: Color(0xFF402B31),
     errorBubbleBorder: Color(0xFF6A484F),
     errorText: Color(0xFFDDA0A5),
@@ -708,7 +710,7 @@ class AppColors extends ThemeExtension<AppColors> {
     approvalBar: Color(0xFF33250F),
     approvalBarBorder: Color(0xFF725C41),
     statusStarting: Color(0xFFAFAAAB),
-    statusRunning: Color(0xFFA5BFFF),
+    statusRunning: _darkAccent,
     statusApproval: Color(0xFFFFD38C),
     statusCompacting: Color(0xFFB7A5C3),
     statusIdle: Color(0xFFA8B5C8),
