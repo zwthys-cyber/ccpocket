@@ -37,7 +37,11 @@ void main() {
         (scheme.onError, scheme.error, 'danger action'),
         (colors.warningText, colors.warningBubble, 'warning'),
         (colors.diffAdditionText, colors.diffAdditionBackground, 'added line'),
-        (colors.diffDeletionText, colors.diffDeletionBackground, 'removed line'),
+        (
+          colors.diffDeletionText,
+          colors.diffDeletionBackground,
+          'removed line',
+        ),
       ];
       for (final (foreground, background, label) in pairs) {
         final luminances = [

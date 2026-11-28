@@ -212,9 +212,7 @@ class AppTheme {
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: ButtonStyle(
-          shape: WidgetStatePropertyAll(controlShape),
-        ),
+        style: ButtonStyle(shape: WidgetStatePropertyAll(controlShape)),
       ),
 
       // Checkbox
@@ -643,7 +641,7 @@ class AppColors extends ThemeExtension<AppColors> {
 
   factory AppColors.light() => const AppColors(
     userBubble: Color(0xFF1D4ED8),
-    userBubbleText: Color(0xFF34465B),
+    userBubbleText: Color(0xFFFFFFFF),
     assistantBubble: Color(0xFFFFFFFF),
     toolBubble: Color(0xFFE7EEF8),
     toolBubbleBorder: Color(0xFFD1DBE8),
