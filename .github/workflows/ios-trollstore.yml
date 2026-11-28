@@ -3,7 +3,7 @@ name: Build iOS TrollStore IPA
 on:
   workflow_dispatch:
   push:
-    branches: [release/trollstore-1.140.12]
+    branches: [release/trollstore-1.140.13]
 
 permissions:
   contents: read
@@ -61,9 +61,9 @@ jobs:
         working-directory: apps/mobile
         run: flutter pub get
 
-      - name: Test settings on macOS
+      - name: Test theme and settings on macOS
         working-directory: apps/mobile
-        run: flutter test --no-pub test/settings_usage_visibility_test.dart
+        run: flutter test --no-pub test/app_theme_test.dart test/settings_usage_visibility_test.dart
 
       - name: Build unsigned iOS app
         working-directory: apps/mobile
@@ -120,7 +120,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish TrollStore 1.140.12
+    name: Publish TrollStore 1.140.13
     if: github.event_name == 'push'
     needs: [verify, build]
     runs-on: ubuntu-latest
@@ -152,18 +152,18 @@ jobs:
               app = plistlib.loads(ipa.read("Payload/Runner.app/Info.plist"))
           expected = {
               "CFBundleIdentifier": "com.zwthys.ccpocket",
-              "CFBundleShortVersionString": "1.140.12",
-              "CFBundleVersion": "275",
+              "CFBundleShortVersionString": "1.140.13",
+              "CFBundleVersion": "276",
           }
           for key, value in expected.items():
               if app.get(key) != value:
                   raise SystemExit(f"{key}: expected {value}, received {app.get(key)}")
           PY
           sha256sum "$IPA" > "$IPA.sha256"
-          awk '/^## \[1\.140\.12\+275 / {notes=1; next} /^## / && notes {exit} notes' \
+          awk '/^## \[1\.140\.13\+276 / {notes=1; next} /^## / && notes {exit} notes' \
             CHANGELOG.md > "$RUNNER_TEMP/trollstore-notes.md"
           test -s "$RUNNER_TEMP/trollstore-notes.md"
-          gh release create 'trollstore/v1.140.12+275' "$IPA" "$IPA.sha256" \
+          gh release create 'trollstore/v1.140.13+276' "$IPA" "$IPA.sha256" \
             --target "$GITHUB_SHA" \
-            --title 'CC Pocket 1.140.12 (275) · TrollStore' \
+            --title 'CC Pocket 1.140.13 (276) · TrollStore' \
             --notes-file "$RUNNER_TEMP/trollstore-notes.md"

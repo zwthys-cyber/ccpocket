@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-## [1.140.12+275 · TrollStore] - 2026-11-28
+## [1.140.13+276 · TrollStore] - 2026-11-28
+
+### Changed
+
+- Replaced the saturated blue accent across the app with muted blue-gray in light and dark mode.
+- Applied softer selected colors to segmented controls throughout the app.
+
+## [1.140.12+275 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.12%2B275) - 2026-11-28
 
 ### Changed
 
