@@ -25,6 +25,6 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Analyze modified files
-        run: dart analyze --no-fatal-infos lib/features/settings/settings_screen.dart test/settings_usage_visibility_test.dart
+        run: dart analyze lib/features/settings/settings_screen.dart test/settings_usage_visibility_test.dart
       - name: Verify settings controls
         run: flutter test --no-pub --reporter expanded test/settings_usage_visibility_test.dart
