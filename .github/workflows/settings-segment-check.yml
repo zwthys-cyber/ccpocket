@@ -1,0 +1,30 @@
+name: Verify settings segment colors
+on:
+  push:
+    branches: [fix/settings-segment-palette]
+
+permissions:
+  contents: read
+
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Read Flutter version
+        id: sdk
+        working-directory: .
+        run: grep '^flutter = ' .mise.toml | tr -d ' "' >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: ${{ steps.sdk.outputs.flutter }}
+          cache: true
+      - run: flutter pub get
+      - name: Analyze modified files
+        run: dart analyze --no-fatal-infos lib/features/settings/settings_screen.dart test/settings_usage_visibility_test.dart
+      - name: Verify settings controls
+        run: flutter test --no-pub --reporter expanded test/settings_usage_visibility_test.dart
