@@ -595,25 +595,38 @@ void main() {
   });
 
   group('History handling — pending state restoration', () {
-    test('hides Claude init but keeps Codex init visible in history', () {
+    test('restores startup metadata and keeps warnings visible in history', () {
+      const codexInit = SystemMessage(
+        subtype: 'init',
+        provider: 'codex',
+        model: 'gpt-5.6-sol',
+      );
+      const warning = ErrorMessage(
+        message: 'Experimental feature enabled',
+        errorCode: 'codex_warning',
+      );
       final update = handler.handle(
         const HistoryMessage(
           messages: [
+            SystemMessage(subtype: 'session_created', provider: 'codex'),
+            codexInit,
+            codexInit,
             SystemMessage(
               subtype: 'init',
               provider: 'claude',
               sessionId: 'claude-session',
             ),
-            SystemMessage(subtype: 'init', provider: 'codex'),
+            warning,
           ],
         ),
         isBackground: false,
       );
 
       expect(update.claudeSessionId, 'claude-session');
+      expect(update.codexModel, 'gpt-5.6-sol');
       expect(update.entriesToAdd, hasLength(1));
       final entry = update.entriesToAdd.single as ServerChatEntry;
-      expect((entry.message as SystemMessage).provider, 'codex');
+      expect(entry.message, same(warning));
     });
 
     test('restores project path from session metadata in history', () {
@@ -1107,7 +1120,7 @@ void main() {
   });
 
   group('SystemMessage slash command handling', () {
-    test('Codex init with slashCommands populates commands and adds entry', () {
+    test('Codex init populates slash commands without a chat entry', () {
       final update = handler.handle(
         const SystemMessage(
           subtype: 'init',
@@ -1119,7 +1132,7 @@ void main() {
       );
       expect(update.slashCommands, isNotNull);
       expect(update.slashCommands!.length, 3);
-      expect(update.entriesToAdd, hasLength(1));
+      expect(update.entriesToAdd, isEmpty);
     });
 
     test('session_created with cached slashCommands populates commands', () {

@@ -681,7 +681,6 @@ class ChatMessageHandler {
         // Don't add internal metadata messages as visible entries.
         // codex_settings is re-sent after every history sync.
         if (m is! SystemMessage ||
-            (m.subtype == 'init' && m.provider == Provider.codex.value) ||
             (m.subtype != 'init' &&
                 m.subtype != 'supported_commands' &&
                 m.subtype != 'session_created' &&
@@ -957,14 +956,8 @@ class ChatMessageHandler {
         msg.tipCode == 'git_not_available') {
       _gitTipShown = true;
     }
-    // Claude init is metadata only. Codex init and tips remain visible.
-    final addEntry =
-        subtype == 'tip' ||
-        (subtype == 'init' &&
-            msg is SystemMessage &&
-            msg.provider == Provider.codex.value);
     return ChatStateUpdate(
-      entriesToAdd: addEntry ? [ServerChatEntry(msg)] : [],
+      entriesToAdd: subtype == 'tip' ? [ServerChatEntry(msg)] : [],
       permissionMode: permissionMode,
       executionMode: executionMode,
       codexApprovalPolicy: codexApprovalPolicy,

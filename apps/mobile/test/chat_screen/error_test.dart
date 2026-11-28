@@ -19,6 +19,50 @@ void main() {
   });
 
   group('Error display', () {
+    testWidgets(
+      'Codex startup shows the model in the header and the warning in chat',
+      (tester) async {
+        await tester.pumpWidget(
+          await buildTestCodexSessionScreen(bridge: bridge),
+        );
+        await pumpN(tester);
+
+        const init = SystemMessage(
+          subtype: 'init',
+          provider: 'codex',
+          model: 'gpt-5.6-sol',
+          modelReasoningEffort: 'high',
+        );
+        await emitAndPump(tester, bridge, const [
+          SystemMessage(subtype: 'session_created', provider: 'codex'),
+          SessionContextMessage(
+            sessionId: testSessionId,
+            context: SessionInfo(
+              id: testSessionId,
+              provider: 'codex',
+              projectPath: '/repo',
+              status: 'idle',
+              createdAt: '',
+              lastActivityAt: '',
+            ),
+          ),
+          init,
+          init,
+          ErrorMessage(
+            message: 'Experimental feature enabled',
+            errorCode: 'codex_warning',
+          ),
+        ]);
+        await pumpN(tester);
+
+        expect(find.text('5.6 Sol High'), findsOneWidget);
+        expect(find.text('Session started'), findsNothing);
+        expect(find.text('System: init'), findsNothing);
+        expect(find.text('Codex Warning'), findsOneWidget);
+        expect(find.text('Experimental feature enabled'), findsOneWidget);
+      },
+    );
+
     patrolWidgetTest('I1: ErrorMessage displays in chat', ($) async {
       await $.pumpWidget(await buildTestChatScreen(bridge: bridge));
       await pumpN($.tester);
