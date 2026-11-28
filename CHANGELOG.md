@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [1.140.11+274 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.11%2B274) - 2026-11-28
+
+### Changed
+
+- Applied a single mist blue palette across the app in light and dark mode.
+
+### Fixed
+
+- Kept Codex session startup metadata in the header and removed the duplicate startup notices from chat.
+- Hid the startup warning for `default_mode_request_user_input` when it is the only experimental feature listed. Other Codex warnings remain visible.
+
 ## [1.140.10+273 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.10%2B273) - 2026-11-27
 
 - Kept the connected home screen below the iPhone status bar when its toolbar collapses or reappears while scrolling. [Before and after screenshots](https://github.com/zwthys-cyber/ccpocket/pull/27)
