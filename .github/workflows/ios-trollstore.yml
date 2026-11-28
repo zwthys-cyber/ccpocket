@@ -2,6 +2,8 @@ name: Build iOS TrollStore IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches: [release/trollstore-1.140.11]
 
 permissions:
   contents: read
@@ -34,9 +36,9 @@ jobs:
         working-directory: apps/mobile
         run: flutter analyze --no-fatal-infos
 
-      - name: Test usage display
+      - name: Test Flutter app
         working-directory: apps/mobile
-        run: flutter test test/settings_usage_visibility_test.dart test/usage_pace_test.dart test/codex_usage_summary_test.dart test/usage_reset_card_test.dart
+        run: flutter test
 
       - name: Build unsigned iOS app
         working-directory: apps/mobile
@@ -91,3 +93,52 @@ jobs:
           path: ${{ runner.temp }}/CC-Pocket-TrollStore-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    name: Publish TrollStore 1.140.11
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IPA: CC-Pocket-TrollStore-unsigned.ipa
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify and publish the IPA
+        run: |
+          gh run download "$GITHUB_RUN_ID" \
+            --name "CC-Pocket-TrollStore-unsigned-$GITHUB_SHA"
+          python3 - "$IPA" <<'PY'
+          import plistlib
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              member = ipa.testzip()
+              if member is not None:
+                  raise SystemExit(f"Corrupt IPA member: {member}")
+              app = plistlib.loads(ipa.read("Payload/Runner.app/Info.plist"))
+          expected = {
+              "CFBundleIdentifier": "com.zwthys.ccpocket",
+              "CFBundleShortVersionString": "1.140.11",
+              "CFBundleVersion": "274",
+          }
+          for key, value in expected.items():
+              if app.get(key) != value:
+                  raise SystemExit(f"{key}: expected {value}, received {app.get(key)}")
+          PY
+          sha256sum "$IPA" > "$IPA.sha256"
+          awk '/^## \[1\.140\.11\+274 / {notes=1; next} /^## / && notes {exit} notes' \
+            CHANGELOG.md > "$RUNNER_TEMP/trollstore-notes.md"
+          test -s "$RUNNER_TEMP/trollstore-notes.md"
+          gh release create 'trollstore/v1.140.11+274' "$IPA" "$IPA.sha256" \
+            --target "$GITHUB_SHA" \
+            --title 'CC Pocket 1.140.11 (274) · TrollStore' \
+            --notes-file "$RUNNER_TEMP/trollstore-notes.md"
