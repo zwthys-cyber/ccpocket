@@ -2684,7 +2684,7 @@ export class BridgeWebSocketServer {
     }
   }
 
-  close(): void {
+  close(): Promise<void> {
     console.log("[ws] Shutting down...");
     for (const operation of this.resumeOperations.values()) {
       if (operation.timeout) clearTimeout(operation.timeout);
@@ -2696,11 +2696,16 @@ export class BridgeWebSocketServer {
     stopManagedCodexAppServers();
     this.debugEvents.clear();
     for (const client of this.wss.clients) client.close(1001, "Bridge shutting down");
-    const deadline = setTimeout(() => {
-      for (const client of this.wss.clients) client.terminate();
-    }, 2_000);
-    deadline.unref();
-    this.wss.close(() => clearTimeout(deadline));
+    return new Promise<void>((resolve) => {
+      const deadline = setTimeout(() => {
+        for (const client of this.wss.clients) client.terminate();
+      }, 2_000);
+      deadline.unref();
+      this.wss.close(() => {
+        clearTimeout(deadline);
+        resolve();
+      });
+    });
   }
 
   /** Return session count for /health endpoint. */

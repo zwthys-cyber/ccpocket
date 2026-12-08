@@ -312,9 +312,12 @@ export async function startServer() {
       process.exit(0);
     }, 10_000);
     deadline.unref();
-    wsServer?.close();
+    const socketsClosed = wsServer?.close();
     await uploadStore.dispose();
-    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await Promise.all([
+      socketsClosed,
+      new Promise<void>((resolve) => httpServer.close(() => resolve())),
+    ]);
     clearTimeout(deadline);
     process.exit(0);
   }
