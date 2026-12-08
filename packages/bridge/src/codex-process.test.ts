@@ -1230,6 +1230,8 @@ describe("CodexProcess (app-server)", () => {
       expect(messages.filter((message) => message.type === "result")).toEqual([
         expect.objectContaining({ type: "result", subtype: "error" }),
       ]);
+      expect(child.killed).toBe(true);
+      expect(() => child.emit("error", new Error("late child error"))).not.toThrow();
     } finally {
       proc.stop();
       errorSpy.mockRestore();

@@ -1086,8 +1086,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       await this._completionFetchInFlight;
       // Only this session's transport is replaced. Late events from the old
       // process must not clear the new transport or mark the session stopped.
-      this.transport?.removeAllListeners("data");
-      this.transport?.removeAllListeners("exit");
+      this.transport?.removeAllListeners();
+      this.transport?.on("error", () => {});
       this.stop();
       this.reloadingProject = false;
       this.start(projectPath, options);
@@ -2237,8 +2237,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         });
       }
       // A failed resume must release its app-server and any thread writer.
-      // Detach before stopping so the process exit is reported exactly once.
+      // Detach state handlers but retain an error sink for late transport
+      // errors (including a WebSocket closed during initialization).
       this.transport?.removeAllListeners();
+      this.transport?.on("error", () => {});
       this.stop();
       this.emit("exit", 1);
     }
