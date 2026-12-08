@@ -135,3 +135,5 @@ sudo tar -xzf bridge-linux-x64.tar.gz -C /opt/ccpocket-releases/VERIFIED_SHA
 GitHub workflow `Codex compatibility upgrade` 在隔离 runner 执行 Bridge 全量测试、类型检查、构建、安全审计、Codex 0.174/0.157 原生协议探测、age 备份恢复往返和 Linux x64 artifact 打包；AlmaLinux 9、Rocky 9、Ubuntu 24.04、Debian 12 容器验证 Node 启动、HTTP 鉴权和 SIGTERM。
 
 容器验证不等于 AlmaLinux 9.9 裸机的 systemd/SELinux/Bubblewrap 验证；Google Drive OAuth、真实远程插件授权、真实账户历史恢复和生产 Nginx/Tailscale/WSS 未自动验证。完整上游跨移动端重构合并也尚未完成。最终以具体 Actions run 的成功步骤为准，不能把存在 workflow 当作测试成功。
+
+既有 PR Readiness 的 pull_request_target 被 GitHub 公共仓库默认策略拒绝启动。本分支改用普通 pull_request 事件处理同仓库 PR；Fork PR 仍由默认分支定时检查。写权限 job 始终检出默认分支，不执行贡献者代码，也不要求放宽仓库 Actions 安全策略。
