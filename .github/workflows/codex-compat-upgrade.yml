@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: '24.23.0'
           cache: npm
+      - name: Install backup verification dependency
+        run: sudo apt-get update && sudo apt-get install -y age
+      - run: node --test scripts/linux/*.test.mjs
       - run: npm ci
       - run: npm run test:bridge
       - run: npx tsc --noEmit -p packages/bridge/tsconfig.json
@@ -27,6 +30,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts @openai/codex@0.174.0
           CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" node scripts/verify-codex-installed.mjs
+      - name: Verify older Codex compatibility
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex-old" --ignore-scripts @openai/codex@0.157.0
+          ALLOW_UNSUPPORTED_PLUGIN_INSTALLED=1 CODEX_BIN="$RUNNER_TEMP/codex-old/node_modules/.bin/codex" node scripts/verify-codex-installed.mjs
       - name: Package Linux x64 production runtime
         run: |
           git rev-parse HEAD > BUILD_COMMIT
@@ -56,3 +63,20 @@ jobs:
         run: flutter analyze --no-fatal-infos
       - working-directory: apps/mobile
         run: flutter test
+  linux-runtime:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['almalinux:9', 'rockylinux:9', 'ubuntu:24.04', 'debian:12-slim']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bridge-linux-x64-${{ github.sha }}
+      - name: Verify runtime and HTTP authentication in disposable Linux container
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: docker run --rm -v "$PWD:/artifact:ro" "$DISTRO" bash /artifact/scripts/linux/runtime-smoke.sh

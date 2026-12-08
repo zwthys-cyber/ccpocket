@@ -1977,6 +1977,29 @@ describe("CodexProcess (app-server)", () => {
     );
   });
 
+  it("disposes the fork helper before returning its thread", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    (proc as any)._projectPath = "/tmp/fork-project";
+    const result = { threadId: "fork", thread: { id: "fork" } };
+    vi.spyOn(CodexProcess.prototype, "initializeOnly").mockImplementation(async function (this: CodexProcess) {
+      (this as any).transport = { stop: vi.fn(), stopAndWait: async () => { disposed = true; } };
+    });
+    let disposed = false;
+    const operation = vi.spyOn(CodexProcess.prototype as any, "forkThreadOnConnection").mockImplementation(async function (this: CodexProcess, ordinal: unknown, source: unknown) {
+      expect(this).not.toBe(proc);
+      expect((this as any).isCatalogClient).toBe(true);
+      expect(ordinal).toBe(1);
+      expect(source).toBe("source");
+      expect(disposed).toBe(false);
+      return result;
+    });
+    expect(await proc.forkThreadAtUserTurn(1)).toEqual(result);
+    expect(disposed).toBe(true);
+    expect(proc.sessionId).toBe("source");
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
   it("forks through a stored turn without hydrating the fork response", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -1987,7 +2010,7 @@ describe("CodexProcess (app-server)", () => {
     vi.spyOn(proc, "readThread")
       .mockResolvedValueOnce({ turns: [first, second] })
       .mockResolvedValueOnce({ id: "fork", turns: [first] });
-    const fork = proc.forkThreadAtUserTurn(1);
+    const fork = (proc as any).forkThreadOnConnection(1);
     await tick();
     const req = nextOutgoingRequest(child);
     expect(req).toMatchObject({ method: "thread/fork", params: {
@@ -2021,7 +2044,7 @@ describe("CodexProcess (app-server)", () => {
     const turns = [1, 2].map((n) => ({ id: `turn${n}`, items: [{ type: "userMessage", content: [{ type: "text", text: String(n) }] }] }));
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns });
     vi.spyOn(proc as any, "request").mockResolvedValue({ thread: { id: "fork" } });
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("update Codex CLI");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("update Codex CLI");
   });
 
   it("rejects targets inside a turn with steered user messages", async () => {
@@ -2029,7 +2052,7 @@ describe("CodexProcess (app-server)", () => {
     (proc as any)._threadId = "source";
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns: [{ id: "turn1", items: ["first", "steer"].map((text) => ({ type: "userMessage", content: [{ type: "text", text }] })) }] });
     const request = vi.spyOn(proc as any, "request");
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("multiple user messages");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("multiple user messages");
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -5071,6 +5094,7 @@ describe("CodexProcess (app-server)", () => {
       error: { code: -32601, message: "unknown method" },
     });
     await fetchPromise;
+    expect(outgoingRequests(child).some(request => request.method === "plugin/list")).toBe(false);
 
     expect(messages).toContainEqual(
       expect.objectContaining({

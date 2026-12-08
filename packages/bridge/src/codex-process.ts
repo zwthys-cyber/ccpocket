@@ -844,16 +844,36 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     } while (cursor !== undefined);
   }
 
-  /** Fork at a complete turn boundary without mutating the source history. */
+  /** Fork using a disposable connection: never let the live process own the fork. */
   async forkThreadAtUserTurn(userTurnOrdinal: number): Promise<{
     threadId: string;
     thread: Record<string, unknown>;
   }> {
-    if (!this._threadId) throw new Error("No thread ID available for fork");
+    const sourceThreadId = this._threadId;
+    if (!sourceThreadId || !this._projectPath) throw new Error("No thread available for fork");
+    const helper = new CodexProcess(this.platform, true);
+    try {
+      await helper.initializeOnly(this._projectPath, 10_000);
+      return await helper.forkThreadOnConnection(userTurnOrdinal, sourceThreadId);
+    } finally {
+      // Wait for actual exit/close before the caller resumes the fork elsewhere.
+      // A timeout rejects the fork instead of racing an unreleased writer lock.
+      const closing = helper.transport?.stopAndWait();
+      helper.stop();
+      await closing;
+    }
+  }
+
+  /** Low-level operation on a connection that the caller must dispose before resume. */
+  private async forkThreadOnConnection(
+    userTurnOrdinal: number,
+    sourceThreadId: string | null = this._threadId,
+  ): Promise<{ threadId: string; thread: Record<string, unknown> }> {
+    if (!sourceThreadId) throw new Error("No thread ID available for fork");
     if (!Number.isInteger(userTurnOrdinal) || userTurnOrdinal < 1) {
       throw new Error("Invalid Codex fork target");
     }
-    const source = await this.readThread(this._threadId);
+    const source = await this.readThread(sourceThreadId);
     let userCount = 0;
     let lastTurnId: string | undefined;
     for (const raw of Array.isArray(source.turns) ? source.turns : []) {
@@ -879,7 +899,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       throw new Error("Codex fork target was not found in stored history");
     }
     const response = (await this.request("thread/fork", {
-      threadId: this._threadId,
+      threadId: sourceThreadId,
       lastTurnId,
       excludeTurns: true,
     })) as Record<string, unknown>;
@@ -1953,6 +1973,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     projectPath: string,
     options?: CodexStartOptions,
   ): Promise<void> {
+    const generation = this.launchGeneration;
     try {
       const supportsPermissionProfiles = await this.initializeRpcConnection();
 
@@ -2198,6 +2219,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
 
       await this.runInputLoop(options);
     } catch (err) {
+      if (generation !== this.launchGeneration) return;
       this.rejectReadiness(err);
       if (!this.stopped) {
         const message = codexErrorMessage(err);
@@ -2210,7 +2232,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           sessionId: this._threadId ?? undefined,
         });
       }
-      this.setStatus("idle");
+      // A failed resume must release its app-server and any thread writer.
+      // Detach before stopping so the process exit is reported exactly once.
+      this.transport?.removeAllListeners();
+      this.stop();
       this.emit("exit", 1);
     }
   }
@@ -3937,7 +3962,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   private request(
     method: string,
     params?: Record<string, unknown>,
-    timeoutMs?: number,
+    timeoutMs: number = 30_000,
   ): Promise<unknown> {
     const id = this.rpcSeq++;
     const envelope =

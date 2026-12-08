@@ -193,6 +193,10 @@ ExecStart=/bin/bash -lc '${START_BRIDGE_COMMAND}'
 ${envLines}
 Restart=on-failure
 RestartSec=5
+KillSignal=SIGTERM
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0077
 
 [Install]
 WantedBy=default.target
