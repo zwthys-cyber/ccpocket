@@ -2695,7 +2695,12 @@ export class BridgeWebSocketServer {
     this.flushAllDeltaBatches();
     stopManagedCodexAppServers();
     this.debugEvents.clear();
-    this.wss.close();
+    for (const client of this.wss.clients) client.close(1001, "Bridge shutting down");
+    const deadline = setTimeout(() => {
+      for (const client of this.wss.clients) client.terminate();
+    }, 2_000);
+    deadline.unref();
+    this.wss.close(() => clearTimeout(deadline));
   }
 
   /** Return session count for /health endpoint. */

@@ -36,9 +36,24 @@ for path in /api/gallery /usage /doctor; do
   [[ "$status" = 401 ]]
 done
 curl --fail --silent -H 'Authorization: Bearer ci-only-token' http://127.0.0.1:18766/api/gallery
+node --input-type=module - <<'JS' &
+import WebSocket from 'ws';
+import { writeFileSync } from 'node:fs';
+const ws = new WebSocket('ws://127.0.0.1:18766/?token=ci-only-token');
+const timer = setTimeout(() => { ws.terminate(); process.exit(1); }, 15000);
+ws.on('open', () => writeFileSync('/tmp/bridge-socket-ready', 'ready'));
+ws.on('error', () => process.exit(1));
+ws.on('close', code => { clearTimeout(timer); process.exit(code === 1001 ? 0 : 1); });
+JS
+socket_pid=$!
+for attempt in {1..30}; do
+  if [[ -f /tmp/bridge-socket-ready ]]; then break; fi
+  sleep 0.1
+done
+[[ -f /tmp/bridge-socket-ready ]]
 kill -TERM "$bridge_pid"
 for attempt in {1..15}; do
-  if ! kill -0 "$bridge_pid" 2>/dev/null; then wait "$bridge_pid"; trap - EXIT; exit 0; fi
+  if ! kill -0 "$bridge_pid" 2>/dev/null; then wait "$bridge_pid"; wait "$socket_pid"; trap - EXIT; exit 0; fi
   sleep 1
 done
 cat /tmp/bridge.log

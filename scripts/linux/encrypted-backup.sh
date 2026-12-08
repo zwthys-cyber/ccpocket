@@ -33,5 +33,8 @@ done
 tar --create --gzip --hard-dereference --file=- --directory / \
   -- "${paths[@]}" | age --recipient "$recipient" --output "$staging/archive.age"
 ln -- "$staging/archive.age" "$output"
-sha256sum -- "$output" > "$output.sha256"
+(
+  cd -- "$output_dir"
+  sha256sum -- "$(basename -- "$output")"
+) > "$output.sha256"
 echo 'Encrypted archive created. Keep the age identity separately; verify restore before deleting any source.'

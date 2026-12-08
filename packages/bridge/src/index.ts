@@ -307,9 +307,15 @@ export async function startServer() {
     shuttingDown = true;
     console.log("\n[bridge] Shutting down gracefully...");
     mdns?.stop();
+    const deadline = setTimeout(() => {
+      httpServer.closeAllConnections();
+      process.exit(0);
+    }, 10_000);
+    deadline.unref();
     wsServer?.close();
     await uploadStore.dispose();
-    httpServer.close();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    clearTimeout(deadline);
     process.exit(0);
   }
 

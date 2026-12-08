@@ -19,6 +19,7 @@ test('encrypted backup restores active and archived sessions and refuses live de
     const recipient = execFileSync('age-keygen', ['-y', identity], { encoding: 'utf8' }).trim();
     const archive = join(temp, 'backup.age');
     execFileSync('bash', ['scripts/linux/encrypted-backup.sh', '--quiesced', recipient, archive, source]);
+    execFileSync('sha256sum', ['--check', 'backup.age.sha256'], { cwd: temp });
     const staging = join(temp, 'restore');
     execFileSync('python3', ['scripts/linux/encrypted-restore.py', '--identity', identity, '--archive', archive, '--destination', staging]);
     for (const dir of ['.codex/sessions', '.codex/archived_sessions', '.ccpocket', 'workspace']) {
