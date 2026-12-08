@@ -15,8 +15,15 @@ export function galleryReadUrl(path: string, apiKey?: string): string {
 }
 
 export function authorizeHttp(req: Pick<IncomingMessage, "url" | "method" | "headers">, apiKey?: string): boolean {
+  let url: URL;
+  try {
+    const target = req.url ?? "/";
+    if (!target.startsWith("/") || target.startsWith("//") || target.includes("\\")) return false;
+    url = new URL(target, "http://localhost");
+  } catch {
+    return false;
+  }
   if (!apiKey) return true;
-  const url = new URL(req.url ?? "/", "http://localhost");
   // These paths contain random, server-issued capabilities; no listing exists.
   if ((req.method === "GET" || req.method === "HEAD") &&
       (/^\/images\/[a-f0-9-]+$/.test(url.pathname) ||

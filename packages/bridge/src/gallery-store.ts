@@ -256,7 +256,8 @@ export class GalleryStore {
    */
   handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
     const url = req.url ?? "";
-    const pathname = new URL(url, "http://localhost").pathname;
+    let pathname: string;
+    try { pathname = new URL(url, "http://localhost").pathname; } catch { return false; }
 
     // Match /api/gallery/:id (alphanumeric, hyphens, underscores)
     const imageMatch = pathname.match(/^\/api\/gallery\/([a-zA-Z0-9_-]+)$/);

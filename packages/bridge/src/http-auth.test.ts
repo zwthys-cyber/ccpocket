@@ -4,6 +4,12 @@ import { authorizeHttp, galleryReadUrl } from "./http-auth.js";
 describe("HTTP authorization", () => {
   const key = "test-only-key";
   const request = (url: string, method = "GET", authorization?: string) => ({ url, method, headers: { authorization } });
+  it("rejects malformed request targets without throwing", () => {
+    for (const path of ["http://[", "//[", "/\\["]) {
+      expect(authorizeHttp(request(path), key)).toBe(false);
+      expect(authorizeHttp(request(path))).toBe(false);
+    }
+  });
   it("rejects anonymous API listing, diagnostics, upload and deletion", () => {
     for (const [path, method] of [["/usage", "GET"], ["/doctor", "GET"], ["/api/gallery", "GET"], ["/api/gallery/upload", "POST"], ["/api/gallery/id", "DELETE"]]) {
       expect(authorizeHttp(request(path, method), key)).toBe(false);

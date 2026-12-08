@@ -1998,6 +1998,23 @@ describe("CodexProcess (app-server)", () => {
     expect(proc.sessionId).toBe("source");
   });
 
+  it("interrupts a turn as soon as it starts when stop came first", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "thread";
+    (proc as any).pendingTurnCompletion = { resolve: () => {}, reject: () => {} };
+    const request = vi.spyOn(proc as any, "request").mockResolvedValue({});
+
+    proc.interrupt();
+    expect(request).not.toHaveBeenCalled();
+
+    (proc as any).handleNotification("turn/started", { turn: { id: "turn-1" } });
+    expect(request).toHaveBeenCalledWith("turn/interrupt", {
+      threadId: "thread",
+      turnId: "turn-1",
+    });
+  });
+
+
   it("rejects a fork when an older server ignores the boundary", async () => {
     const proc = new CodexProcess("linux");
     (proc as any)._threadId = "source";
@@ -4759,6 +4776,9 @@ describe("CodexProcess (app-server)", () => {
     const init = await waitForOutgoingRequest(helper, "initialize");
     helper.stdout.emit("data", JSON.stringify({ id: init.id, result: {} }) + "\n");
     await tick();
+    helper.stdout.emit("data", JSON.stringify({ method: "app/list/updated", params: {} }) + "\n");
+    await tick();
+    expect(fakeChildren).toHaveLength(1);
     expect(outgoingRequests(parent)).toEqual([]);
     const plugin = await waitForOutgoingRequest(helper, "plugin/installed");
     expect(plugin.params).toEqual({ cwds: ["/tmp/catalog-isolation"] });
