@@ -4828,6 +4828,8 @@ describe("CodexProcess (app-server)", () => {
     const proc = new CodexProcess("linux");
     const parent = new FakeChildProcess();
     attachFakeTransport(proc as any, parent);
+    const core = (proc as any).request("thread/read", { threadId: "active-thread", includeTurns: false });
+    const coreRequest = outgoingRequests(parent)[0];
     const fetch = (proc as any).fetchCompletionEntities("/tmp/catalog-isolation");
     await tick();
     const helper = fakeChildren.at(-1)!;
@@ -4837,16 +4839,23 @@ describe("CodexProcess (app-server)", () => {
     helper.stdout.emit("data", JSON.stringify({ method: "app/list/updated", params: {} }) + "\n");
     await tick();
     expect(fakeChildren).toHaveLength(1);
-    expect(outgoingRequests(parent)).toEqual([]);
+    expect(outgoingRequests(parent).map(r => r.method)).toEqual(["thread/read"]);
     const plugin = await waitForOutgoingRequest(helper, "plugin/installed");
     expect(plugin.params).toEqual({ cwds: ["/tmp/catalog-isolation"] });
     expect(outgoingRequests(helper).some(r => r.method === "plugin/list")).toBe(false);
-    helper.stdout.emit("data", "x".repeat(64 * 1024 * 1024 + 1) + "\n");
+    // A valid JSON-RPC plugin response spread across chunks, exceeding the
+    // unchanged 64 Mi-character bound before the final newline arrives.
+    helper.stdout.emit("data", `{"id":${plugin.id},"result":{"marketplaces":[],"padding":"`);
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", '"}}\n');
     await fetch;
     expect(helper.killed).toBe(true);
     expect(parent.killed).toBe(false);
     expect((proc as any).stopped).toBe(false);
     expect((proc as any).completionClient).toBeNull();
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: coreRequest.id, result: { thread: { id: "active-thread" } } }) + "\n");
+    await expect(core).resolves.toEqual({ thread: { id: "active-thread" } });
     proc.stop();
   });
 
