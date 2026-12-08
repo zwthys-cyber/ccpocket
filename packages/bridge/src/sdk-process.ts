@@ -161,7 +161,12 @@ const CLAUDE_AUTH_RESOLUTION_TIMEOUT_MS = 500;
 export async function listAvailableClaudeModels(
   projectPath?: string,
 ): Promise<ClaudeModelMetadata[]> {
+  const deepSeekModels: ClaudeModelMetadata[] = process.env.DEEPSEEK_API_KEY?.trim()
+    ? [{ model: "deepseek-v4-pro", displayName: "DeepSeek V4 Pro", effortLevels: [] },
+       { model: "deepseek-flash", displayName: "DeepSeek Flash", effortLevels: [] }]
+    : [];
   if (!canStartClaudeSdk()) {
+    if (deepSeekModels.length) return deepSeekModels;
     throw new Error(CLAUDE_OAUTH_OPT_IN_MESSAGE);
   }
 
@@ -198,9 +203,9 @@ export async function listAvailableClaudeModels(
     ) {
       throw new Error(CLAUDE_OAUTH_OPT_IN_MESSAGE);
     }
-    return initialization.models
+    return [...initialization.models
       .map(normalizeClaudeModelMetadata)
-      .filter((model): model is ClaudeModelMetadata => model != null);
+      .filter((model): model is ClaudeModelMetadata => model != null), ...deepSeekModels];
   } finally {
     queryInstance.close();
     void drain;
