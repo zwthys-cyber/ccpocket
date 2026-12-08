@@ -2488,7 +2488,6 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       const pluginsRequest = requestOrNull<{
         marketplaces?: PluginMarketplaceRaw[];
       }>("plugin/installed", { cwds: [projectPath] });
-      let skillsReady = false;
 
       await Promise.all([
         skillsRequest.then((skillsResult) => {
@@ -2514,7 +2513,6 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
             }
           }
           this._skills = skillMetadata;
-          skillsReady = true;
           const elapsedMs =
             this._launchStartedAt > 0
               ? Date.now() - this._launchStartedAt
@@ -2539,7 +2537,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
               isAccessible: app.isAccessible ?? true,
               isEnabled: app.isEnabled ?? true,
             }));
-          if (skillsReady) this.emitCompletionEntitiesSnapshot("apps");
+          this.emitCompletionEntitiesSnapshot("apps");
         }),
         pluginsRequest.then((pluginsResult) => {
           if (this.stopped || generation !== this.launchGeneration || pluginsResult === null) return;
@@ -2574,7 +2572,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
             }
           }
           this._plugins = pluginMetadata;
-          if (skillsReady) this.emitCompletionEntitiesSnapshot("plugins");
+          this.emitCompletionEntitiesSnapshot("plugins");
         }),
       ]);
     } catch (err) {

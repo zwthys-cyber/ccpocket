@@ -5070,6 +5070,27 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("publishes apps and installed plugins even when skills fail", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const messages: unknown[] = [];
+    proc.on("message", message => messages.push(message));
+    const internal = proc as any;
+    const fetch = internal.fetchCompletionEntities("/tmp/catalog-partial");
+    const apps = await waitForOutgoingRequest(child, "app/list");
+    const plugin = await waitForOutgoingRequest(child, "plugin/installed");
+    const skills = await waitForOutgoingRequest(child, "skills/list");
+    internal.handleRpcResponse({ id: apps.id, result: { data: [{ id: "github-app", name: "GitHub", description: "fixture" }] } });
+    internal.handleRpcResponse({ id: plugin.id, result: { marketplaces: [{ name: "fixture", plugins: [{ id: "github@fixture", name: "github", installed: true, enabled: true }] }] } });
+    await tick();
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    internal.handleRpcResponse({ id: skills.id, error: { code: -32601, message: "Unsupported skills" } });
+    await fetch;
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    proc.stop();
+  });
+
   it("keeps skills and apps when plugin/installed fails", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
