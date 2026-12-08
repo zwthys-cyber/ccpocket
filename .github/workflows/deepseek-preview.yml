@@ -5,6 +5,9 @@ on:
     branches: [feature/deepseek-provider]
     paths:
       - '.github/workflows/deepseek-preview.yml'
+      - 'packages/bridge/**'
+      - 'apps/mobile/**'
+      - 'package-lock.json'
   workflow_dispatch:
 
 permissions:
