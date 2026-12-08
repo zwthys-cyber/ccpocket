@@ -206,6 +206,9 @@ export async function listAvailableClaudeModels(
     return [...initialization.models
       .map(normalizeClaudeModelMetadata)
       .filter((model): model is ClaudeModelMetadata => model != null), ...deepSeekModels];
+  } catch (error) {
+    if (deepSeekModels.length) return deepSeekModels;
+    throw error;
   } finally {
     queryInstance.close();
     void drain;
