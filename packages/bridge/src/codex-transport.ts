@@ -278,8 +278,9 @@ const managedServers = new Map<string, ManagedCodexAppServer>();
 export function createCodexTransport(
   projectPath: string,
   platform: NodeJS.Platform = process.platform,
+  forcePrivate = false,
 ): CodexTransport {
-  const mode = readCodexAppServerMode();
+  const mode = forcePrivate ? "private" : readCodexAppServerMode();
   if (mode === "external") {
     return new WebSocketCodexTransport(readCodexAppServerUrl(mode));
   }

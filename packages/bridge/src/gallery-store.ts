@@ -1,3 +1,4 @@
+import { galleryReadUrl } from "./http-auth.js";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir, copyFile, stat, unlink } from "node:fs/promises";
 import { join, extname, basename, isAbsolute, resolve } from "node:path";
@@ -44,6 +45,7 @@ function projectNameFromPath(projectPath: string): string {
 }
 
 export class GalleryStore {
+  constructor(private readonly apiKey?: string) {}
   private index: GalleryImageMeta[] = [];
 
   private async resolveReadablePath(filePath: string, projectPath: string): Promise<string | null> {
@@ -185,7 +187,7 @@ export class GalleryStore {
       .sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
       .map((m) => ({
         id: m.id,
-        url: `/api/gallery/${m.id}`,
+        url: galleryReadUrl(`/api/gallery/${m.id}`, this.apiKey),
         mimeType: m.mimeType,
         projectPath: m.projectPath,
         projectName: projectNameFromPath(m.projectPath),
@@ -254,9 +256,10 @@ export class GalleryStore {
    */
   handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
     const url = req.url ?? "";
+    const pathname = new URL(url, "http://localhost").pathname;
 
     // Match /api/gallery/:id (alphanumeric, hyphens, underscores)
-    const imageMatch = url.match(/^\/api\/gallery\/([a-zA-Z0-9_-]+)$/);
+    const imageMatch = pathname.match(/^\/api\/gallery\/([a-zA-Z0-9_-]+)$/);
 
     // GET /api/gallery/:id — serve image file
     if (imageMatch && req.method === "GET") {
@@ -309,7 +312,7 @@ export class GalleryStore {
         res.writeHead(200, {
           "Content-Type": meta.mimeType,
           "Content-Length": buffer.length,
-          "Cache-Control": "public, max-age=3600",
+          "Cache-Control": "private, max-age=3600",
         });
         res.end(buffer);
       })
@@ -399,7 +402,7 @@ export class GalleryStore {
   metaToInfo(meta: GalleryImageMeta): GalleryImageInfo {
     return {
       id: meta.id,
-      url: `/api/gallery/${meta.id}`,
+      url: galleryReadUrl(`/api/gallery/${meta.id}`, this.apiKey),
       mimeType: meta.mimeType,
       projectPath: meta.projectPath,
       projectName: projectNameFromPath(meta.projectPath),

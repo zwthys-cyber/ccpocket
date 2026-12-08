@@ -80,6 +80,10 @@ function restoreEnvVar(key: string, value: string | undefined): void {
 
 describe("CodexProcess (app-server)", () => {
   beforeEach(() => {
+    vi.spyOn(CodexProcess.prototype as any, "createCompletionClient")
+      .mockImplementation(async function (this: CodexProcess) { return this; });
+    vi.spyOn(CodexProcess.prototype as any, "stopCompletionClient")
+      .mockImplementation(() => {});
     spawnMock.mockReset();
     fakeChildren.length = 0;
     temporaryPaths.length = 0;
@@ -152,6 +156,7 @@ describe("CodexProcess (app-server)", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     stopManagedCodexAppServers();
     restoreCodexAppServerEnv();
     for (const child of fakeChildren) {
@@ -831,6 +836,41 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("rejects readiness and pending RPCs when Codex CLI spawn fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const proc = new CodexProcess("linux");
+    proc.on("message", () => {});
+    const exits: Array<number | null> = [];
+    proc.on("exit", (code) => exits.push(code));
+
+    try {
+      proc.start("/tmp/project-missing-codex");
+      const ready = proc.waitUntilReady();
+
+      const err = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      fakeChildren[0].emit("error", err);
+
+      await expect(ready).rejects.toThrow(/Codex CLI is not installed/);
+      expect((proc as any).pendingRpc.size).toBe(0);
+      expect((proc as any).transport).toBeNull();
+      expect(fakeChildren[0].killed).toBe(true);
+      expect(exits.length).toBeGreaterThan(0);
+
+      const initialized = proc.initializeOnly("/tmp/project-missing-codex");
+      const err2 = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err2.code = "ENOENT";
+      fakeChildren[1].emit("error", err2);
+      await expect(initialized).rejects.toThrow(/Codex CLI is not installed/);
+      await expect(proc.waitUntilReady()).rejects.toThrow(
+        /Codex CLI is not installed/,
+      );
+    } finally {
+      errorSpy.mockRestore();
+      proc.stop();
+    }
+  });
+
   it("starts codex app-server and sends initialize + thread/start", async () => {
     const proc = new CodexProcess("linux");
     const messages: unknown[] = [];
@@ -1478,6 +1518,60 @@ describe("CodexProcess (app-server)", () => {
 
     proc.stop();
   });
+
+  it.each([
+    ["before", ["response", "started", "completed"]],
+    ["after", ["started", "completed", "response"]],
+  ])(
+    "does not reinstate a completed turn id from a turn/start response delivered %s its completion",
+    async (_label, order) => {
+      const proc = new CodexProcess("linux");
+      proc.on("message", () => {});
+      proc.start("/tmp/project-fast-turn");
+      const child = fakeChildren[0];
+
+      await tick();
+      const initReq = nextOutgoingRequest(child);
+      child.stdout.emit("data", `${JSON.stringify({ id: initReq.id, result: {} })}\n`);
+      await tick();
+      nextOutgoingNotification(child);
+      const threadReq = nextOutgoingRequest(child);
+      child.stdout.emit(
+        "data",
+        `${JSON.stringify({ id: threadReq.id, result: { thread: { id: "thr_fast" } } })}\n`,
+      );
+      await tick();
+
+      proc.sendInput("hello");
+      await tick();
+      const turnReq = nextOutgoingRequest(child);
+      expect(turnReq.method).toBe("turn/start");
+
+      const lines: Record<string, string> = {
+        response: JSON.stringify({
+          id: turnReq.id,
+          result: { turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        started: JSON.stringify({
+          method: "turn/started",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        completed: JSON.stringify({
+          method: "turn/completed",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "completed", items: [] } },
+        }),
+      };
+      // Same stdout chunk: the RPC response resolves in a microtask after
+      // every notification in the chunk has already been handled.
+      child.stdout.emit("data", `${order.map((key) => lines[key]).join("\n")}\n`);
+      await tick();
+
+      expect((proc as any).pendingTurnId).toBeNull();
+      expect(proc.status).toBe("idle");
+
+      proc.stop();
+    },
+  );
 
   it("handles managed app-server spawn errors without crashing", () => {
     process.env.BRIDGE_CODEX_APP_SERVER_MODE = "managed";
@@ -4652,6 +4746,45 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("isolates an oversized catalog from the conversation and releases its helper", async () => {
+    vi.mocked((CodexProcess.prototype as any).createCompletionClient).mockRestore();
+    vi.mocked((CodexProcess.prototype as any).stopCompletionClient).mockRestore();
+    process.env.BRIDGE_CODEX_APP_SERVER_MODE = "private";
+    const proc = new CodexProcess("linux");
+    const parent = new FakeChildProcess();
+    attachFakeTransport(proc as any, parent);
+    const fetch = (proc as any).fetchCompletionEntities("/tmp/catalog-isolation");
+    await tick();
+    const helper = fakeChildren.at(-1)!;
+    const init = await waitForOutgoingRequest(helper, "initialize");
+    helper.stdout.emit("data", JSON.stringify({ id: init.id, result: {} }) + "\n");
+    await tick();
+    expect(outgoingRequests(parent)).toEqual([]);
+    const plugin = await waitForOutgoingRequest(helper, "plugin/installed");
+    expect(plugin.params).toEqual({ cwds: ["/tmp/catalog-isolation"] });
+    expect(outgoingRequests(helper).some(r => r.method === "plugin/list")).toBe(false);
+    helper.stdout.emit("data", "x".repeat(64 * 1024 * 1024 + 1) + "\n");
+    await fetch;
+    expect(helper.killed).toBe(true);
+    expect(parent.killed).toBe(false);
+    expect((proc as any).stopped).toBe(false);
+    expect((proc as any).completionClient).toBeNull();
+    proc.stop();
+  });
+
+  it("drops timed-out catalog RPCs and ignores late responses", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const request = (proc as any).request("plugin/installed", { cwds: ["/tmp"] }, 1);
+    await expect(request).rejects.toThrow("timed out");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    const sent = outgoingRequests(child)[0];
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: sent.id, result: { marketplaces: [] } }) + "\n");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    proc.stop();
+  });
+
   it("ignores completion entity update echoes during fetch cooldown", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -4671,7 +4804,7 @@ describe("CodexProcess (app-server)", () => {
     expect(outgoingRequests(child).map((request) => request.method)).toEqual([
       "skills/list",
       "app/list",
-      "plugin/list",
+      "plugin/installed",
     ]);
 
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
@@ -4683,8 +4816,8 @@ describe("CodexProcess (app-server)", () => {
     expect(appsReq.method).toBe("app/list");
     emitRpc({ method: "app/list/updated", params: {} });
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
-    expect(pluginsReq.method).toBe("plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
+    expect(pluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: pluginsReq.id, result: { marketplaces: [] } });
     await fetchPromise;
     await tick();
@@ -4710,9 +4843,9 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: refetchAppsReq.id, result: { data: [] } });
     const refetchPluginsReq = await waitForOutgoingRequest(
       child,
-      "plugin/list",
+      "plugin/installed",
     );
-    expect(refetchPluginsReq.method).toBe("plugin/list");
+    expect(refetchPluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: refetchPluginsReq.id, result: { marketplaces: [] } });
     await tick();
 
@@ -4736,7 +4869,7 @@ describe("CodexProcess (app-server)", () => {
     ) as Promise<void>;
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
     const appsReq = await waitForOutgoingRequest(child, "app/list");
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
 
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     await tick();
@@ -4758,7 +4891,7 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("emits installed enabled plugins from plugin/list as completion entities", async () => {
+  it("emits installed enabled plugins from plugin/installed as completion entities", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4779,7 +4912,7 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     const appsReq = await waitForOutgoingRequest(child, "app/list");
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       result: {
@@ -4850,7 +4983,7 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("keeps skills and apps when plugin/list fails", async () => {
+  it("keeps skills and apps when plugin/installed fails", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4912,7 +5045,7 @@ describe("CodexProcess (app-server)", () => {
         ],
       },
     });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       error: { code: -32601, message: "unknown method" },

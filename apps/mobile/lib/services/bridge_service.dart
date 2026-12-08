@@ -581,6 +581,13 @@ class BridgeService implements BridgeServiceBase {
     );
   }
 
+  Map<String, String> get _httpAuthHeaders {
+    final token = Uri.tryParse(_lastUrl ?? '')?.queryParameters['token'];
+    return {
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
   static const _prefKeyUrl = 'bridge_url';
   static const _prefKeyApiKey = 'bridge_api_key';
   static const _prefKeyOfflinePendingMessages =
@@ -4266,7 +4273,7 @@ class BridgeService implements BridgeServiceBase {
       final response = await http
           .post(
             Uri.parse('$baseUrl/api/gallery/upload'),
-            headers: {'Content-Type': 'application/json'},
+            headers: {..._httpAuthHeaders, 'Content-Type': 'application/json'},
             body: jsonEncode({
               'base64': base64Data,
               'mimeType': mimeType,
@@ -4297,7 +4304,10 @@ class BridgeService implements BridgeServiceBase {
 
     try {
       final response = await http
-          .delete(Uri.parse('$baseUrl/api/gallery/$id'))
+          .delete(
+            Uri.parse('$baseUrl/api/gallery/$id'),
+            headers: _httpAuthHeaders,
+          )
           .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
