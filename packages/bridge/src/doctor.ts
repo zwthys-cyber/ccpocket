@@ -94,6 +94,22 @@ export async function checkNodeVersion(): Promise<CheckResult> {
   };
 }
 
+/** A version alone does not prove user namespaces are permitted on this host. */
+export async function checkBubblewrap(): Promise<CheckResult> {
+  const name = "Bubblewrap sandbox";
+  if (process.platform !== "linux") return { name, status: "skip", message: "Linux only" };
+  const remediation = "AlmaLinux/Rocky: sudo dnf install bubblewrap; Ubuntu/Debian: sudo apt-get install bubblewrap. If installed, check user namespace / SELinux / AppArmor policy. Do not disable the Codex sandbox.";
+  try {
+    const version = execQuiet("bwrap --version");
+    execSync("bwrap --unshare-user --ro-bind / / -- /usr/bin/true", {
+      timeout: 5_000, stdio: "ignore",
+    });
+    return { name, status: "pass", message: `${version}; user namespace probe passed` };
+  } catch {
+    return { name, status: "warn", message: "Bubblewrap is unavailable or user namespaces are blocked", remediation };
+  }
+}
+
 export async function checkGit(): Promise<CheckResult> {
   try {
     const out = execQuiet("git --version"); // "git version 2.44.0"
@@ -697,6 +713,7 @@ function getAllChecks(): CheckDefinition[] {
       run: checkKeychainAccess,
     },
     // Optional — connectivity & services
+    { name: "Bubblewrap sandbox", category: "optional", run: checkBubblewrap },
     { name: "Tailscale", category: "optional", run: checkTailscale },
     {
       name: "Firebase connectivity",

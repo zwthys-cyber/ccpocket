@@ -11,11 +11,13 @@ const mockExistsSync = vi.fn();
 const mockMkdirSync = vi.fn();
 const mockWriteFileSync = vi.fn();
 const mockUnlinkSync = vi.fn();
+const mockChmodSync = vi.fn();
 vi.mock("node:fs", () => ({
   existsSync: (...args: unknown[]) => mockExistsSync(...args),
   mkdirSync: (...args: unknown[]) => mockMkdirSync(...args),
   writeFileSync: (...args: unknown[]) => mockWriteFileSync(...args),
   unlinkSync: (...args: unknown[]) => mockUnlinkSync(...args),
+  chmodSync: (...args: unknown[]) => mockChmodSync(...args),
 }));
 
 // Mock node:os
@@ -105,6 +107,8 @@ describe("setup-systemd", () => {
 
       const content = mockWriteFileSync.mock.calls[0]![1] as string;
       expect(content).toContain("Environment=BRIDGE_API_KEY=my-secret");
+      expect(mockWriteFileSync.mock.calls[0]![2]).toEqual({ mode: 0o600 });
+      expect(mockChmodSync).toHaveBeenCalledWith(SERVICE_PATH, 0o600);
     });
 
     it.each(["1", "0", "false", ""])("persists all-path downloads only for explicit opt-in %j", (value) => {

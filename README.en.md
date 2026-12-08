@@ -135,3 +135,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 ## License
 
 [MIT](LICENSE)
+
+
+Linux / Codex 0.174 compatibility maintenance: [升级、加密备份与回滚说明](docs/linux-codex-compat-upgrade.zh-CN.md).

@@ -1,3 +1,4 @@
+import { acquireCatalogSlot } from "./codex-catalog-limit.js";
 import { readCodexAppServerMode } from "./codex-app-server-config.js";
 import { CodexRecovery } from "./codex-recovery.js";
 import { EventEmitter } from "node:events";
@@ -340,6 +341,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
 
   private inputResolve: ((input: PendingInput) => void) | null = null;
   private pendingTurnId: string | null = null;
+  /** Stop was requested after turn/start was sent but before its id arrived. */
+  private interruptWhenTurnStarts = false;
+  /** Guards against a late turn/start response reinstating a finished turn. */
+  private lastCompletedTurnId: string | null = null;
   private pendingTurnCompletion: PendingTurnCompletion | null = null;
   private pendingApprovals = new Map<string, PendingApproval>();
   private pendingUserInputs = new Map<string, PendingUserInputRequest>();
@@ -360,6 +365,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   /** Project path stored for re-fetching skills on `skills/changed`. */
   private _projectPath: string | null = null;
   /** Prevent redundant completion fetch storms from repeated change notifications. */
+  private launchGeneration = 0;
+  private completionClient: CodexProcess | null = null;
   private _completionFetchInFlight: Promise<void> | null = null;
   private _lastCompletionEntitiesSignature: string | null = null;
   private _completionFetchCooldownUntil = 0;
@@ -421,7 +428,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   private steerTempPaths: string[] = [];
   private readonly platform: NodeJS.Platform;
 
-  constructor(platform: NodeJS.Platform = process.platform) {
+  constructor(
+    platform: NodeJS.Platform = process.platform,
+    private readonly isCatalogClient = false,
+  ) {
     super();
     this.platform = platform;
   }
@@ -834,16 +844,39 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     } while (cursor !== undefined);
   }
 
-  /** Fork at a complete turn boundary without mutating the source history. */
+  /** Fork using a disposable connection: never let the live process own the fork. */
   async forkThreadAtUserTurn(userTurnOrdinal: number): Promise<{
     threadId: string;
     thread: Record<string, unknown>;
   }> {
-    if (!this._threadId) throw new Error("No thread ID available for fork");
+    if (readCodexAppServerMode() === "external") {
+      throw new Error("Safe fork requires a disposable local Codex App Server; external server writer release is not verified");
+    }
+    const sourceThreadId = this._threadId;
+    if (!sourceThreadId || !this._projectPath) throw new Error("No thread available for fork");
+    const helper = new CodexProcess(this.platform, true);
+    try {
+      await helper.initializeOnly(this._projectPath, 10_000);
+      return await helper.forkThreadOnConnection(userTurnOrdinal, sourceThreadId);
+    } finally {
+      // Wait for actual exit/close before the caller resumes the fork elsewhere.
+      // A timeout rejects the fork instead of racing an unreleased writer lock.
+      const closing = helper.transport?.stopAndWait();
+      helper.stop();
+      await closing;
+    }
+  }
+
+  /** Low-level operation on a connection that the caller must dispose before resume. */
+  private async forkThreadOnConnection(
+    userTurnOrdinal: number,
+    sourceThreadId: string | null = this._threadId,
+  ): Promise<{ threadId: string; thread: Record<string, unknown> }> {
+    if (!sourceThreadId) throw new Error("No thread ID available for fork");
     if (!Number.isInteger(userTurnOrdinal) || userTurnOrdinal < 1) {
       throw new Error("Invalid Codex fork target");
     }
-    const source = await this.readThread(this._threadId);
+    const source = await this.readThread(sourceThreadId);
     let userCount = 0;
     let lastTurnId: string | undefined;
     for (const raw of Array.isArray(source.turns) ? source.turns : []) {
@@ -869,7 +902,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       throw new Error("Codex fork target was not found in stored history");
     }
     const response = (await this.request("thread/fork", {
-      threadId: this._threadId,
+      threadId: sourceThreadId,
       lastTurnId,
       excludeTurns: true,
     })) as Record<string, unknown>;
@@ -1054,6 +1087,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       // Only this session's transport is replaced. Late events from the old
       // process must not clear the new transport or mark the session stopped.
       this.transport?.removeAllListeners();
+      this.transport?.on("error", () => {});
       this.stop();
       this.reloadingProject = false;
       this.start(projectPath, options);
@@ -1097,7 +1131,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   }
 
   stop(): void {
+    this.launchGeneration++;
     this.stopped = true;
+    this.completionClient?.stop();
+    this.completionClient = null;
     this.recovery.setEnabled(false);
     this.rejectReadiness(new Error("codex app-server stopped"));
 
@@ -1127,12 +1164,14 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     projectPath: string,
     options?: CodexStartOptions,
   ): void {
+    this.launchGeneration++;
     this.stopped = false;
     this.recovery.setEnabled(false);
     this._threadId = null;
     this._agentNickname = null;
     this._agentRole = null;
     this.pendingTurnId = null;
+    this.interruptWhenTurnStarts = false;
     this.pendingTurnCompletion = null;
     this.pendingApprovals.clear();
     this.pendingUserInputs.clear();
@@ -1187,7 +1226,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       `[codex-process] Starting app-server (cwd: ${projectPath}, sandbox: ${sandboxLog}, approval: ${approvalLog}, reviewer: ${reviewerLog}, model: ${options?.model ?? "default"}, collaboration: ${this._collaborationMode})`,
     );
 
-    const transport = createCodexTransport(projectPath, this.platform);
+    const transport = createCodexTransport(projectPath, this.platform, this.isCatalogClient && readCodexAppServerMode() !== "external");
     this.transport = transport;
 
     transport.on("data", (chunk: string) => {
@@ -1201,15 +1240,27 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       }
     });
 
+    // A failed spawn (e.g. ENOENT) only emits "error", never "exit", so this
+    // handler must tear the transport down itself. `failed` suppresses a late
+    // "exit" from the same transport after it was already reported.
+    let failed = false;
     transport.on("error", (err) => {
-      if (this.stopped) return;
+      if (this.stopped || failed) return;
+      failed = true;
       console.error("[codex-process] app-server process error:", err);
-      this.emitMessage(codexAppServerStartError(err));
+      const startError = codexAppServerStartError(err);
+      const rejection = new Error(startError.message);
+      if (this.transport === transport) this.transport = null;
+      transport.stop();
+      this.rejectReadiness(rejection);
+      this.rejectAllPending(rejection);
+      this.emitMessage(startError);
       this.setStatus("idle");
       this.emit("exit", 1);
     });
 
     transport.on("exit", (code) => {
+      if (failed) return;
       const exitCode = code ?? 0;
       this.transport = null;
       this.rejectAllPending(new Error("codex app-server exited"));
@@ -1228,7 +1279,14 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
 
   interrupt(): void {
     this.cancelRecovery();
-    if (!this._threadId || !this.pendingTurnId) return;
+    if (!this._threadId) return;
+    if (!this.pendingTurnId) {
+      // The turn was requested but its id is not known yet: interrupt it as
+      // soon as it starts instead of silently letting it run.
+      if (this.pendingTurnCompletion) this.interruptWhenTurnStarts = true;
+      return;
+    }
+    this.interruptWhenTurnStarts = false;
 
     void this.request("turn/interrupt", {
       threadId: this._threadId,
@@ -1919,6 +1977,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     projectPath: string,
     options?: CodexStartOptions,
   ): Promise<void> {
+    const generation = this.launchGeneration;
     try {
       const supportsPermissionProfiles = await this.initializeRpcConnection();
 
@@ -2164,6 +2223,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
 
       await this.runInputLoop(options);
     } catch (err) {
+      if (generation !== this.launchGeneration) return;
       this.rejectReadiness(err);
       if (!this.stopped) {
         const message = codexErrorMessage(err);
@@ -2176,7 +2236,12 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           sessionId: this._threadId ?? undefined,
         });
       }
-      this.setStatus("idle");
+      // A failed resume must release its app-server and any thread writer.
+      // Detach state handlers but retain an error sink for late transport
+      // errors (including a WebSocket closed during initialization).
+      this.transport?.removeAllListeners();
+      this.transport?.on("error", () => {});
+      this.stop();
       this.emit("exit", 1);
     }
   }
@@ -2310,16 +2375,44 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   }
 
   private scheduleCompletionFetchFromNotification(): void {
-    if (!this._projectPath || this.stopped) return;
+    if (this.isCatalogClient || !this._projectPath || this.stopped) return;
     if (Date.now() < this._completionFetchCooldownUntil) return;
     void this.fetchCompletionEntities(this._projectPath);
+  }
+
+  /** A private, threadless process keeps catalog failures away from conversations.
+   * Use a separate external connection when configured; never resume a thread here.
+   */
+  private stopCompletionClient(client?: CodexProcess): void {
+    client?.stop();
+  }
+
+  private async createCompletionClient(projectPath: string): Promise<CodexProcess> {
+    const client = new CodexProcess(this.platform, true);
+    this.completionClient = client;
+    try {
+      await client.initializeOnly(projectPath, 10_000);
+      if (this.stopped) throw new Error("Conversation stopped during catalog initialization");
+      return client;
+    } catch (error) {
+      client.stop();
+      if (this.completionClient === client) this.completionClient = null;
+      throw error;
+    }
   }
 
   private async _fetchCompletionEntitiesInternal(
     projectPath: string,
   ): Promise<void> {
     const TIMEOUT_MS = 10_000;
+    const generation = this.launchGeneration;
+    let client: CodexProcess | undefined;
+    let releaseSlot: (() => void) | undefined;
     try {
+      releaseSlot = await acquireCatalogSlot();
+      if (this.stopped || generation !== this.launchGeneration) return;
+      client = await this.createCompletionClient(projectPath);
+      if (this.stopped || generation !== this.launchGeneration) return;
       interface SkillRaw {
         name: string;
         path: string;
@@ -2362,21 +2455,20 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         path?: string | null;
         plugins: PluginRaw[];
       }
-      const requestOrNull = <T>(
+      const requestOrNull = async <T>(
         method: string,
         params: Record<string, unknown>,
-      ): Promise<T | null> =>
-        Promise.race([
-          this.request(method, params).catch((err) => {
-            console.log(
-              `[codex-process] ${method} failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
-            );
-            return null;
-          }),
-          new Promise<null>((resolve) =>
-            setTimeout(() => resolve(null), TIMEOUT_MS),
-          ),
-        ]) as Promise<T | null>;
+      ): Promise<T | null> => {
+        try {
+          // request() owns and clears its timer and removes timed-out RPCs.
+          return await client!.request(method, params, TIMEOUT_MS) as T;
+        } catch (err) {
+          console.log(
+            `[codex-process] ${method} failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return null;
+        }
+      };
       const optionalString = (value: unknown): string | undefined =>
         typeof value === "string" ? value : undefined;
       const optionalFirstString = (value: unknown): string | undefined => {
@@ -2391,17 +2483,15 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       const appsRequest = requestOrNull<{ data?: AppRaw[] }>("app/list", {
         cursor: null,
         limit: 100,
-        threadId: this._threadId ?? undefined,
         forceRefetch: false,
       });
       const pluginsRequest = requestOrNull<{
         marketplaces?: PluginMarketplaceRaw[];
-      }>("plugin/list", { cwds: [projectPath] });
-      let skillsReady = false;
+      }>("plugin/installed", { cwds: [projectPath] });
 
       await Promise.all([
         skillsRequest.then((skillsResult) => {
-          if (this.stopped || skillsResult === null) return;
+          if (this.stopped || generation !== this.launchGeneration || skillsResult === null) return;
           const skillMetadata: CodexSkillMetadata[] = [];
           for (const entry of skillsResult.data ?? []) {
             for (const skill of entry.skills) {
@@ -2423,7 +2513,6 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
             }
           }
           this._skills = skillMetadata;
-          skillsReady = true;
           const elapsedMs =
             this._launchStartedAt > 0
               ? Date.now() - this._launchStartedAt
@@ -2434,7 +2523,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           this.emitCompletionEntitiesSnapshot("skills");
         }),
         appsRequest.then((appsResult) => {
-          if (this.stopped || appsResult === null) return;
+          if (this.stopped || generation !== this.launchGeneration || appsResult === null) return;
           this._apps = (appsResult.data ?? [])
             .filter(
               (app) =>
@@ -2448,10 +2537,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
               isAccessible: app.isAccessible ?? true,
               isEnabled: app.isEnabled ?? true,
             }));
-          if (skillsReady) this.emitCompletionEntitiesSnapshot("apps");
+          this.emitCompletionEntitiesSnapshot("apps");
         }),
         pluginsRequest.then((pluginsResult) => {
-          if (this.stopped || pluginsResult === null) return;
+          if (this.stopped || generation !== this.launchGeneration || pluginsResult === null) return;
           const pluginMetadata: CodexPluginMetadata[] = [];
           for (const marketplace of pluginsResult.marketplaces ?? []) {
             for (const plugin of marketplace.plugins ?? []) {
@@ -2483,13 +2572,17 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
             }
           }
           this._plugins = pluginMetadata;
-          if (skillsReady) this.emitCompletionEntitiesSnapshot("plugins");
+          this.emitCompletionEntitiesSnapshot("plugins");
         }),
       ]);
     } catch (err) {
       console.log(
         `[codex-process] completion entity fetch failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
       );
+    } finally {
+      this.stopCompletionClient(client);
+      if (this.completionClient === client) this.completionClient = null;
+      releaseSlot?.();
     }
   }
 
@@ -2568,7 +2661,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       this.lastTokenUsage = null;
 
       const completion = await new Promise<void>((resolve, reject) => {
-        this.pendingTurnCompletion = { resolve, reject };
+        const turnCompletion = { resolve, reject };
+        this.pendingTurnCompletion = turnCompletion;
 
         const params: Record<string, unknown> = {
           threadId: this._threadId,
@@ -2622,16 +2716,35 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         );
         void this.request("turn/start", params)
           .then((result) => {
+            if (this.pendingTurnCompletion !== turnCompletion) return;
             const turn = (result as Record<string, unknown>).turn as
               | Record<string, unknown>
               | undefined;
-            if (typeof turn?.id === "string") {
+            // The response resolves in a microtask, after any turn/completed
+            // that arrived in the same stdout chunk was already handled.
+            if (
+              typeof turn?.id === "string" &&
+              turn.id !== this.lastCompletedTurnId
+            ) {
               this.pendingTurnId = turn.id;
+              if (this.interruptWhenTurnStarts) this.interrupt();
             }
           })
           .catch((err) => {
+            if (this.pendingTurnCompletion !== turnCompletion) return;
+            if (!(err instanceof CodexRpcError)) {
+              // Missing acknowledgement is not a confirmed rejection. If the
+              // turn started, retain its lifecycle; otherwise close safely and
+              // require reconnection instead of replaying the original input.
+              if (this.inputTurnStarted || this.pendingTurnId) {
+                console.warn("[codex-process] turn/start acknowledgement lost; waiting for active turn lifecycle");
+                return;
+              }
+              this.failStdout(err instanceof Error ? err : new Error(String(err)));
+              return;
+            }
             this.pendingTurnCompletion = null;
-            reject(err instanceof Error ? err : new Error(String(err)));
+            reject(err);
           });
       }).catch((err) => {
         // Only a confirmed turn/start rejection can replay original attachments.
@@ -2994,6 +3107,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         if (typeof turn?.id === "string") {
           this.pendingTurnId = turn.id;
         }
+        if (this.interruptWhenTurnStarts) this.interrupt();
         this.lastResultText = null;
         this.pendingAgentTextByItemId.clear();
         this.confirmedAgentTextByItemId.clear();
@@ -3296,6 +3410,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     }
 
     this.pendingTurnId = null;
+    this.interruptWhenTurnStarts = false;
+    if (typeof turn?.id === "string") this.lastCompletedTurnId = turn.id;
 
     // Plan mode: emit synthetic plan approval and wait for user decision
     if (this._collaborationMode === "plan" && this.lastPlanItemText) {
@@ -3864,7 +3980,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   private request(
     method: string,
     params?: Record<string, unknown>,
-    timeoutMs?: number,
+    timeoutMs: number = 30_000,
   ): Promise<unknown> {
     const id = this.rpcSeq++;
     const envelope =

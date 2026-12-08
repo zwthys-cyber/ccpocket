@@ -272,6 +272,10 @@ function publicQueuedInput(item?: QueuedCodexInput): QueuedInputItem | undefined
 }
 
 export class SessionManager {
+  private readonly codexSteersInFlight = new Map<string, {
+    itemId: string;
+    promise: Promise<{ ok: true } | { ok: false; error: string }>;
+  }>();
   private sessions = new Map<string, SessionInfo>();
   private processMessageDelivery = new Map<
     string,
@@ -1488,7 +1492,7 @@ export class SessionManager {
     },
   ): boolean {
     const session = this.sessions.get(id);
-    if (!session || session.provider !== "codex") return false;
+    if (!session || session.provider !== "codex" || this.codexSteersInFlight.has(id)) return false;
     const current = session.codexQueuedInput;
     if (!current || current.itemId !== itemId) return false;
     session.codexQueuedInput = {
@@ -1504,6 +1508,7 @@ export class SessionManager {
   }
 
   cancelCodexQueuedInput(id: string, itemId: string): boolean {
+    if (this.codexSteersInFlight.has(id)) return false;
     const session = this.sessions.get(id);
     if (!session || session.provider !== "codex") return false;
     if (!session.codexQueuedInput || session.codexQueuedInput.itemId !== itemId) {
@@ -1516,6 +1521,27 @@ export class SessionManager {
   }
 
   async steerCodexQueuedInput(
+    id: string,
+    itemId: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const pending = this.codexSteersInFlight.get(id);
+    if (pending) return pending.itemId === itemId
+      ? pending.promise : { ok: false, error: "Another queued message is being sent." };
+    const promise = this.steerCodexQueuedInputInternal(id, itemId);
+    this.codexSteersInFlight.set(id, { itemId, promise });
+    let accepted = false;
+    try {
+      const result = await promise;
+      accepted = result.ok;
+      return result;
+    } finally {
+      this.codexSteersInFlight.delete(id);
+      const session = this.sessions.get(id);
+      if (accepted && session) this.drainCodexQueue(session);
+    }
+  }
+
+  private async steerCodexQueuedInputInternal(
     id: string,
     itemId: string,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -1538,6 +1564,12 @@ export class SessionManager {
         mentions: queued.mentions,
       });
     } catch (err) {
+      // A completed turn can race a user's steer click. If the process is
+      // already accepting input, the wrapper drains this same item once.
+      if (session.process.isWaitingForInput &&
+          err instanceof Error && /no active.*turn/i.test(err.message)) {
+        return { ok: true };
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
@@ -1566,7 +1598,7 @@ export class SessionManager {
   }
 
   private drainCodexQueue(session: SessionInfo): void {
-    if (session.provider !== "codex") return;
+    if (session.provider !== "codex" || this.codexSteersInFlight.has(session.id)) return;
     const queued = session.codexQueuedInput;
     if (!queued || !(session.process instanceof CodexProcess)) return;
     if (!session.process.isWaitingForInput) return;

@@ -66,11 +66,25 @@ describe("CodexProcess recovery integration", () => {
     if (pending === "question") vi.spyOn(internal, "hasBlockingUserInput").mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(10_000); expect(request).toHaveBeenCalledTimes(1);
   });
-  it("does not retry ambiguous transport failures or interrupted turns", async () => {
-    const { proc, internal, request } = setup(); request.mockRejectedValueOnce(new Error("connection lost"));
-    proc.sendInput("task"); await flush(); await vi.advanceTimersByTimeAsync(60_000); expect(request).toHaveBeenCalledTimes(1);
-    proc.sendInput("task2"); await flush(); internal.handleTurnCompleted({ id: "turn-test", status: "interrupted" });
-    await flush(); await vi.advanceTimersByTimeAsync(60_000); expect(request).toHaveBeenCalledTimes(2);
+  it("closes ambiguous transport failures without accepting another input or replaying", async () => {
+    const { proc, internal, request } = setup();
+    request.mockRejectedValueOnce(new Error("connection lost"));
+    proc.sendInput("task"); await flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(internal.stopped).toBe(true);
+    expect(proc.isWaitingForInput).toBe(false);
+    proc.sendInput("task2"); await flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it("does not automatically retry an interrupted turn", async () => {
+    const { proc, internal, request } = setup();
+    proc.sendInput("task"); await flush();
+    internal.handleTurnCompleted({ id: "turn-test", status: "interrupted" });
+    await flush(); await vi.advanceTimersByTimeAsync(60_000);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(proc.isWaitingForInput).toBe(true);
   });
   it("defers to upstream willRetry and drops wait state on stop", async () => {
     const { proc, internal, request } = setup(); proc.sendInput("task"); await flush();

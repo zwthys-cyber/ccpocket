@@ -80,6 +80,10 @@ function restoreEnvVar(key: string, value: string | undefined): void {
 
 describe("CodexProcess (app-server)", () => {
   beforeEach(() => {
+    vi.spyOn(CodexProcess.prototype as any, "createCompletionClient")
+      .mockImplementation(async function (this: CodexProcess) { return this; });
+    vi.spyOn(CodexProcess.prototype as any, "stopCompletionClient")
+      .mockImplementation(() => {});
     spawnMock.mockReset();
     fakeChildren.length = 0;
     temporaryPaths.length = 0;
@@ -152,6 +156,7 @@ describe("CodexProcess (app-server)", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     stopManagedCodexAppServers();
     restoreCodexAppServerEnv();
     for (const child of fakeChildren) {
@@ -831,6 +836,41 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("rejects readiness and pending RPCs when Codex CLI spawn fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const proc = new CodexProcess("linux");
+    proc.on("message", () => {});
+    const exits: Array<number | null> = [];
+    proc.on("exit", (code) => exits.push(code));
+
+    try {
+      proc.start("/tmp/project-missing-codex");
+      const ready = proc.waitUntilReady();
+
+      const err = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      fakeChildren[0].emit("error", err);
+
+      await expect(ready).rejects.toThrow(/Codex CLI is not installed/);
+      expect((proc as any).pendingRpc.size).toBe(0);
+      expect((proc as any).transport).toBeNull();
+      expect(fakeChildren[0].killed).toBe(true);
+      expect(exits.length).toBeGreaterThan(0);
+
+      const initialized = proc.initializeOnly("/tmp/project-missing-codex");
+      const err2 = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err2.code = "ENOENT";
+      fakeChildren[1].emit("error", err2);
+      await expect(initialized).rejects.toThrow(/Codex CLI is not installed/);
+      await expect(proc.waitUntilReady()).rejects.toThrow(
+        /Codex CLI is not installed/,
+      );
+    } finally {
+      errorSpy.mockRestore();
+      proc.stop();
+    }
+  });
+
   it("starts codex app-server and sends initialize + thread/start", async () => {
     const proc = new CodexProcess("linux");
     const messages: unknown[] = [];
@@ -1190,6 +1230,8 @@ describe("CodexProcess (app-server)", () => {
       expect(messages.filter((message) => message.type === "result")).toEqual([
         expect.objectContaining({ type: "result", subtype: "error" }),
       ]);
+      expect(child.killed).toBe(true);
+      expect(() => child.emit("error", new Error("late child error"))).not.toThrow();
     } finally {
       proc.stop();
       errorSpy.mockRestore();
@@ -1478,6 +1520,60 @@ describe("CodexProcess (app-server)", () => {
 
     proc.stop();
   });
+
+  it.each([
+    ["before", ["response", "started", "completed"]],
+    ["after", ["started", "completed", "response"]],
+  ])(
+    "does not reinstate a completed turn id from a turn/start response delivered %s its completion",
+    async (_label, order) => {
+      const proc = new CodexProcess("linux");
+      proc.on("message", () => {});
+      proc.start("/tmp/project-fast-turn");
+      const child = fakeChildren[0];
+
+      await tick();
+      const initReq = nextOutgoingRequest(child);
+      child.stdout.emit("data", `${JSON.stringify({ id: initReq.id, result: {} })}\n`);
+      await tick();
+      nextOutgoingNotification(child);
+      const threadReq = nextOutgoingRequest(child);
+      child.stdout.emit(
+        "data",
+        `${JSON.stringify({ id: threadReq.id, result: { thread: { id: "thr_fast" } } })}\n`,
+      );
+      await tick();
+
+      proc.sendInput("hello");
+      await tick();
+      const turnReq = nextOutgoingRequest(child);
+      expect(turnReq.method).toBe("turn/start");
+
+      const lines: Record<string, string> = {
+        response: JSON.stringify({
+          id: turnReq.id,
+          result: { turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        started: JSON.stringify({
+          method: "turn/started",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        completed: JSON.stringify({
+          method: "turn/completed",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "completed", items: [] } },
+        }),
+      };
+      // Same stdout chunk: the RPC response resolves in a microtask after
+      // every notification in the chunk has already been handled.
+      child.stdout.emit("data", `${order.map((key) => lines[key]).join("\n")}\n`);
+      await tick();
+
+      expect((proc as any).pendingTurnId).toBeNull();
+      expect(proc.status).toBe("idle");
+
+      proc.stop();
+    },
+  );
 
   it("handles managed app-server spawn errors without crashing", () => {
     process.env.BRIDGE_CODEX_APP_SERVER_MODE = "managed";
@@ -1883,6 +1979,29 @@ describe("CodexProcess (app-server)", () => {
     );
   });
 
+  it("disposes the fork helper before returning its thread", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    (proc as any)._projectPath = "/tmp/fork-project";
+    const result = { threadId: "fork", thread: { id: "fork" } };
+    vi.spyOn(CodexProcess.prototype, "initializeOnly").mockImplementation(async function (this: CodexProcess) {
+      (this as any).transport = { stop: vi.fn(), stopAndWait: async () => { disposed = true; } };
+    });
+    let disposed = false;
+    const operation = vi.spyOn(CodexProcess.prototype as any, "forkThreadOnConnection").mockImplementation(async function (this: CodexProcess, ordinal: unknown, source: unknown) {
+      expect(this).not.toBe(proc);
+      expect((this as any).isCatalogClient).toBe(true);
+      expect(ordinal).toBe(1);
+      expect(source).toBe("source");
+      expect(disposed).toBe(false);
+      return result;
+    });
+    expect(await proc.forkThreadAtUserTurn(1)).toEqual(result);
+    expect(disposed).toBe(true);
+    expect(proc.sessionId).toBe("source");
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
   it("forks through a stored turn without hydrating the fork response", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -1893,7 +2012,7 @@ describe("CodexProcess (app-server)", () => {
     vi.spyOn(proc, "readThread")
       .mockResolvedValueOnce({ turns: [first, second] })
       .mockResolvedValueOnce({ id: "fork", turns: [first] });
-    const fork = proc.forkThreadAtUserTurn(1);
+    const fork = (proc as any).forkThreadOnConnection(1);
     await tick();
     const req = nextOutgoingRequest(child);
     expect(req).toMatchObject({ method: "thread/fork", params: {
@@ -1904,13 +2023,63 @@ describe("CodexProcess (app-server)", () => {
     expect(proc.sessionId).toBe("source");
   });
 
+  it.each([true, false])("handles a missing turn/start acknowledgement safely (started=%s)", async (started) => {
+    vi.useFakeTimers();
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const internal = proc as any;
+    internal._threadId = "thread";
+    const loop = internal.runInputLoop();
+    try {
+      proc.sendInput("one message");
+      await tick();
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+      if (started) internal.handleNotification("turn/started", { threadId: "thread", turn: { id: "turn" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (started) {
+        expect(proc.status).toBe("running");
+        expect(proc.isWaitingForInput).toBe(false);
+        expect(internal.pendingTurnId).toBe("turn");
+        internal.handleNotification("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed" } });
+        await tick();
+        expect(proc.isWaitingForInput).toBe(true);
+      } else {
+        expect(internal.stopped).toBe(true);
+        expect(proc.isWaitingForInput).toBe(false);
+      }
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+    } finally {
+      proc.stop();
+      await loop;
+      vi.useRealTimers();
+    }
+  });
+
+  it("interrupts a turn as soon as it starts when stop came first", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "thread";
+    (proc as any).pendingTurnCompletion = { resolve: () => {}, reject: () => {} };
+    const request = vi.spyOn(proc as any, "request").mockResolvedValue({});
+
+    proc.interrupt();
+    expect(request).not.toHaveBeenCalled();
+
+    (proc as any).handleNotification("turn/started", { turn: { id: "turn-1" } });
+    expect(request).toHaveBeenCalledWith("turn/interrupt", {
+      threadId: "thread",
+      turnId: "turn-1",
+    });
+  });
+
+
   it("rejects a fork when an older server ignores the boundary", async () => {
     const proc = new CodexProcess("linux");
     (proc as any)._threadId = "source";
     const turns = [1, 2].map((n) => ({ id: `turn${n}`, items: [{ type: "userMessage", content: [{ type: "text", text: String(n) }] }] }));
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns });
     vi.spyOn(proc as any, "request").mockResolvedValue({ thread: { id: "fork" } });
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("update Codex CLI");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("update Codex CLI");
   });
 
   it("rejects targets inside a turn with steered user messages", async () => {
@@ -1918,7 +2087,7 @@ describe("CodexProcess (app-server)", () => {
     (proc as any)._threadId = "source";
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns: [{ id: "turn1", items: ["first", "steer"].map((text) => ({ type: "userMessage", content: [{ type: "text", text }] })) }] });
     const request = vi.spyOn(proc as any, "request");
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("multiple user messages");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("multiple user messages");
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -4652,6 +4821,57 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("isolates an oversized catalog from the conversation and releases its helper", async () => {
+    vi.mocked((CodexProcess.prototype as any).createCompletionClient).mockRestore();
+    vi.mocked((CodexProcess.prototype as any).stopCompletionClient).mockRestore();
+    process.env.BRIDGE_CODEX_APP_SERVER_MODE = "private";
+    const proc = new CodexProcess("linux");
+    const parent = new FakeChildProcess();
+    attachFakeTransport(proc as any, parent);
+    const core = (proc as any).request("thread/read", { threadId: "active-thread", includeTurns: false });
+    const coreRequest = outgoingRequests(parent)[0];
+    const fetch = (proc as any).fetchCompletionEntities("/tmp/catalog-isolation");
+    await tick();
+    const helper = fakeChildren.at(-1)!;
+    const init = await waitForOutgoingRequest(helper, "initialize");
+    helper.stdout.emit("data", JSON.stringify({ id: init.id, result: {} }) + "\n");
+    await tick();
+    helper.stdout.emit("data", JSON.stringify({ method: "app/list/updated", params: {} }) + "\n");
+    await tick();
+    expect(fakeChildren).toHaveLength(1);
+    expect(outgoingRequests(parent).map(r => r.method)).toEqual(["thread/read"]);
+    const plugin = await waitForOutgoingRequest(helper, "plugin/installed");
+    expect(plugin.params).toEqual({ cwds: ["/tmp/catalog-isolation"] });
+    expect(outgoingRequests(helper).some(r => r.method === "plugin/list")).toBe(false);
+    // A valid JSON-RPC plugin response spread across chunks, exceeding the
+    // unchanged 64 Mi-character bound before the final newline arrives.
+    helper.stdout.emit("data", `{"id":${plugin.id},"result":{"marketplaces":[],"padding":"`);
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", '"}}\n');
+    await fetch;
+    expect(helper.killed).toBe(true);
+    expect(parent.killed).toBe(false);
+    expect((proc as any).stopped).toBe(false);
+    expect((proc as any).completionClient).toBeNull();
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: coreRequest.id, result: { thread: { id: "active-thread" } } }) + "\n");
+    await expect(core).resolves.toEqual({ thread: { id: "active-thread" } });
+    proc.stop();
+  });
+
+  it("drops timed-out catalog RPCs and ignores late responses", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const request = (proc as any).request("plugin/installed", { cwds: ["/tmp"] }, 1);
+    await expect(request).rejects.toThrow("timed out");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    const sent = outgoingRequests(child)[0];
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: sent.id, result: { marketplaces: [] } }) + "\n");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    proc.stop();
+  });
+
   it("ignores completion entity update echoes during fetch cooldown", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -4671,7 +4891,7 @@ describe("CodexProcess (app-server)", () => {
     expect(outgoingRequests(child).map((request) => request.method)).toEqual([
       "skills/list",
       "app/list",
-      "plugin/list",
+      "plugin/installed",
     ]);
 
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
@@ -4683,8 +4903,8 @@ describe("CodexProcess (app-server)", () => {
     expect(appsReq.method).toBe("app/list");
     emitRpc({ method: "app/list/updated", params: {} });
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
-    expect(pluginsReq.method).toBe("plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
+    expect(pluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: pluginsReq.id, result: { marketplaces: [] } });
     await fetchPromise;
     await tick();
@@ -4710,9 +4930,9 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: refetchAppsReq.id, result: { data: [] } });
     const refetchPluginsReq = await waitForOutgoingRequest(
       child,
-      "plugin/list",
+      "plugin/installed",
     );
-    expect(refetchPluginsReq.method).toBe("plugin/list");
+    expect(refetchPluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: refetchPluginsReq.id, result: { marketplaces: [] } });
     await tick();
 
@@ -4736,7 +4956,7 @@ describe("CodexProcess (app-server)", () => {
     ) as Promise<void>;
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
     const appsReq = await waitForOutgoingRequest(child, "app/list");
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
 
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     await tick();
@@ -4758,7 +4978,7 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("emits installed enabled plugins from plugin/list as completion entities", async () => {
+  it("emits installed enabled plugins from plugin/installed as completion entities", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4779,7 +4999,7 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     const appsReq = await waitForOutgoingRequest(child, "app/list");
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       result: {
@@ -4850,7 +5070,28 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("keeps skills and apps when plugin/list fails", async () => {
+  it("publishes apps and installed plugins even when skills fail", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const messages: unknown[] = [];
+    proc.on("message", message => messages.push(message));
+    const internal = proc as any;
+    const fetch = internal.fetchCompletionEntities("/tmp/catalog-partial");
+    const apps = await waitForOutgoingRequest(child, "app/list");
+    const plugin = await waitForOutgoingRequest(child, "plugin/installed");
+    const skills = await waitForOutgoingRequest(child, "skills/list");
+    internal.handleRpcResponse({ id: apps.id, result: { data: [{ id: "github-app", name: "GitHub", description: "fixture" }] } });
+    internal.handleRpcResponse({ id: plugin.id, result: { marketplaces: [{ name: "fixture", plugins: [{ id: "github@fixture", name: "github", installed: true, enabled: true }] }] } });
+    await tick();
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    internal.handleRpcResponse({ id: skills.id, error: { code: -32601, message: "Unsupported skills" } });
+    await fetch;
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    proc.stop();
+  });
+
+  it("keeps skills and apps when plugin/installed fails", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4912,12 +5153,13 @@ describe("CodexProcess (app-server)", () => {
         ],
       },
     });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       error: { code: -32601, message: "unknown method" },
     });
     await fetchPromise;
+    expect(outgoingRequests(child).some(request => request.method === "plugin/list")).toBe(false);
 
     expect(messages).toContainEqual(
       expect.objectContaining({

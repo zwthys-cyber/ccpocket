@@ -1,3 +1,4 @@
+import { authorizeHttp } from "./http-auth.js";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -102,7 +103,7 @@ export async function startServer() {
       4,
     ),
   });
-  const galleryStore = new GalleryStore();
+  const galleryStore = new GalleryStore(API_KEY);
   const projectHistory = new ProjectHistory();
   const workspaceStore = new WorkspaceStore({
     ...(process.env.BRIDGE_WORKSPACE_FILE
@@ -187,7 +188,7 @@ export async function startServer() {
       "Access-Control-Allow-Methods",
       "GET, HEAD, POST, PUT, DELETE, OPTIONS",
     );
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Content-Length, Range");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Content-Length, Range, Authorization");
     res.setHeader(
       "Access-Control-Expose-Headers",
       "Accept-Ranges, Content-Length, Content-Range, X-File-SHA256, X-Received-Bytes",
@@ -217,6 +218,12 @@ export async function startServer() {
       const body = JSON.stringify(getVersionInfo(startedAt));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(body);
+      return;
+    }
+
+    if (!authorizeHttp(req, API_KEY)) {
+      res.writeHead(401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
       return;
     }
 
@@ -300,9 +307,18 @@ export async function startServer() {
     shuttingDown = true;
     console.log("\n[bridge] Shutting down gracefully...");
     mdns?.stop();
-    wsServer?.close();
+    const deadline = setTimeout(() => {
+      httpServer.closeAllConnections();
+      process.exit(0);
+    }, 10_000);
+    deadline.unref();
+    const socketsClosed = wsServer?.close();
     await uploadStore.dispose();
-    httpServer.close();
+    await Promise.all([
+      socketsClosed,
+      new Promise<void>((resolve) => httpServer.close(() => resolve())),
+    ]);
+    clearTimeout(deadline);
     process.exit(0);
   }
 
