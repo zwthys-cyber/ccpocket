@@ -25,6 +25,7 @@ vi.mock("node:fs", () => ({
 // Import after mocks
 const {
   checkNodeVersion,
+  checkBubblewrap,
   checkGit,
   checkCliProviders,
   checkDependencies,
@@ -42,6 +43,23 @@ const {
 describe("doctor checks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("checkBubblewrap", () => {
+    it("reports a working Linux sandbox", async () => {
+      if (process.platform !== "linux") return;
+      mockExecSync.mockReturnValue("bubblewrap 0.11.0");
+      expect((await checkBubblewrap()).status).toBe("pass");
+      expect(mockExecSync).toHaveBeenCalledWith(
+        "bwrap --unshare-user --ro-bind / / -- /usr/bin/true",
+        { timeout: 5_000, stdio: "ignore" },
+      );
+    });
+    it("warns when bubblewrap or user namespaces are unavailable", async () => {
+      if (process.platform !== "linux") return;
+      mockExecSync.mockImplementation(() => { throw new Error("blocked"); });
+      expect((await checkBubblewrap()).status).toBe("warn");
+    });
   });
 
   describe("checkNodeVersion", () => {

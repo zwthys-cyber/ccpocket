@@ -1308,6 +1308,36 @@ describe("SessionManager codex path", () => {
     ).toBe(true);
   });
 
+  it("sends concurrent steer clicks once and does not drain during the RPC", async () => {
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/tmp/project-codex", undefined, undefined, undefined, "codex");
+    manager.queueCodexInput(id, { itemId: "queued", text: "once", createdAt: new Date().toISOString() });
+    let complete!: () => void;
+    codexInstances[0].steerInputStructured.mockImplementationOnce(() => new Promise<void>(resolve => { complete = resolve; }));
+    const first = manager.steerCodexQueuedInput(id, "queued");
+    const second = manager.steerCodexQueuedInput(id, "queued");
+    expect(manager.cancelCodexQueuedInput(id, "queued")).toBe(false);
+    codexInstances[0].isWaitingForInput = true;
+    (manager as any).drainCodexQueue(manager.get(id));
+    expect(codexInstances[0].sendInputStructured).not.toHaveBeenCalled();
+    complete();
+    expect(await first).toEqual({ ok: true });
+    expect(await second).toEqual({ ok: true });
+    expect(codexInstances[0].steerInputStructured).toHaveBeenCalledTimes(1);
+    expect(manager.get(id)?.codexQueuedInput).toBeUndefined();
+  });
+
+  it("delivers a queued message normally when the target turn ended before steering", async () => {
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/tmp/project-codex", undefined, undefined, undefined, "codex");
+    manager.queueCodexInput(id, { itemId: "queued", text: "next turn", createdAt: new Date().toISOString() });
+    codexInstances[0].isWaitingForInput = true;
+    codexInstances[0].steerInputStructured.mockRejectedValueOnce(new Error("No active Codex turn to steer"));
+    expect(await manager.steerCodexQueuedInput(id, "queued")).toEqual({ ok: true });
+    expect(codexInstances[0].sendInputStructured).toHaveBeenCalledTimes(1);
+    expect(manager.get(id)?.codexQueuedInput).toBeUndefined();
+  });
+
   it("keeps queued codex input when steer fails", async () => {
     const manager = new SessionManager(() => {});
     const sessionId = manager.create(

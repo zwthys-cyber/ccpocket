@@ -19,6 +19,7 @@ export abstract class CodexTransport extends EventEmitter<CodexTransportEvents> 
   abstract start(projectPath: string): void;
   abstract write(envelope: Record<string, unknown>): void;
   abstract stop(): void;
+  async stopAndWait(): Promise<void> { this.stop(); }
   abstract get isRunning(): boolean;
 }
 
@@ -105,6 +106,21 @@ class StdioCodexTransport extends CodexTransport {
     this.child.stdin.write(`${JSON.stringify(envelope)}\n`);
   }
 
+  async stopAndWait(): Promise<void> {
+    const child = this.child;
+    if (!child || child.exitCode != null || child.signalCode != null) { this.stop(); return; }
+    await new Promise<void>((resolve, reject) => {
+      const onExit = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        child.removeListener("exit", onExit);
+        child.kill("SIGKILL");
+        reject(new Error("Codex helper did not exit after SIGTERM"));
+      }, 5_000);
+      child.once("exit", onExit);
+      this.stop();
+    });
+  }
+
   stop(): void {
     if (this.child) {
       this.child.kill("SIGTERM");
@@ -150,6 +166,21 @@ class WebSocketCodexTransport extends CodexTransport {
     this.queue.push(payload);
   }
 
+  async stopAndWait(): Promise<void> {
+    const ws = this.ws;
+    if (!ws || ws.readyState === WebSocket.CLOSED) { this.stop(); return; }
+    await new Promise<void>((resolve, reject) => {
+      const onClose = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        ws.removeListener("close", onClose);
+        ws.terminate();
+        reject(new Error("Codex helper connection did not close"));
+      }, 5_000);
+      ws.once("close", onClose);
+      this.stop();
+    });
+  }
+
   stop(): void {
     this.stopped = true;
     this.queue = [];
@@ -183,7 +214,7 @@ class WebSocketCodexTransport extends CodexTransport {
     });
 
     ws.on("error", (err) => {
-      if (this.shouldRetry()) return;
+      if (this.stopped || this.shouldRetry()) return;
       this.emit("error", err instanceof Error ? err : new Error(String(err)));
     });
 
@@ -278,8 +309,9 @@ const managedServers = new Map<string, ManagedCodexAppServer>();
 export function createCodexTransport(
   projectPath: string,
   platform: NodeJS.Platform = process.platform,
+  forcePrivate = false,
 ): CodexTransport {
-  const mode = readCodexAppServerMode();
+  const mode = forcePrivate ? "private" : readCodexAppServerMode();
   if (mode === "external") {
     return new WebSocketCodexTransport(readCodexAppServerUrl(mode));
   }

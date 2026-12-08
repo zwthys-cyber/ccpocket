@@ -1485,6 +1485,39 @@ class _NewSessionSheetContentState extends State<_NewSessionSheetContent> {
               onDeleted: _removeWritableRoot,
             ),
           ],
+          if (pageProvider == Provider.claude &&
+              _claudeModelList.any((model) => model.startsWith('deepseek-')))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('DeepSeek'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final model in _claudeModelList.where(
+                        (model) => model.startsWith('deepseek-'),
+                      ))
+                        ChoiceChip(
+                          key: ValueKey('deepseek_model_$model'),
+                          label: Text(model),
+                          selected: _selectedClaudeModel == model,
+                          onSelected: (selected) {
+                            setState(() {
+                              _selectedClaudeModel = selected ? model : null;
+                              _selectedClaudeFallbackModel = null;
+                              _normalizeSelectedClaudeEffort();
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 12),
           _OptionsSection(
             appColors: appColors,

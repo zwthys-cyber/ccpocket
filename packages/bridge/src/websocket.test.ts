@@ -6892,7 +6892,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
     (bridge as any).codexAutoReviewPolicyLoaded = true;
 
     (bridge as any).handleClientMessage(
@@ -6965,7 +6965,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).handleClientMessage(
       {
@@ -7159,7 +7159,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).handleClientMessage(
       {
@@ -7300,7 +7300,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
     await (bridge as any).handleClientMessage(
       {
         type: "client_capabilities",
@@ -7508,7 +7508,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
     (bridge as any).codexAutoReviewPolicyLoaded = true;
 
     (bridge as any).handleClientMessage(
@@ -7603,7 +7603,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).handleClientMessage(
       {
@@ -8203,13 +8203,13 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     });
     const first = { readyState: OPEN_STATE, send: vi.fn() } as any;
     const late = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(first);
+    registerFakeClient(bridge, first);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
       text: "before ",
     });
-    (bridge as any).wss.clients.add(late);
+    registerFakeClient(bridge, late);
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
       text: "after",
@@ -8239,7 +8239,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 100,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8279,7 +8279,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 100,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8318,7 +8318,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMaxChars: 2,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8348,8 +8348,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     });
     const included = { readyState: OPEN_STATE, send: vi.fn() } as any;
     const excluded = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(included);
-    (bridge as any).wss.clients.add(excluded);
+    registerFakeClient(bridge, included);
+    registerFakeClient(bridge, excluded);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8385,7 +8385,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 100,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
     const destroy = vi.spyOn((bridge as any).sessionManager, "destroy");
 
     (bridge as any).broadcastSessionMessage("s-1", {
@@ -8413,7 +8413,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 100,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8440,7 +8440,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       recordingStore: recordingStore as any,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
@@ -8487,7 +8487,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 0,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (disabledBridge as any).wss.clients.add(ws);
+    registerFakeClient(disabledBridge, ws);
     (disabledBridge as any).broadcastSessionMessage("s-1", {
       type: "stream_delta",
       text: "now",
@@ -8504,8 +8504,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     });
     const first = { readyState: OPEN_STATE, send: vi.fn() } as any;
     const second = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(first);
-    (bridge as any).wss.clients.add(second);
+    registerFakeClient(bridge, first);
+    registerFakeClient(bridge, second);
 
     (bridge as any).broadcastSessionMessage("s-1", {
       type: "thinking_delta",
@@ -8920,8 +8920,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
-    (bridge as any).wss.clients.add(otherWs);
+    registerFakeClient(bridge, ws);
+    registerFakeClient(bridge, otherWs);
 
     (bridge as any).handleClientMessage(
       {
@@ -9222,8 +9222,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
-    (bridge as any).wss.clients.add(otherWs);
+    registerFakeClient(bridge, ws);
+    registerFakeClient(bridge, otherWs);
 
     (bridge as any).handleClientMessage(
       {
@@ -9608,8 +9608,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       readyState: OPEN_STATE,
       send: vi.fn(),
     } as any;
-    (bridge as any).wss.clients.add(ws);
-    (bridge as any).wss.clients.add(otherWs);
+    registerFakeClient(bridge, ws);
+    registerFakeClient(bridge, otherWs);
 
     (bridge as any).handleClientMessage(
       {
@@ -9769,7 +9769,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       deltaBatchMs: 100,
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
-    (bridge as any).wss.clients.add(ws);
+    registerFakeClient(bridge, ws);
 
     // Create a session first
     (bridge as any).handleClientMessage(
@@ -10601,3 +10601,11 @@ describe("performance mode delivery", () => {
     } finally { bridge.close(); server.close(); }
   });
 });
+
+/** Manual clients must implement the shutdown lifecycle of a real WebSocket. */
+function registerFakeClient(bridge: BridgeWebSocketServer, client: any): void {
+  const clients = (bridge as any).wss.clients as Set<unknown>;
+  client.close ??= vi.fn(() => clients.delete(client));
+  client.terminate ??= vi.fn(() => clients.delete(client));
+  clients.add(client);
+}
