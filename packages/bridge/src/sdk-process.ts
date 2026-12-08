@@ -12,6 +12,7 @@ import {
   type ModelInfo,
 } from "@anthropic-ai/claude-agent-sdk";
 import { isClaudeBedrockModeEnabled } from "./claude-provider.js";
+import { resolveDeepSeekProvider } from "./deepseek-provider.js";
 import {
   normalizeToolResultContent,
   type ServerMessage,
@@ -791,7 +792,8 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
 
     this.setStatus("starting");
 
-    if (!canStartClaudeSdk()) {
+    const deepSeek = /^deepseek-/i.test(options?.model ?? "");
+    if (!deepSeek && !canStartClaudeSdk()) {
       // Defer the failure until SessionManager has registered the process and
       // its listeners. This keeps the structured error visible to clients.
       queueMicrotask(() => {
@@ -833,10 +835,14 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
       this.initTimeoutId = null;
     }, 3000);
 
+    const deepSeek = /^deepseek-/i.test(options?.model ?? "")
+      ? resolveDeepSeekProvider(options!.model!)
+      : undefined;
     this.queryInstance = query({
       prompt: this.createUserMessageStream(),
       options: {
         cwd: projectPath,
+        ...(deepSeek ? { env: { ...process.env, ...deepSeek.env } } : {}),
         ...(options?.additionalDirectories?.length
           ? { additionalDirectories: options.additionalDirectories }
           : {}),
@@ -848,7 +854,7 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         ...(options?.effort ? { effort: options.effort } : {}),
         ...(options?.maxTurns != null ? { maxTurns: options.maxTurns } : {}),
         ...(options?.maxBudgetUsd != null ? { maxBudgetUsd: options.maxBudgetUsd } : {}),
-        ...(options?.fallbackModel ? { fallbackModel: options.fallbackModel } : {}),
+        ...(!deepSeek && options?.fallbackModel ? { fallbackModel: options.fallbackModel } : {}),
         ...(options?.forkSession != null ? { forkSession: options.forkSession } : {}),
         ...(options?.persistSession != null ? { persistSession: options.persistSession } : {}),
         hooks: {
