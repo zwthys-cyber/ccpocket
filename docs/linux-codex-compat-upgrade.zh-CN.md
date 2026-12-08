@@ -49,7 +49,7 @@ Gallery 图片 URL 为只读、单一路径 HMAC capability，不含 API key；A
 - AlmaLinux / Rocky：`sudo dnf install bubblewrap age rclone`，缺少 age/rclone 包时使用发行版受信仓库或官方发行物。
 - Ubuntu / Debian：`sudo apt-get update && sudo apt-get install bubblewrap age rclone`。
 - Bridge doctor 增加 bwrap 版本和 user namespace 实际探测；若 SELinux/AppArmor/容器策略阻止，修复主机策略，不要设置危险绕过沙箱的参数。
-- systemd unit 保留 `Restart=on-failure`，显式 SIGTERM、control-group、30 秒停止期限和 UMask=0077。用户服务需要管理员执行 `loginctl enable-linger <服务账户>` 以支持无人登录开机自启。已有生产 unit 不会自动修改。
+- systemd unit 保留 `Restart=on-failure`，显式 SIGTERM、control-group、30 秒停止期限和 UMask=0077。生成的服务文件含环境配置，创建和更新后均限制为 0600。用户服务需要管理员执行 `loginctl enable-linger <服务账户>` 以支持无人登录开机自启。已有生产 unit 不会自动修改。
 
 Nginx 的 server 块（TLS 证书路径使用你自己的有效证书）可使用：
 

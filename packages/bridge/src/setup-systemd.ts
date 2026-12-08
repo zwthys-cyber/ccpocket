@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, unlinkSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -203,7 +203,8 @@ WantedBy=default.target
 `;
 
   console.log(`==> Writing ${servicePath}`);
-  writeFileSync(servicePath, unit);
+  writeFileSync(servicePath, unit, { mode: 0o600 });
+  chmodSync(servicePath, 0o600);
 
   // Reload and enable
   console.log("==> Registering service...");
