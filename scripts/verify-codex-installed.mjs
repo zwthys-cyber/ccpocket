@@ -25,6 +25,7 @@ await mkdir(installed, { recursive: true });
 await writeFile(join(installed, 'plugin.json'), JSON.stringify({ name: 'github-fixture' }));
 await writeFile(join(home, 'config.toml'), '[features]\nplugins = true\nremote_plugin = false\n[plugins."github-fixture@openai-api-curated"]\nenabled = true\n');
 const child = spawn(process.env.CODEX_BIN ?? 'codex', ['app-server', '--listen', 'stdio://'], {
+  detached: process.platform !== 'win32',
   env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'],
 });
 const pending = new Map();
@@ -68,8 +69,12 @@ try {
   }
 } finally {
   for (const waiter of pending.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('Closing probe')); }
-  child.kill('SIGTERM');
+  // Codex can leave a background marketplace git clone running after its own
+  // exit. Terminate only this probe's detached process group before cleanup.
+  if (process.platform !== 'win32' && child.pid) {
+    try { process.kill(-child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  } else child.kill('SIGTERM');
   await new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
   lines.close();
-  await rm(home, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
