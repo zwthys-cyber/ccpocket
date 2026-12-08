@@ -214,7 +214,7 @@ class WebSocketCodexTransport extends CodexTransport {
     });
 
     ws.on("error", (err) => {
-      if (this.shouldRetry()) return;
+      if (this.stopped || this.shouldRetry()) return;
       this.emit("error", err instanceof Error ? err : new Error(String(err)));
     });
 

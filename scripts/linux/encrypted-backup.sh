@@ -30,7 +30,7 @@ for source in "$@"; do
 done
 # No plaintext archive is written. pipefail prevents uploading partial backups.
 # Include sessions, archived_sessions, plugin installation files and SQLite stores together.
-tar --create --gzip --file=- --directory / \
+tar --create --gzip --hard-dereference --file=- --directory / \
   -- "${paths[@]}" | age --recipient "$recipient" --output "$staging/archive.age"
 ln -- "$staging/archive.age" "$output"
 sha256sum -- "$output" > "$output.sha256"

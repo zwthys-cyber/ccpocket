@@ -1,3 +1,13 @@
+## [Unreleased] — Codex 0.174 compatibility maintenance
+
+- Use native plugin/installed on an isolated, threadless catalog connection; retain the 64 Mi-character safety boundary and skip plugin catalogs on unsupported servers.
+- Bound catalog concurrency and timeouts, ignore recursive refresh and stale generations, preserve external server identity.
+- Port upstream startup failure, late turn/start and early interrupt fixes; dispose fork helpers before resuming their thread and release failed bootstrap connections.
+- Serialize queued steer requests and safely deliver the message as the next turn when the original turn has ended.
+- Protect HTTP diagnostics and Gallery mutations with Bearer authentication; issue path-bound Gallery read capabilities and update mobile HTTP requests.
+- Refresh dependency resolutions; add Bubblewrap diagnostics, explicit systemd shutdown permissions, age backup/staging restore and isolated Linux runtime CI.
+- Full Sozoro upstream synchronization and authenticated production-account E2E are not included in this maintenance patch. See docs/linux-codex-compat-upgrade.zh-CN.md.
+
 # Changelog
 
 All notable changes to `@ccpocket/bridge` will be documented in this file.

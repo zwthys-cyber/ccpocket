@@ -2,7 +2,8 @@
 # GitHub Actions container only. Installs dependencies inside an ephemeral container.
 set -euo pipefail
 if command -v dnf >/dev/null; then
-  dnf -q install -y curl tar gzip libstdc++ ca-certificates
+  dnf -q install -y tar gzip libstdc++ ca-certificates
+  if ! command -v curl >/dev/null; then dnf -q install -y curl-minimal; fi
 else
   apt-get update -qq
   apt-get install -y -qq curl tar gzip libstdc++6 ca-certificates

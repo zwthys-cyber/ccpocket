@@ -849,6 +849,9 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     threadId: string;
     thread: Record<string, unknown>;
   }> {
+    if (readCodexAppServerMode() === "external") {
+      throw new Error("Safe fork requires a disposable local Codex App Server; external server writer release is not verified");
+    }
     const sourceThreadId = this._threadId;
     if (!sourceThreadId || !this._projectPath) throw new Error("No thread available for fork");
     const helper = new CodexProcess(this.platform, true);
@@ -1083,7 +1086,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       await this._completionFetchInFlight;
       // Only this session's transport is replaced. Late events from the old
       // process must not clear the new transport or mark the session stopped.
-      this.transport?.removeAllListeners();
+      this.transport?.removeAllListeners("data");
+      this.transport?.removeAllListeners("exit");
       this.stop();
       this.reloadingProject = false;
       this.start(projectPath, options);
@@ -2657,7 +2661,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       this.lastTokenUsage = null;
 
       const completion = await new Promise<void>((resolve, reject) => {
-        this.pendingTurnCompletion = { resolve, reject };
+        const turnCompletion = { resolve, reject };
+        this.pendingTurnCompletion = turnCompletion;
 
         const params: Record<string, unknown> = {
           threadId: this._threadId,
@@ -2711,6 +2716,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         );
         void this.request("turn/start", params)
           .then((result) => {
+            if (this.pendingTurnCompletion !== turnCompletion) return;
             const turn = (result as Record<string, unknown>).turn as
               | Record<string, unknown>
               | undefined;
@@ -2725,8 +2731,20 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
             }
           })
           .catch((err) => {
+            if (this.pendingTurnCompletion !== turnCompletion) return;
+            if (!(err instanceof CodexRpcError)) {
+              // Missing acknowledgement is not a confirmed rejection. If the
+              // turn started, retain its lifecycle; otherwise close safely and
+              // require reconnection instead of replaying the original input.
+              if (this.inputTurnStarted || this.pendingTurnId) {
+                console.warn("[codex-process] turn/start acknowledgement lost; waiting for active turn lifecycle");
+                return;
+              }
+              this.failStdout(err instanceof Error ? err : new Error(String(err)));
+              return;
+            }
             this.pendingTurnCompletion = null;
-            reject(err instanceof Error ? err : new Error(String(err)));
+            reject(err);
           });
       }).catch((err) => {
         // Only a confirmed turn/start rejection can replay original attachments.

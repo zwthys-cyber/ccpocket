@@ -136,3 +136,6 @@ cd apps/mobile && flutter pub get && cd ../..
 ## 许可证
 
 [MIT](LICENSE)
+
+
+Linux / Codex 0.174 compatibility maintenance: [升级、加密备份与回滚说明](docs/linux-codex-compat-upgrade.zh-CN.md).

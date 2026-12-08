@@ -2021,6 +2021,39 @@ describe("CodexProcess (app-server)", () => {
     expect(proc.sessionId).toBe("source");
   });
 
+  it.each([true, false])("handles a missing turn/start acknowledgement safely (started=%s)", async (started) => {
+    vi.useFakeTimers();
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const internal = proc as any;
+    internal._threadId = "thread";
+    const loop = internal.runInputLoop();
+    try {
+      proc.sendInput("one message");
+      await tick();
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+      if (started) internal.handleNotification("turn/started", { threadId: "thread", turn: { id: "turn" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (started) {
+        expect(proc.status).toBe("running");
+        expect(proc.isWaitingForInput).toBe(false);
+        expect(internal.pendingTurnId).toBe("turn");
+        internal.handleNotification("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed" } });
+        await tick();
+        expect(proc.isWaitingForInput).toBe(true);
+      } else {
+        expect(internal.stopped).toBe(true);
+        expect(proc.isWaitingForInput).toBe(false);
+      }
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+    } finally {
+      proc.stop();
+      await loop;
+      vi.useRealTimers();
+    }
+  });
+
   it("interrupts a turn as soon as it starts when stop came first", async () => {
     const proc = new CodexProcess("linux");
     (proc as any)._threadId = "thread";
