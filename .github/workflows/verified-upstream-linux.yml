@@ -1,0 +1,32 @@
+name: Verified upstream Linux runtime
+on:
+  push:
+    branches: [verify/linux-upstream-20261210]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['almalinux:9', 'rockylinux:9', 'ubuntu:24.04', 'debian:12-slim']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48413016147
+          name: bridge-linux-x64-upstream-48413016147
+      - name: Verify exact source and prepare runtime filenames
+        run: |
+          test "$(cat BUILD_COMMIT)" = 184995065b4ae00fe28f3419ef7ce5108cf1f8f4
+          mv bridge-linux-x64-upstream.tar.gz bridge-linux-x64.tar.gz
+          sed 's/bridge-linux-x64-upstream.tar.gz/bridge-linux-x64.tar.gz/' bridge-linux-x64-upstream.tar.gz.sha256 > bridge-linux-x64.tar.gz.sha256
+      - name: Verify authenticated runtime and graceful shutdown
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: docker run --rm -v "$PWD:/artifact:ro" "$DISTRO" bash /artifact/scripts/linux/runtime-smoke.sh
