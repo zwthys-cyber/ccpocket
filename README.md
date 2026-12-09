@@ -5,7 +5,7 @@
 用手机聊天的方式操作 Codex 和 Claude：发出指令、批准下一步、查看结果。
 换到平板或 Mac，也能继续同一项工作。
 
-**[下载 iPhone / iPad 安装包（1.140.13，构建 276）](https://github.com/zwthys-cyber/ccpocket/releases/download/trollstore/v1.140.13%2B276/CC-Pocket-TrollStore-unsigned.ipa)** · [版本说明与 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.13%2B276) · [安装指南](https://zwthys-cyber.github.io/ccpocket/install/?lang=zh)
+**[下载 iPhone / iPad 安装包（1.141.1，构建 278）](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa)** · [版本说明与 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.133.0-18499506) · [安装指南](https://zwthys-cyber.github.io/ccpocket/install/?lang=zh)
 
 [English README](README.en.md) | [日本語 README](README.ja.md) | [한국어 README](README.ko.md)
 
@@ -20,13 +20,15 @@
 无需 Apple Developer 账号的 TrollStore 未签名 IPA；目前没有 App Store、Google Play
 或官方推送服务。
 
-### 当前服务器版 Bridge 1.122.0
+### Bridge 1.133.0 升级交付（尚未部署生产）
 
-2026-11-27 已部署维护补丁 [`fa20a82`](https://github.com/zwthys-cyber/ccpocket/tree/fa20a82c9f9203305e1220fd9fec39f1c7827de4)。配合手机端 1.140.9（272），修复 Codex 重连后重复显示气泡、插话时间错误和图库并发删除失败。手机界面自动跟随系统语言，DeepSeek Flash 与 `deepseek-v4-pro` 继续可用。
+已生成包含生产依赖的 Linux x64 运行包，通过 AlmaLinux 9、Rocky Linux 9、Ubuntu 24.04、Debian 12 容器验证；保留 Codex 64 Mi-character 限制、目录查询隔离和 DeepSeek 后端。手机端 278 恢复原有雾蓝主题和完整界面。
 
-- 新装 Linux x64 服务器可[下载完整运行包](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.122.0-fa20a82/deepseek-server-runtime.zip)。包内包含生产依赖。已有服务器的升级条件见 [Bridge 发布说明](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.122.0-fa20a82)。
-- [线上版本、构建记录与校验方法](docs/bridge-server-status.zh-CN.md)
+- [运行包与 IPA 长期下载](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.133.0-18499506)
+- [验证范围、升级命令、备份与回滚](docs/upgrade-delivery-20261210.zh-CN.md)
 - [DeepSeek 配置与模型选择](docs/deepseek.zh-CN.md)
+
+以下从零安装教程和旧发布记录描述 1.122.0 历史包。升级到本次交付请使用上面的独立升级说明，不要把旧版本命令直接套用于现有服务器。
 
 ### 新服务器安装：先看这份中文教程
 
@@ -49,7 +51,7 @@
 
 | 平台 | 安装 |
 |------|------|
-| **iOS / iPadOS（TrollStore）** | 在支持 TrollStore 的设备上打开[1.140.13（276）未签名 IPA](https://github.com/zwthys-cyber/ccpocket/releases/download/trollstore/v1.140.13%2B276/CC-Pocket-TrollStore-unsigned.ipa)，用 TrollStore 安装。可下载 [SHA-256 校验文件](https://github.com/zwthys-cyber/ccpocket/releases/download/trollstore/v1.140.13%2B276/CC-Pocket-TrollStore-unsigned.ipa.sha256)。 |
+| **iOS / iPadOS（TrollStore）** | [1.141.1（278）IPA](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa)，[校验文件](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa.sha256)。用 TrollStore 原位覆盖安装，不先卸载；已恢复 276 的主题与界面。 |
 | **Android / macOS / Linux / Windows** | 此分支暂未提供经过验证的公开安装包，可按开发说明自行构建。 |
 
 ## 免费使用

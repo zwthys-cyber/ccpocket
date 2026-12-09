@@ -1,0 +1,95 @@
+name: Publish verified maintained Bridge delivery
+on:
+  push:
+    branches: [release/bridge-1.133.0-final]
+    paths:
+      - .github/workflows/publish-maintained-delivery.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: maintained-delivery-bridge-1.133.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: bridge-maintained/v1.133.0-18499506
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify delivery source matches tested code
+        run: |
+          set -euo pipefail
+          git diff --exit-code 184995065b4ae00fe28f3419ef7ce5108cf1f8f4 HEAD -- packages/bridge package.json package-lock.json scripts/linux ':(exclude)packages/bridge/CHANGELOG.md'
+          git diff --exit-code 9488e43302d909ab91ad00524e5db1fd701e2baa HEAD -- apps/mobile
+          for run_id in 48413016147 48414255215 48421766062; do
+            test "$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq '.conclusion')" = success
+          done
+          gh api "repos/$GH_REPO/actions/runs/48223223099/jobs" > "$RUNNER_TEMP/original-tests.json"
+          python3 - <<'PY'
+          import json,os
+          data=json.load(open(os.environ['RUNNER_TEMP']+'/original-tests.json'))
+          steps={step['name']:step['conclusion'] for job in data['jobs'] for step in job['steps']}
+          for name in ['Type check merged Bridge','Test merged Bridge','Build merged Bridge','Audit production dependencies']:
+              assert steps.get(name)=='success',name
+          PY
+      - name: Download immutable verified artifacts and check ZIP digests
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16340170373/zip" > "$RUNNER_TEMP/bridge.zip"
+          gh api "repos/$GH_REPO/actions/artifacts/16342634712/zip" > "$RUNNER_TEMP/ipa.zip"
+          printf '%s  %s\n' 48777d2baaec208a6c3ad317c2344fefbd2e88fbdae6e20d534bd14a61126017 "$RUNNER_TEMP/bridge.zip" | sha256sum --check
+          printf '%s  %s\n' 4ad563ec8e228d9a765ded2a945f68613b102ff0b064e9bf0914a7a0f5636aeb "$RUNNER_TEMP/ipa.zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/ipa" delivery
+          unzip -q "$RUNNER_TEMP/bridge.zip" -d "$RUNNER_TEMP/bridge"
+          unzip -q "$RUNNER_TEMP/ipa.zip" -d "$RUNNER_TEMP/ipa"
+          (cd "$RUNNER_TEMP/bridge" && sha256sum --check bridge-linux-x64-upstream.tar.gz.sha256)
+          (cd "$RUNNER_TEMP/ipa" && sha256sum --check SHA256SUMS)
+          test "$(cat "$RUNNER_TEMP/bridge/BUILD_COMMIT")" = 184995065b4ae00fe28f3419ef7ce5108cf1f8f4
+          test "$(tar -xOf "$RUNNER_TEMP/bridge/bridge-linux-x64-upstream.tar.gz" BUILD_COMMIT)" = 184995065b4ae00fe28f3419ef7ce5108cf1f8f4
+          test "$(cat "$RUNNER_TEMP/ipa/BUILD_COMMIT")" = 9488e43302d909ab91ad00524e5db1fd701e2baa
+          cp "$RUNNER_TEMP/bridge/bridge-linux-x64-upstream.tar.gz" delivery/
+          cp "$RUNNER_TEMP/bridge/bridge-linux-x64-upstream.tar.gz.sha256" delivery/
+          cp "$RUNNER_TEMP/bridge/BUILD_COMMIT" delivery/
+          cp "$RUNNER_TEMP/ipa/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa" delivery/
+          cp "$RUNNER_TEMP/ipa/SHA256SUMS" delivery/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa.sha256
+          cp "$RUNNER_TEMP/ipa/BUILD_COMMIT" delivery/IPA_BUILD_COMMIT
+          cp "$RUNNER_TEMP/ipa/UI_BASELINE" delivery/
+          cp docs/upgrade-delivery-20261210.zh-CN.md delivery/UPGRADE.zh-CN.md
+          cp docs/mobile-ui-restoration-1.141.1.zh-CN.md delivery/IPA-INSTALLATION.zh-CN.md
+          cp docs/linux-codex-compat-upgrade.zh-CN.md delivery/
+          cp scripts/linux/encrypted-backup.sh scripts/linux/encrypted-restore.py delivery/
+          git rev-parse HEAD > delivery/DELIVERY_COMMIT
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path('delivery')
+          data={'delivery_commit':os.environ['GITHUB_SHA'],'bridge_commit':'184995065b4ae00fe28f3419ef7ce5108cf1f8f4','ipa_commit':'9488e43302d909ab91ad00524e5db1fd701e2baa','upstream_commit':'e2dcf534f93016310ccba84e47fa6c6b8159679d','bridge_version':'1.133.0','ipa_version':'1.141.1+278','verified_runs':[48223223099,48413016147,48414255215,48421766062],'production_deployed':False,'sha256':{p.name:hashlib.file_digest(p.open('rb'),'sha256').hexdigest() for p in root.iterdir() if p.is_file()}}
+          (root/'DELIVERY.json').write_text(json.dumps(data,indent=2)+'\n')
+          PY
+          (cd delivery && sha256sum -- * > SHA256SUMS)
+      - name: Publish pre-release without npm publication or deployment
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$GITHUB_SHA"
+            gh release upload "$RELEASE_TAG" delivery/* --clobber
+          else
+            gh release create "$RELEASE_TAG" delivery/* \
+              --target "$GITHUB_SHA" --prerelease \
+              --title 'CC Pocket Bridge 1.133.0 + IPA 1.141.1 (278)' \
+              --notes-file docs/upgrade-delivery-20261210.zh-CN.md
+          fi
+          gh release view "$RELEASE_TAG" --json url,tagName,isPrerelease,assets
+      - name: Verify uploaded release assets match local delivery bytes
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/published"
+          diff --recursive delivery "$RUNNER_TEMP/published"
+          (cd "$RUNNER_TEMP/published" && sha256sum --check SHA256SUMS)

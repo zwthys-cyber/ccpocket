@@ -1,3 +1,5 @@
+> 本页后续内容是 1.122.0 历史发布和当时的部署记录，不代表当前服务器状态。本次 Bridge 1.133.0 交付尚未部署，main 也尚未更新。最新交付、278 客户端和回滚说明见 [升级交付](upgrade-delivery-20261210.zh-CN.md)。
+
 # 当前服务器版本与构建记录
 
 维护服务器已于 **2026-11-27 10:06 UTC** 切换到 Bridge **1.122.0** 的 `fa20a82` 补丁。上一版构建 `fe64d77` 也报告 1.122.0；核对本次升级时可查看运行目录里的 `BUILD_COMMIT`。[线上部署记录](https://api.github.com/repos/zwthys-cyber/ccpocket/deployments/8107034824/statuses)

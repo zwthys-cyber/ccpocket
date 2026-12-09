@@ -1,4 +1,6 @@
-## [Unreleased] — Codex 0.174 compatibility maintenance
+## [1.133.0-maintained.18499506] - 2026-12-10
+
+Fork runtime delivery label; package version remains 1.133.0. No npm publication.
 
 - Use native plugin/installed on an isolated, threadless catalog connection; retain the 64 Mi-character safety boundary and skip plugin catalogs on unsupported servers.
 - Bound catalog concurrency and timeouts, ignore recursive refresh and stale generations, preserve external server identity.
@@ -6,7 +8,9 @@
 - Serialize queued steer requests and safely deliver the message as the next turn when the original turn has ended.
 - Protect HTTP diagnostics and Gallery mutations with Bearer authentication; issue path-bound Gallery read capabilities and update mobile HTTP requests.
 - Refresh dependency resolutions; add Bubblewrap diagnostics, explicit systemd shutdown permissions, age backup/staging restore and isolated Linux runtime CI.
-- Full Sozoro upstream synchronization and authenticated production-account E2E are not included in this maintenance patch. See docs/linux-codex-compat-upgrade.zh-CN.md.
+- Synchronize the Bridge to pinned upstream e2dcf534 while retaining CC Pocket packaging and the server-side DeepSeek implementation. Four Linux distribution container checks passed against runtime source 18499506.
+- Deliver the restored 1.141.1+278 mobile client; its theme, resources and screens follow release 276.
+- Authenticated production-account E2E and production deployment remain unverified. See docs/upgrade-delivery-20261210.zh-CN.md.
 
 # Changelog
 
