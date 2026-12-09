@@ -25,22 +25,22 @@ class AppLocalizationsKo extends AppLocalizations {
   String get notifyGoalUsageLimited => '사용 한도에 도달하여 중지됨';
 
   @override
-  String get appTitle => 'CC Pocket';
+  String get appTitle => 'Sozoro';
 
   @override
-  String get projects => '프로젝트';
+  String get projects => '멀티 프로젝트';
 
   @override
   String get manageProjects => '관리';
 
   @override
-  String get createProject => '프로젝트 만들기';
+  String get createProject => '멀티 프로젝트 만들기';
 
   @override
-  String get editProject => '프로젝트 편집';
+  String get editProject => '멀티 프로젝트 편집';
 
   @override
-  String get projectName => '프로젝트 이름';
+  String get projectName => '멀티 프로젝트 이름';
 
   @override
   String get sourceFolders => '소스 폴더';
@@ -58,10 +58,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get addFolder => '폴더 추가';
 
   @override
-  String get removeWorkspaceProject => '프로젝트 제거';
+  String get removeWorkspaceProject => '멀티 프로젝트 제거';
 
   @override
-  String get noProjectsYet => '아직 프로젝트가 없습니다';
+  String get noProjectsYet => '아직 멀티 프로젝트가 없습니다';
 
   @override
   String get unavailable => '사용할 수 없음';
@@ -93,6 +93,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get renameSession => '세션 이름 변경';
 
   @override
+  String get unnamedSession => '이름 없음';
+
+  @override
   String get pin => '세션 고정';
 
   @override
@@ -117,14 +120,28 @@ class AppLocalizationsKo extends AppLocalizations {
   String get protocolIncompatibleTitle => '앱과 Bridge 버전이 호환되지 않습니다';
 
   @override
-  String get protocolUpdateAppBody => 'CC Pocket을 설치한 곳에서 업데이트한 후 다시 연결하세요.';
+  String get protocolUpdateAppBody => 'Sozoro를 설치한 곳에서 업데이트한 후 다시 연결하세요.';
+
+  @override
+  String get bridgeAuthRequiredTitle => '연결하려면 API 키가 필요합니다';
+
+  @override
+  String bridgeAuthRequiredBody(String host) {
+    return '$host에 연결하려면 API 키가 필요합니다. 연결할 Mac 또는 PC에서 아래 명령을 실행한 뒤 표시된 QR 코드를 스캔하거나 API 키를 입력하세요.';
+  }
+
+  @override
+  String get machineApiKeyRequired => 'API 키가 필요합니다. QR 코드를 다시 스캔하세요';
+
+  @override
+  String get bridgeAuthEnterApiKey => 'API 키 입력';
 
   @override
   String get protocolUpdateBridgeBody => 'Bridge를 호환되는 릴리스로 업데이트한 후 다시 연결하세요.';
 
   @override
   String get protocolUpdateBothBody =>
-      '프로토콜 정보가 잘못되었거나 불완전합니다. CC Pocket과 Bridge를 모두 업데이트한 후 다시 연결하세요.';
+      '프로토콜 정보가 잘못되었거나 불완전합니다. Sozoro와 Bridge를 모두 업데이트한 후 다시 연결하세요.';
 
   @override
   String protocolRangeDetails(
@@ -307,7 +324,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get fileTransferErrorNotAllowed =>
-      '이 파일은 현재 프로젝트 외부에 있거나 접근이 허용되지 않았습니다.';
+      '이 파일은 허용된 폴더 외부에 있거나 접근이 허용되지 않았습니다.';
 
   @override
   String get fileTransferErrorNotFound => '파일이 더 이상 존재하지 않습니다.';
@@ -413,13 +430,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get serverUnreachable => '서버에 연결할 수 없음';
 
   @override
-  String get serverUnreachableBody => '다음 Bridge 서버에 연결할 수 없습니다:';
+  String get serverUnreachableBody => 'Mac 또는 PC에 연결할 수 없습니다:';
 
   @override
   String get setupSteps => '설정 단계:';
 
   @override
-  String get setupStep1Title => 'Bridge 서버 시작';
+  String get setupStep1Title => 'Mac / PC에서 Bridge 시작';
 
   @override
   String get setupStep1Command => 'npx --yes @ccpocket/bridge@latest';
@@ -465,11 +482,11 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get bridgeUpdateStarted =>
-      'Bridge를 업데이트하고 있습니다. 이 연결을 닫고 컴퓨터 목록으로 돌아갑니다.';
+      'Bridge를 업데이트하고 있습니다. 이 연결을 닫고 Mac / PC 목록으로 돌아갑니다.';
 
   @override
   String get bridgeUpdateReconnectHint =>
-      'Bridge 서버가 업데이트되었습니다. 컴퓨터 목록에서 다시 연결하세요.';
+      'Bridge가 업데이트되었습니다. Mac / PC 목록에서 다시 연결하세요.';
 
   @override
   String get failedToUpdateServer => '서버 업데이트 실패';
@@ -498,10 +515,22 @@ class AppLocalizationsKo extends AppLocalizations {
   String get password => '비밀번호';
 
   @override
-  String get machineEditAddTitle => '컴퓨터 추가';
+  String get machineDeviceKindLabel => '아이콘';
 
   @override
-  String get machineEditEditTitle => '컴퓨터 편집';
+  String get machineDeviceKindLaptop => '노트북';
+
+  @override
+  String get machineDeviceKindDesktop => '데스크톱';
+
+  @override
+  String get machineDeviceKindServer => '서버';
+
+  @override
+  String get machineEditAddTitle => 'Mac / PC 추가';
+
+  @override
+  String get machineEditEditTitle => 'Mac / PC 편집';
 
   @override
   String get machineEditDismissKeyboardTooltip => '키보드 닫기';
@@ -570,7 +599,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get machineErrorBridgeNotFound =>
-      'Bridge를 찾을 수 없습니다. 실행 상태와 같은 네트워크 또는 VPN 연결을 확인하세요.';
+      'Mac 또는 PC를 찾을 수 없습니다. Bridge가 실행 중인지, 같은 네트워크 또는 VPN에 연결되어 있는지 확인하세요.';
 
   @override
   String get machineErrorSecureConnectionUnavailable =>
@@ -581,7 +610,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get machineAutomaticWsApiKeyWarningBody =>
-      '이 Bridge는 암호화되지 않은 WS로 발견되었습니다. API 키가 전송 암호화 없이 전송됩니다. 신뢰할 수 있는 로컬 네트워크 또는 VPN에서만 계속하세요.';
+      '이 Mac 또는 PC는 암호화되지 않은 WS로 발견되었습니다. API 키가 전송 암호화 없이 전송됩니다. 신뢰할 수 있는 로컬 네트워크 또는 VPN에서만 계속하세요.';
 
   @override
   String get machineAutomaticWsApiKeyWarningConnect => 'WS로 연결';
@@ -687,7 +716,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get machineEditAddAndConnect => '추가하고 연결';
 
   @override
-  String get deleteMachine => '컴퓨터 삭제';
+  String get deleteMachine => 'Mac / PC 삭제';
 
   @override
   String deleteMachineConfirm(String displayName) {
@@ -695,7 +724,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get connectToBridgeServer => 'Bridge 서버에 연결';
+  String get connectToBridgeServer => 'Mac 또는 PC에 연결';
 
   @override
   String get orConnectManually => '또는 수동으로 연결';
@@ -733,7 +762,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get workspaceLandingDisconnectedMessage =>
-      'Bridge가 연결되어 있지 않습니다. 왼쪽 패널에서 연결하거나 설정 가이드를 열어 컴퓨터를 설정하세요.';
+      'Mac 또는 PC에 연결되어 있지 않습니다. 왼쪽 패널에서 연결하거나 설정 가이드를 열어 설정하세요.';
 
   @override
   String get running => '실행 중';
@@ -766,7 +795,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get named => '이름 있음';
 
   @override
-  String get machines => '컴퓨터';
+  String get machines => 'Mac / PC';
 
   @override
   String get refreshStatus => '상태 새로고침';
@@ -776,7 +805,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get noSavedMachinesDescription =>
-      '저장된 컴퓨터가 없습니다.\n추가하면 빠르게 연결하거나 Bridge 서버를 원격으로 시작할 수 있습니다.';
+      '저장된 Mac / PC가 없습니다.\n추가하면 빠르게 연결하거나 Bridge를 원격으로 시작할 수 있습니다.';
 
   @override
   String get readyToStart => '시작할 준비 완료';
@@ -853,16 +882,59 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get bridgeUpdateSetupDescription =>
-      '앱에서 Bridge를 업데이트하려면 컴퓨터의 SSH 접속과 Bridge 자동 시작 설정이 필요합니다.';
+      '이 Mac 또는 PC에서 Bridge 업데이트 기능을 사용하려면 SSH 접속과 Bridge 자동 시작 설정이 필요합니다.';
 
   @override
   String get bridgeUpdateSetupEnableSsh => 'Bridge 연결 설정에서 SSH를 활성화하세요.';
 
   @override
-  String get bridgeUpdateSetupRunCommand => '대상 컴퓨터에서 설정 명령을 실행하세요.';
+  String get bridgeUpdateSetupRunCommand => '대상 Mac 또는 PC에서 설정 명령을 실행하세요.';
 
   @override
   String get bridgeUpdateSetupCommand => 'npx @ccpocket/bridge@1 setup';
+
+  @override
+  String get bridgeUpdateFromDesktopApp => 'Mac의 Sozoro에서 재시작하면 업데이트됩니다';
+
+  @override
+  String get bridgeUpdateRestartHere => '\"이 Mac의 Bridge\"에서 재시작하면 업데이트됩니다';
+
+  @override
+  String bridgeUpdateVersionRestartHint(String current, String target) {
+    return 'v$current → v$target (재시작하면 업데이트)';
+  }
+
+  @override
+  String bridgeUpdateVersionManualRestartHint(String current, String target) {
+    return 'v$current → v$target (수동으로 재시작하면 업데이트됩니다)';
+  }
+
+  @override
+  String bridgeUpdateShortRestartHint(String version) {
+    return 'v$version 있음 · 재시작으로 업데이트';
+  }
+
+  @override
+  String get bridgeUpdateDesktopTitle => '데스크톱 앱에서 업데이트';
+
+  @override
+  String get bridgeUpdateDesktopDescription =>
+      '이 Bridge는 Mac의 Sozoro가 실행하고 있습니다. 그쪽에서 재시작하면 최신 버전이 됩니다.';
+
+  @override
+  String get bridgeUpdateDesktopStepOpen => 'Bridge가 실행 중인 Mac에서 Sozoro를 엽니다.';
+
+  @override
+  String get bridgeUpdateDesktopStepRestart =>
+      '설정에서 \"이 Mac의 Bridge\"를 열고 \"재시작\"을 누릅니다.';
+
+  @override
+  String get bridgeUpdateDesktopNoSetup =>
+      '이 Bridge에서는 설정 명령을 실행하지 마세요. 같은 포트에서 Bridge가 하나 더 실행됩니다.';
+
+  @override
+  String get bridgeUpdateSetupDesktopNote =>
+      'Mac의 Sozoro(데스크톱 앱)으로 Bridge를 실행 중이라면 이 준비는 필요 없습니다. 설정 명령을 실행하지 말고, Mac 앱의 \"이 Mac의 Bridge\"에서 재시작하면 업데이트됩니다.';
 
   @override
   String get stopServer => '서버 중지';
@@ -883,7 +955,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get macosNativeAppBannerSubtitle =>
-      'CC Pocket은 네이티브 데스크톱 앱에서 macOS에 최적화되어 있습니다. GitHub Releases에서 설치하세요.';
+      'Sozoro는 네이티브 데스크톱 앱에서 macOS에 최적화되어 있습니다. sozoro.k9i.app/mac에서 다운로드하세요.';
 
   @override
   String get openGitHubReleases => 'GitHub Releases 열기';
@@ -896,7 +968,7 @@ class AppLocalizationsKo extends AppLocalizations {
       'macOS에 최적화되어 있으므로 Mac에서는 권장됩니다.';
 
   @override
-  String get supportBannerTitle => 'CC Pocket이 도움이 되었나요?';
+  String get supportBannerTitle => 'Sozoro가 도움이 되었나요?';
 
   @override
   String get supportBannerSubtitle => '후원은 지속적인 개발에 도움이 됩니다.';
@@ -995,7 +1067,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get networkAccess => '네트워크 액세스';
 
   @override
-  String get additionalWritableRootsTitle => '추가로 접근할 디렉터리';
+  String get additionalWritableRootsTitle => '추가로 접근할 폴더';
 
   @override
   String get additionalWritableRootsDescription =>
@@ -1009,25 +1081,31 @@ class AppLocalizationsKo extends AppLocalizations {
   String get additionalWritableRootsSuggestions => '최근 프로젝트';
 
   @override
-  String get addDirectory => '디렉터리 추가';
+  String get addDirectory => '폴더 추가';
 
   @override
-  String get directoryPath => '디렉터리 경로';
+  String get directoryPath => '폴더 경로';
 
   @override
-  String get directoryPathOutsideAllowedRoots => '디렉터리 경로가 허용된 루트 밖에 있습니다';
+  String get directoryPathOutsideAllowedRoots => '폴더 경로가 허용된 범위 밖에 있습니다';
 
   @override
-  String get browseDirectory => '디렉터리 찾아보기';
+  String get browseDirectory => '폴더 찾아보기';
 
   @override
-  String get selectDirectory => '디렉터리 선택';
+  String get selectDirectory => '선택';
 
   @override
-  String get noSubdirectories => '하위 디렉터리 없음';
+  String get noSubdirectories => '하위 폴더 없음';
 
   @override
-  String get directoryBrowserRoots => '허용된 디렉터리';
+  String get directoryBrowserRoots => '허용된 폴더';
+
+  @override
+  String get directoryBrowserFilterHint => '폴더 이름으로 필터';
+
+  @override
+  String get directoryBrowserNoMatches => '일치하는 폴더가 없습니다';
 
   @override
   String get directoryBrowserBridgeUpdateRequired =>
@@ -1135,6 +1213,28 @@ class AppLocalizationsKo extends AppLocalizations {
   String get permissionAutoDescription => '내장 안전 확인으로 Claude가 승인을 자동 처리합니다';
 
   @override
+  String get permissionAutoDescriptionAntigravity =>
+      'Antigravity가 승인이 필요한 작업을 자동으로 판단합니다';
+
+  @override
+  String get antigravityModelAfterStartNote => '모델은 세션 시작 후에 전환할 수 있습니다.';
+
+  @override
+  String get antigravityUsagePlanNote =>
+      '플랜 잔여량은 Antigravity에서 확인하세요. 컨텍스트 사용량은 각 세션에 표시됩니다.';
+
+  @override
+  String get antigravityUsageRefreshHint => '새로고침을 누르면 플랜 잔여량(5시간·주간)을 가져옵니다.';
+
+  @override
+  String get antigravityUsageApiKeyNote =>
+      'API 키 사용에는 플랜 한도가 없습니다. 컨텍스트 사용량은 각 세션에 표시됩니다.';
+
+  @override
+  String get showAntigravityTabSubtitle =>
+      '연결된 Mac 또는 PC에 Antigravity CLI(agy)가 있을 때만 표시됩니다';
+
+  @override
   String get permissionAcceptEditsDescription => '파일 편집 자동 승인';
 
   @override
@@ -1195,6 +1295,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get claudeEffortMaxDesc => '가장 철저하지만 가장 느림';
+
+  @override
+  String get claudeUltracodeDesc =>
+      '모든 작업을 멀티 에이전트 워크플로로 진행합니다. 토큰 사용량이 크게 늘어납니다';
+
+  @override
+  String get claudeUltracodeOn => '켜짐';
+
+  @override
+  String get claudeUltracodeOff => '꺼짐';
 
   @override
   String get reasoningEffortNoneDesc => '추론 없음';
@@ -1320,10 +1430,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get codexMessagePlaceholder => 'Codex에게 메시지...';
 
   @override
+  String get antigravityMessagePlaceholder => 'Antigravity에게 메시지...';
+
+  @override
   String get queuedInputForReconnect => '재연결 대기열에 추가됨';
 
   @override
   String get queuedInputPendingDelivery => '전송 확인 중';
+
+  @override
+  String get queuedInputWaitingForUsageLimit => '사용 한도 해제 대기 · 해제 시간 확인 중';
+
+  @override
+  String queuedInputForUsageLimit(String time) {
+    return '사용 한도 해제 대기 · $time 전송 예정';
+  }
 
   @override
   String get queuedInputForNextTurn => '다음 턴 대기열에 추가됨';
@@ -1351,15 +1472,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get tooltipCancelQueuedMessage => '대기 중인 메시지 취소';
 
   @override
-  String get reconnecting => 'Bridge 연결이 일시적으로 끊겼습니다. 자동으로 다시 연결하는 중...';
+  String get reconnecting => 'Mac 또는 PC와의 연결이 일시적으로 끊겼습니다. 자동으로 다시 연결하는 중...';
 
   @override
   String get reconnectingQueuedMessages =>
-      'Bridge 연결이 일시적으로 끊겼습니다. 자동으로 다시 연결 중이며 대기 메시지는 안전하게 보관됩니다.';
+      'Mac 또는 PC와의 연결이 일시적으로 끊겼습니다. 자동으로 다시 연결 중이며 대기 메시지는 그대로 보관됩니다.';
 
   @override
   String get disconnectedMessagesQueued =>
-      'Bridge를 사용할 수 없습니다. 작업은 이 기기에 저장되며 재연결 후 전송됩니다.';
+      'Mac 또는 PC에 연결할 수 없습니다. 작업은 이 기기에 저장되며 재연결 후 전송됩니다.';
 
   @override
   String get sessionQueuedForReconnect => '세션을 재연결 대기열에 추가했습니다';
@@ -1371,10 +1492,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get resumeQueuedForReconnect => '재개를 재연결 대기열에 추가했습니다';
 
   @override
-  String get pendingActionWillCreateOnReconnect => 'Bridge가 재연결되면 생성합니다';
+  String get pendingActionWillCreateOnReconnect => '재연결되면 생성합니다';
 
   @override
-  String get pendingActionWillResumeOnReconnect => 'Bridge가 재연결되면 재개합니다';
+  String get pendingActionWillResumeOnReconnect => '재연결되면 재개합니다';
 
   @override
   String get pendingActionStatus => '대기 중';
@@ -1387,7 +1508,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pendingActionProcessingStartDescription =>
-      'Bridge에서 세션을 준비하고 있습니다';
+      'Mac 또는 PC에서 세션을 준비하고 있습니다';
 
   @override
   String get pendingActionProcessingResumeDescription =>
@@ -1406,7 +1527,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get queuedLocally => '로컬에서 대기 중';
 
   @override
-  String get processingOnBridge => 'Bridge에서 처리 중';
+  String get processingOnBridge => 'Mac / PC에서 처리 중';
 
   @override
   String get offlinePendingNewSessionTitle => '새 세션 대기 중';
@@ -1462,6 +1583,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get rewindToHere => '여기로 되돌리기';
 
   @override
+  String get editMessage => '메시지 편집';
+
+  @override
+  String get restoreFilesToHere => '이 시점의 파일로 되돌리기';
+
+  @override
+  String get copyMessage => '메시지 복사';
+
+  @override
   String get rewindModeConversationAndCode => '대화와 코드 복원';
 
   @override
@@ -1498,8 +1628,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get forkConversationTitle => '대화를 분기할까요?';
 
   @override
-  String get forkConversationBody =>
-      '이 응답 시점에서 새 Codex 세션을 만듭니다. 현재 세션은 변경되지 않습니다.';
+  String get forkConversationBody => '이 응답 시점에서 새 세션을 만듭니다. 현재 세션은 변경되지 않습니다.';
 
   @override
   String get forkTargetNotFound => '분기할 사용자 메시지를 찾을 수 없습니다';
@@ -1547,6 +1676,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get otherAnswer => '기타 답변...';
+
+  @override
+  String get questionLabel => '질문';
+
+  @override
+  String get answerHidden => '개인정보 보호를 위해 숨김';
 
   @override
   String get selectAllThatApply => '해당하는 항목 모두 선택';
@@ -1626,11 +1761,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get setupGuideTitle => '설정 가이드';
 
   @override
-  String get guideAboutTitle => 'CC Pocket이란?';
+  String get guideAboutTitle => 'PC의 에이전트를\n손안에서.';
 
   @override
   String get guideAboutDescription =>
-      'Bridge Server를 통해 스마트폰에서 Codex와 Claude를 사용할 수 있는 모바일 클라이언트입니다.';
+      '내 Mac / PC에서 실행 중인 Codex, Claude, Antigravity와 모바일에서 채팅하고 작업을 승인할 수 있습니다.';
 
   @override
   String get guideAboutSdkNoteTitle => 'Claude Agent SDK에 대해';
@@ -1643,37 +1778,37 @@ class AppLocalizationsKo extends AppLocalizations {
   String get guideAboutDiagramTitle => '작동 방식';
 
   @override
-  String get guideAboutDiagramPhone => 'iPhone';
+  String get guideAboutDiagramPhone => '이 기기';
 
   @override
   String get guideAboutDiagramBridge => 'Bridge 서버';
 
   @override
-  String get guideAboutDiagramClaude => 'Codex CLI\n/ Claude Agent SDK';
+  String get guideAboutDiagramClaude => 'Codex · Claude\nAntigravity';
 
   @override
   String get guideAboutDiagramCaption =>
-      'PC의 Bridge 서버가 Codex CLI와 Claude Agent SDK에 연결되고,\n휴대폰은 Bridge에 연결됩니다.';
+      '코드와 설정은 내 Mac / PC 안에 그대로 유지됩니다. Bridge가 앱과 로컬 에이전트를 연결합니다.';
 
   @override
-  String get guideBridgeTitle => 'Bridge 서버\n설정';
+  String get guideBridgeTitle => 'Mac / PC에서\nBridge 시작하기';
 
   @override
   String get guideBridgeDescription =>
-      'PC에서 Bridge 서버를 시작하세요. Claude에는 API 키 또는 구독 인증의 명시적 활성화가 필요합니다.';
+      'Mac 또는 PC의 터미널에서 Bridge를 실행해 이 앱이나 스마트폰에서 연결하세요.';
 
   @override
   String get guideBridgePrerequisites => '필수 조건';
 
   @override
-  String get guideBridgePrereq1 => 'Node.js가 설치된 Mac / PC';
+  String get guideBridgePrereq1 => 'Node.js 22.19 이상이 설치된 Mac / PC';
 
   @override
   String get guideBridgePrereq2 =>
       'Claude에는 ANTHROPIC_API_KEY 또는 BRIDGE_ALLOW_CLAUDE_OAUTH=1 설정';
 
   @override
-  String get guideBridgePrereq3 => 'Codex를 사용한다면 Codex 인증 완료';
+  String get guideBridgePrereq3 => 'Codex / Antigravity를 사용한다면 각 CLI 인증 완료';
 
   @override
   String get guideBridgeStep1 => 'npx로 실행(권장)';
@@ -1686,36 +1821,31 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get guideBridgeStep2Command =>
-      'npm install -g @ccpocket/bridge\nccpocket-bridge';
+      'npm install -g @ccpocket/bridge\n@ccpocket/bridge';
 
   @override
-  String get guideBridgeQrNote => '시작하면 터미널에 QR 코드가 표시됩니다';
+  String get guideBridgeQrNote => '시작하면 터미널에 QR 코드와 연결 URL이 표시됩니다';
 
   @override
-  String get guideConnectionTitle => '연결 방법';
+  String get guideConnectionTitle => '연결하기';
 
   @override
-  String get guideConnectionDescription => '같은 Wi-Fi 네트워크에 있으면 바로 연결할 수 있습니다.';
+  String get guideConnectionDescription =>
+      'Bridge를 실행한 뒤 QR 코드만 스캔하면 바로 연결됩니다.';
 
   @override
   String get guideConnectionQr => 'QR 코드 스캔';
 
   @override
   String get guideConnectionQrDescription =>
-      '터미널에 표시된 QR 코드를 스캔하세요. 가장 쉬운 방법입니다.';
+      'macOS 앱 또는 터미널의 QR 코드를 스캔하면 URL과 API 키가 자동으로 설정됩니다.';
 
   @override
-  String get guideConnectionMdns => '자동 검색(mDNS)';
-
-  @override
-  String get guideConnectionMdnsDescription => '같은 LAN의 Bridge 서버를 자동으로 찾습니다.';
-
-  @override
-  String get guideConnectionManual => '수동 입력';
+  String get guideConnectionManual => '수동 입력 / SSH';
 
   @override
   String get guideConnectionManualDescription =>
-      'ws://<IP address>:8765 형식으로 직접 입력합니다.';
+      'ws://<IP 주소>:8765 와 API 키를 직접 입력하거나, SSH로 원격 Bridge를 시작할 수 있습니다.';
 
   @override
   String get guideConnectionRecommended => '권장';
@@ -1728,14 +1858,14 @@ class AppLocalizationsKo extends AppLocalizations {
       '집 밖에서 사용하려면 Tailscale(VPN)로 안전하게 원격 연결할 수 있습니다.';
 
   @override
-  String get guideTailscaleStep1 => 'Mac과 iPhone 모두에 Tailscale 설치';
+  String get guideTailscaleStep1 => 'Mac / PC와 스마트폰 모두에 Tailscale 설치';
 
   @override
   String get guideTailscaleStep2 => '같은 계정으로 로그인';
 
   @override
   String get guideTailscaleStep3 =>
-      'Bridge URL에 Tailscale IP 사용\n(예: ws://100.x.x.x:8765)';
+      'Tailscale IP(ws://100.x.x.x:8765) 또는 Tailscale QR 코드로 연결';
 
   @override
   String get guideTailscaleWebsite => 'Tailscale 웹사이트';
@@ -1748,7 +1878,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get guideLaunchdDescription =>
-      'Bridge 서버를 매번 직접 시작하기 번거롭다면 컴퓨터 부팅 시 자동으로 시작되도록 설정할 수 있습니다.';
+      'Bridge를 매번 직접 시작하기 번거롭다면 Mac 또는 PC를 켤 때 자동으로 시작되도록 설정할 수 있습니다.';
 
   @override
   String get guideLaunchdCommand => '설정 명령';
@@ -1772,7 +1902,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get guideReadyTitle => '준비 완료!';
 
   @override
-  String get guideReadyDescription => 'Bridge 서버를 시작하고\nQR 코드를 스캔하여\n시작하세요.';
+  String get guideReadyDescription =>
+      'Mac / PC에서 Bridge를 실행한 뒤 QR 코드를 스캔해 첫 세션을 시작하세요. 아직 준비 전이라면 데모 모드도 체험할 수 있습니다.';
 
   @override
   String get guideReadyStart => '시작하기';
@@ -1794,7 +1925,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get sessionUnavailableDescription =>
-      '현재 Bridge에서 이 세션을 사용할 수 없습니다. 최근 세션에서 다른 세션을 선택해 주세요.';
+      '연결된 Mac 또는 PC에서는 이 세션을 사용할 수 없습니다. 최근 세션에서 열어 주세요.';
 
   @override
   String get openRecentSessions => '최근 세션 열기';
@@ -1827,21 +1958,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get viewMockChatScenarios => '모의 채팅 시나리오 보기';
 
   @override
-  String get updateTrack => '업데이트 트랙';
-
-  @override
-  String get updateTrackDescription => '변경 적용을 위해 앱을 재시작하세요';
-
-  @override
-  String get updateTrackStable => 'Stable';
-
-  @override
-  String get updateTrackStaging => 'Staging';
-
-  @override
-  String get updateDownloaded => '업데이트가 다운로드되었습니다. 적용하려면 앱을 재시작하세요.';
-
-  @override
   String get promptHistory => '프롬프트 기록';
 
   @override
@@ -1869,7 +1985,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get promptHistoryFilterThisProject => '열려 있는 프로젝트';
 
   @override
-  String get promptHistoryFilterThisBridge => '연결된 Bridge';
+  String get promptHistoryFilterThisBridge => '연결된 Mac / PC';
 
   @override
   String get promptHistoryFilterFavorites => '즐겨찾기';
@@ -1888,19 +2004,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get promptHistorySyncTitle => '프롬프트 기록 동기화';
 
   @override
-  String get promptHistoryReplaceTitle => '이전 방식 기록으로 Bridge 덮어쓰기';
-
-  @override
-  String get promptHistoryReplaceSubtitle =>
-      '이전 방식 기록은 앱에서 관리했습니다. 새 방식은 Bridge에서 기록을 관리합니다. 기본 기기에서 이미 마이그레이션했다면 보통 필요하지 않습니다. 보조 기기에서 Bridge 기록을 실수로 초기화한 경우, 연결된 Bridge 기록을 이 기기의 이전 방식 기록으로 덮어씁니다.';
-
-  @override
-  String get promptHistoryReplaceConfirmAction => '덮어쓰기';
-
-  @override
-  String get promptHistoryReplaceDismissAction => '이미 마이그레이션함';
-
-  @override
   String get promptHistoryNotSyncedYet => '아직 동기화되지 않음';
 
   @override
@@ -1910,7 +2013,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String promptHistorySyncedBridges(int count) {
-    return '$count개 Bridge 동기화됨';
+    return 'Mac / PC $count대 동기화됨';
   }
 
   @override
@@ -1993,6 +2096,103 @@ class AppLocalizationsKo extends AppLocalizations {
   String get settingsTitle => '설정';
 
   @override
+  String get settingsCategoryConnection => '연결';
+
+  @override
+  String get settingsCategoryAppearance => '화면';
+
+  @override
+  String get settingsCategoryInput => '채팅';
+
+  @override
+  String get settingsCategoryAgents => '에이전트';
+
+  @override
+  String get settingsCategoryGit => 'Git 및 Diff';
+
+  @override
+  String get settingsCategoryNotifications => '알림';
+
+  @override
+  String get settingsCategoryUsage => '사용량';
+
+  @override
+  String get settingsCategoryUsageSummary => 'Claude·Codex 플랜 사용량';
+
+  @override
+  String get settingsCategorySupport => '응원 및 공유';
+
+  @override
+  String get settingsCategorySupportSummary => '서포터·리뷰·공유';
+
+  @override
+  String get settingsCategoryAbout => '앱 정보';
+
+  @override
+  String get settingsCategoryAboutSummary => '버전·변경 내역·라이선스';
+
+  @override
+  String get settingsGroupDisplay => '표시';
+
+  @override
+  String get settingsGroupCode => '코드';
+
+  @override
+  String get settingsGroupSending => '메시지 전송';
+
+  @override
+  String get settingsGroupAttachments => '첨부';
+
+  @override
+  String get settingsGroupPerformance => '성능';
+
+  @override
+  String get settingsGroupSessions => '세션';
+
+  @override
+  String get settingsGroupFilesAndApps => '파일 및 앱';
+
+  @override
+  String get settingsGroupDiffView => 'Diff 보기';
+
+  @override
+  String get settingsEnabledAgents => '사용할 에이전트';
+
+  @override
+  String get settingsBridgeMachine => '연결된 Mac / PC';
+
+  @override
+  String get settingsNotConnected => '연결 안 됨';
+
+  @override
+  String get settingsStatusOnline => '온라인';
+
+  @override
+  String get settingsStatusOffline => '오프라인';
+
+  @override
+  String get settingsStatusChecking => '확인 중';
+
+  @override
+  String get settingsStatusDisconnectedTitle => 'Mac / PC에 연결되지 않음';
+
+  @override
+  String get settingsStatusDisconnectedBody =>
+      'Mac 또는 PC에 연결하면 상태와 사용량이 여기에 표시됩니다.';
+
+  @override
+  String get settingsSearchHint => '설정 검색';
+
+  @override
+  String get settingsSearchNoResults => '일치하는 설정이 없습니다';
+
+  @override
+  String get settingsOn => '켜짐';
+
+  @override
+  String get settingsOff => '꺼짐';
+
+  @override
   String get sectionGeneral => '일반';
 
   @override
@@ -2013,6 +2213,34 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get textDensityDescription =>
       '시스템 텍스트 크기에 앱 배율을 곱합니다. 100%는 OS 설정을 그대로 유지합니다.';
+
+  @override
+  String get multiPaneBreakpoint => '분할 보기 너비';
+
+  @override
+  String multiPaneBreakpointDescription(int threePaneWidth) {
+    return '창 너비가 이 값 이상이면 세션 목록과 대화를 나란히 표시합니다. ${threePaneWidth}pt 미만에서 도구를 열면 목록 자리에 표시됩니다.';
+  }
+
+  @override
+  String multiPaneBreakpointCurrentSplit(int width) {
+    return '현재 너비 ${width}pt · 분할 보기';
+  }
+
+  @override
+  String multiPaneBreakpointCurrentSingle(int width) {
+    return '현재 너비 ${width}pt · 단일 보기';
+  }
+
+  @override
+  String multiPaneBreakpointMatchCurrent(int width) {
+    return '현재 너비에서 분할(${width}pt)';
+  }
+
+  @override
+  String multiPaneBreakpointReset(int width) {
+    return '기본값(${width}pt)으로 재설정';
+  }
 
   @override
   String get codeFontSize => '코드 글꼴 크기';
@@ -2093,6 +2321,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get themeDark => '다크';
 
   @override
+  String get logoStyleTitle => '로고';
+
+  @override
+  String get logoStyleDescription => '목록 화면 왼쪽 위에 표시되는 로고의 스타일입니다.';
+
+  @override
+  String get logoStyleStandard => '기본';
+
+  @override
+  String get logoStyleThemeColor => '테마 색';
+
+  @override
+  String get logoStyleMono => '단색';
+
+  @override
   String get appIconTitle => '앱 아이콘';
 
   @override
@@ -2116,22 +2359,19 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appIconPickerSubtitle => '홈 화면에 표시할 아이콘을 선택하세요.';
 
   @override
-  String get appIconOptionDefaultTitle => '다크';
+  String get appIconOptionDefaultTitle => '다크 · 글로우';
 
   @override
-  String get appIconOptionDefaultSubtitle => '표준 CC Pocket 아이콘입니다.';
+  String get appIconOptionLightThemeTitle => '라이트 · 테마 색';
 
   @override
-  String get appIconOptionLightOutlineTitle => '라이트';
+  String get appIconOptionDarkThemeTitle => '다크 · 테마 색';
 
   @override
-  String get appIconOptionLightOutlineSubtitle => '밝은 외곽선이 있는 더 밝은 변형입니다.';
+  String get appIconOptionLightMonoTitle => '라이트 · 단색';
 
   @override
-  String get appIconOptionCopperEmeraldTitle => '메탈릭';
-
-  @override
-  String get appIconOptionCopperEmeraldSubtitle => '광택 마감의 특별 에디션입니다.';
+  String get appIconOptionDarkMonoTitle => '다크 · 단색';
 
   @override
   String get language => '언어';
@@ -2146,7 +2386,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pushNotifications => '푸시 알림';
 
   @override
-  String get pushNotificationsSubtitle => 'Bridge를 통해 세션 알림 받기';
+  String get pushNotificationsSubtitle => 'Mac 또는 PC에서 실행되는 세션의 알림 받기';
 
   @override
   String get pushNotificationsUnavailable => 'Firebase 설정 후 사용 가능';
@@ -2188,19 +2428,19 @@ class AppLocalizationsKo extends AppLocalizations {
   String get fcmTokenFailed => 'FCM 토큰을 가져오지 못했습니다';
 
   @override
-  String get fcmRegistrationFailed => 'Bridge에 알림을 등록하지 못했습니다';
+  String get fcmRegistrationFailed => '알림을 등록하지 못했습니다';
 
   @override
   String get fcmEnabled => '알림 활성화됨';
 
   @override
-  String get fcmEnabledPending => 'Bridge 재연결 후 등록됩니다';
+  String get fcmEnabledPending => '재연결 후 알림이 등록됩니다';
 
   @override
   String get fcmDisabled => '알림 비활성화됨';
 
   @override
-  String get fcmDisabledPending => 'Bridge 재연결 후 등록 해제됩니다';
+  String get fcmDisabledPending => '재연결 후 알림 등록이 해제됩니다';
 
   @override
   String get pushPrivacyMode => '개인정보 보호 모드';
@@ -2221,7 +2461,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get imageAttached => '이미지 첨부됨';
 
   @override
-  String get usageConnectToView => '사용량을 보려면 Bridge에 연결하세요';
+  String get usageConnectToView => '사용량을 보려면 Mac 또는 PC에 연결하세요';
 
   @override
   String get usageFetchFailed => '가져오기 실패';
@@ -2236,7 +2476,39 @@ class AppLocalizationsKo extends AppLocalizations {
   String get settingsUsageSectionTitle => '사용량';
 
   @override
-  String get settingsUsageNoCodexData => 'Codex 사용량 데이터를 찾을 수 없습니다.';
+  String get settingsUsageNoData => '사용량 데이터를 찾을 수 없습니다.';
+
+  @override
+  String get settingsUsageAllHidden => '모든 사용량 항목이 숨겨져 있습니다.';
+
+  @override
+  String get usageVisibilityTitle => '표시할 사용량';
+
+  @override
+  String get usageVisibilityDescription =>
+      '세션 목록과 설정 화면에 표시할 도구와 할당량 그룹을 선택합니다.';
+
+  @override
+  String get usageVisibilityButtonTooltip => '표시 항목 설정';
+
+  @override
+  String get usageSummaryItemsTitle => '세션 목록 표시 항목';
+
+  @override
+  String get usageSummaryItemsDescription =>
+      '세션 목록 헤더에 표시할 한도를 선택합니다. 도구 순서는 새 세션 시트를 따릅니다.';
+
+  @override
+  String get usageSummaryPreviewLabel => '미리보기';
+
+  @override
+  String get usageSummaryItemsReset => '기본값으로';
+
+  @override
+  String get usageSummarySmartTitle => '스마트 표시';
+
+  @override
+  String get usageSummarySmartDescription => '주간 한도를 모두 쓴 도구는 1w만 표시합니다.';
 
   @override
   String get usageDisplayModeRemaining => '남은 양';
@@ -2285,33 +2557,60 @@ class AppLocalizationsKo extends AppLocalizations {
   String get usagePaceAtLimit => '한도에 도달했습니다';
 
   @override
-  String get settingsClaudeUsageDescription => '브라우저에서 Claude 공식 결제 페이지를 엽니다.';
+  String usageCompactResetIn(String duration) {
+    return '$duration 후 초기화';
+  }
 
   @override
-  String get settingsClaudeApiBilling => 'API 키 결제';
-
-  @override
-  String get settingsClaudeSubscriptionUsage => '구독 사용량';
+  String usageCompactRunsOutIn(String duration) {
+    return '$duration 후 한도 도달';
+  }
 
   @override
   String get settingsNewSessionTabs => '새 세션 탭';
 
   @override
-  String get settingsNewSessionTabsDescription => '새 세션에 표시할 AI 도구와 순서를 선택하세요.';
+  String get settingsNewSessionTabsDescription =>
+      '새 세션에 표시되는 AI 도구의 순서를 변경할 수 있습니다.';
 
   @override
-  String get showHiddenDirectories => '숨김 디렉터리 표시';
+  String get showHiddenDirectories => '숨김 폴더 표시';
 
   @override
   String get showHiddenDirectoriesSubtitle =>
-      '새 세션 디렉터리 브라우저에 .으로 시작하는 폴더를 표시합니다.';
+      '새 세션의 폴더 선택 화면에 .으로 시작하는 폴더를 표시합니다.';
 
   @override
-  String get showBridgeNameInSessionList => 'Bridge 이름 표시';
+  String get bridgeStatusLocal => '이 기기에 연결됨';
+
+  @override
+  String get bridgeStatusLan => 'LAN으로 연결됨';
+
+  @override
+  String get bridgeStatusTailscale => 'Tailscale로 연결됨';
+
+  @override
+  String get bridgeStatusSsh => 'SSH로 연결됨';
+
+  @override
+  String get bridgeStatusConnected => '연결됨';
+
+  @override
+  String get bridgeStatusReconnecting => '다시 연결하는 중…';
+
+  @override
+  String get showBridgeNameInSessionList => 'Mac / PC 이름 표시';
 
   @override
   String get showBridgeNameInSessionListSubtitle =>
-      '여러 Bridge가 등록되어 있을 때 세션 목록에 연결된 Bridge 이름을 표시합니다.';
+      '연결된 Mac 또는 PC의 이름을 세션 목록 헤더에 표시합니다.';
+
+  @override
+  String get prioritizePinnedRunningSessions => '고정한 실행 중 세션을 위에 표시';
+
+  @override
+  String get prioritizePinnedRunningSessionsSubtitle =>
+      '고정한 세션과 고정한 프로젝트의 세션을 실행 중 세션 목록의 맨 위에 표시합니다. 끄면 고정해도 순서가 바뀌지 않습니다.';
 
   @override
   String get autoRenameCodexSessions => '자동 Rename (Codex)';
@@ -2326,13 +2625,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get showExtendedCodexEffortsSubtitle =>
       '선택한 Codex 모델이 지원하는 경우 슬라이더에 Max와 Ultra를 추가합니다';
-
-  @override
-  String get autoRenameClaudeSessions => '자동 Rename (Claude)';
-
-  @override
-  String get autoRenameClaudeSessionsSubtitle =>
-      '첫 에이전트 응답 후 Claude 세션 이름을 자동으로 지정합니다. API Key 결제 사용 시 추가 종량 요금이 발생합니다.';
 
   @override
   String get newSessionTabCodex => 'Codex';
@@ -2373,6 +2665,11 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get codexWriterConflictGuidance =>
       'Codex Desktop 또는 Codex App을 닫은 후 다시 시도하세요.';
+
+  @override
+  String resumePathNotAllowed(String path) {
+    return '\"$path\"은(는) Bridge에서 허용한 폴더 밖에 있습니다. BRIDGE_ALLOWED_DIRS(쉼표로 구분)에 추가한 뒤 Bridge를 다시 시작하세요.';
+  }
 
   @override
   String get clipboardNotAvailable => '클립보드를 사용할 수 없습니다';
@@ -2504,10 +2801,41 @@ class AppLocalizationsKo extends AppLocalizations {
   String get tooltipDollarMention => '스킬 또는 앱 삽입';
 
   @override
+  String get tooltipSkill => '스킬 삽입';
+
+  @override
   String get tooltipPermissionMode => '권한 모드';
 
   @override
   String get tooltipAttachImage => '이미지 첨부';
+
+  @override
+  String get promptHistorySearchHint => '기록 검색';
+
+  @override
+  String get promptHistoryNoSearchResults => '일치하는 프롬프트가 없습니다';
+
+  @override
+  String get promptHistoryKeyboardHint => '↑↓ 선택 · Enter 삽입 · Esc 닫기';
+
+  @override
+  String get promptHistoryUndo => '실행 취소';
+
+  @override
+  String get promptHistoryDeleted => '프롬프트가 삭제되었습니다';
+
+  @override
+  String get promptHistoryClearFilters => '필터 지우기';
+
+  @override
+  String get promptHistoryClearSearch => '검색 지우기';
+
+  @override
+  String get optionPaletteKeyboardHint =>
+      '숫자 키로 바로 선택 · ↑↓ 선택 · Enter 확정 · Esc 닫기';
+
+  @override
+  String get shortcutRecallPrompt => '이전 프롬프트 불러오기(입력란이 비어 있을 때)';
 
   @override
   String get tooltipPromptHistory => '프롬프트 기록 열기';
@@ -2517,6 +2845,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get tooltipStopRecording => '녹음 중지';
+
+  @override
+  String get voiceInputUnavailable =>
+      '음성 입력을 사용할 수 없습니다. 설정에서 마이크 및 음성 인식 접근을 허용해 주세요.';
 
   @override
   String get tooltipSendMessage => '메시지 보내기';
@@ -2537,7 +2869,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get authErrorTitle => 'Claude 로그인이 필요합니다';
 
   @override
-  String get authErrorBody => 'Bridge 컴퓨터에서 Claude에 다시 로그인해야 합니다.';
+  String get authErrorBody => '연결된 Mac 또는 PC에서 Claude에 다시 로그인하세요.';
 
   @override
   String get authErrorPrimaryCommandLabel => '1단계';
@@ -2553,11 +2885,11 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get claudeOAuthOptInBody =>
-      'Anthropic은 호스팅된 수정되지 않은 Claude Code에 사용자가 로그인하는 것을 허용하지만 Agent SDK 가이드는 여전히 타사 제품에 API 키를 안내합니다. 따라서 CC Pocket은 구독 인증을 기본적으로 비활성화합니다.';
+      'Anthropic은 호스팅된 수정되지 않은 Claude Code에 사용자가 로그인하는 것을 허용하지만 Agent SDK 가이드는 여전히 타사 제품에 API 키를 안내합니다. 따라서 Sozoro는 구독 인증을 기본적으로 비활성화합니다.';
 
   @override
   String get claudeOAuthOptInHint =>
-      '세부 정보를 확인하고 Bridge 컴퓨터에서 옵션을 설정한 뒤 다시 시작하세요. 정책 불확실성을 피하려면 API 키를 사용하세요:';
+      '세부 정보를 확인하고 연결된 Mac 또는 PC에서 설정한 뒤 다시 시작하세요. 불확실성을 피하려면 API 키를 사용할 수 있습니다:';
 
   @override
   String get authHelpTitle => '인증 문제 해결';
@@ -2605,7 +2937,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get terminalSshUser => 'SSH 사용자';
 
   @override
-  String get terminalSshUserHint => '기본값은 컴퓨터의 SSH 사용자';
+  String get terminalSshUserHint => '비워 두면 Mac / PC의 SSH 사용자를 사용';
 
   @override
   String get openInTerminal => '터미널에서 열기';
@@ -2621,11 +2953,11 @@ class AppLocalizationsKo extends AppLocalizations {
       '이 기능은 미리보기입니다. 프리셋이 모든 앱이나 구성에서 작동하지 않을 수 있습니다. 새 프리셋 기여는 GitHub에서 환영합니다!';
 
   @override
-  String get sectionSpread => 'CC Pocket이 마음에 드시나요?';
+  String get sectionSpread => 'Sozoro가 마음에 드시나요?';
 
   @override
   String get spreadAppealMessage =>
-      'CC Pocket은 아직 사용자층이 작아, 더 많은 사용자 없이는 지속적인 개발이 어렵습니다. 마음에 드신다면 스토어 평점이나 지인에게 공유해 주시면 큰 도움이 됩니다.';
+      'Sozoro는 아직 사용자층이 작아, 더 많은 사용자 없이는 지속적인 개발이 어렵습니다. 마음에 드신다면 스토어 평점이나 지인에게 공유해 주시면 큰 도움이 됩니다.';
 
   @override
   String get shareApp => '친구와 공유';
@@ -2635,7 +2967,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String shareText(String url) {
-    return 'CC Pocket: Claude & Codex\n휴대폰에서 코딩 에이전트를 제어하세요 📱\n#ccpocket\n$url';
+    return 'Sozoro: Claude & Codex\n휴대폰에서 코딩 에이전트를 제어하세요 📱\n#Sozoro\n$url';
   }
 
   @override
@@ -2666,11 +2998,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get supporterLunchTitle => '점심 후원';
 
   @override
-  String get supporterStatusActive => 'CC Pocket을 후원해 주셔서 감사합니다.';
+  String get supporterStatusActive => 'Sozoro를 후원해 주셔서 감사합니다.';
 
   @override
   String get supporterStatusInactive =>
-      'CC Pocket은 계속 무료로 사용할 수 있습니다. 여기에서 지속적인 개발을 후원할 수 있습니다.';
+      'Sozoro는 계속 무료로 사용할 수 있습니다. 여기에서 지속적인 개발을 후원할 수 있습니다.';
 
   @override
   String get supporterStatusLoading => 'Supporter 상태 확인 중...';
@@ -2679,21 +3011,20 @@ class AppLocalizationsKo extends AppLocalizations {
   String get supportEntryInactiveTitle => '후원';
 
   @override
-  String get supportEntryInactiveSubtitle =>
-      'CC Pocket이 유용했다면 지속적인 개발을 후원해 주세요.';
+  String get supportEntryInactiveSubtitle => 'Sozoro가 유용했다면 지속적인 개발을 후원해 주세요.';
 
   @override
   String get supportEntryOneTimeTitle => '후원해 주셔서 감사합니다';
 
   @override
-  String get supportEntryOneTimeSubtitle => 'CC Pocket을 후원해 주셔서 감사합니다.';
+  String get supportEntryOneTimeSubtitle => 'Sozoro를 후원해 주셔서 감사합니다.';
 
   @override
   String get supportEntryActiveTitle => '후원 중';
 
   @override
   String supportEntryActiveSubtitle(String date) {
-    return '$date부터 CC Pocket을 후원 중입니다.';
+    return '$date부터 Sozoro를 후원 중입니다.';
   }
 
   @override
@@ -2800,7 +3131,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get supporterImpactBody =>
-      'CC Pocket이 마음에 드신다면 지속적인 개발을 후원해 주시면 감사하겠습니다. 앱은 계속 무료 OSS로 유지됩니다.';
+      'Sozoro가 마음에 드신다면 지속적인 개발을 후원해 주시면 감사하겠습니다. 앱은 계속 무료 OSS로 유지됩니다.';
 
   @override
   String get supporterImpactAiTitle => '개발 및 운영 비용';
@@ -2859,13 +3190,13 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get supporterLearnMoreBody =>
-      'CC Pocket이 무료로 유지되는 이유, 복원 방식, Supporter 포함 내용을 확인하세요.';
+      'Sozoro가 무료로 유지되는 이유, 복원 방식, Supporter 포함 내용을 확인하세요.';
 
   @override
   String get supporterOpenLinkFailed => '안내 페이지를 열 수 없습니다.';
 
   @override
-  String get supporterPurchaseSuccess => 'CC Pocket을 후원해 주셔서 감사합니다!';
+  String get supporterPurchaseSuccess => 'Sozoro를 후원해 주셔서 감사합니다!';
 
   @override
   String get supporterPurchaseCancelled => '구매가 취소되었습니다.';
@@ -2905,10 +3236,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get googleSearchSelectionAction => 'Google 검색';
 
   @override
-  String get approvalQuestionNotificationTitle => '질문이 있습니다 - ccpocket';
+  String get copyAsMarkdownSelectionAction => '마크다운으로 복사';
 
   @override
-  String get approvalRequiredNotificationTitle => '승인 대기 중 - ccpocket';
+  String get approvalQuestionNotificationTitle => '질문이 있습니다 - Sozoro';
+
+  @override
+  String get approvalRequiredNotificationTitle => '승인 대기 중 - Sozoro';
 
   @override
   String get exitPlanModeNotificationBody => '작성된 계획을 확인해야 합니다';
@@ -3056,6 +3390,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get photosPermissionDenied => '이미지와 동영상을 저장하려면 설정에서 사진 추가를 허용하세요.';
 
   @override
+  String get saveToFile => '파일로 저장';
+
+  @override
+  String get savedToFile => '저장했습니다';
+
+  @override
+  String get saveToFileFailed => '파일을 저장하지 못했습니다.';
+
+  @override
   String get browserTitle => '파일';
 
   @override
@@ -3131,6 +3474,10 @@ class AppLocalizationsKo extends AppLocalizations {
       'Finder에서 파일을 표시하지 못했습니다. 파일과 Bridge 연결을 확인하세요.';
 
   @override
+  String get finderRevealNotAllowed =>
+      '이 위치는 Bridge가 허용한 폴더 밖에 있습니다. Bridge 설정의 \"보기만 허용하는 폴더\"에 추가하면 표시할 수 있습니다.';
+
+  @override
   String get performanceModeBridgeUpdate =>
       '통신량을 줄이려면 Bridge를 업데이트하세요. 현재는 화면에서만 세부 정보를 숨깁니다.';
 
@@ -3179,7 +3526,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get demoTry => '연결 없이 체험';
 
   @override
-  String get demoTitle => 'CC Pocket 체험';
+  String get demoTitle => 'Sozoro 체험';
 
   @override
   String get demoExit => '체험 종료';
@@ -3233,10 +3580,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get demoDiffSummary => '샘플 차이 · 1줄 추가, 1줄 삭제';
 
   @override
-  String get demoFinish => '자신의 Bridge에 연결하면 실제 프로젝트와 AI 에이전트로 작업할 수 있습니다.';
+  String get demoFinish => '자신의 Mac 또는 PC에 연결하면 실제 프로젝트와 AI 에이전트로 작업할 수 있습니다.';
 
   @override
-  String get demoConnect => '내 Bridge 설정';
+  String get demoConnect => '내 Mac / PC 설정';
 
   @override
   String liteModeDurationSeconds(int seconds) {
@@ -3256,6 +3603,2135 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String liteModeDurationDays(int days, int hours) {
     return '$days일 $hours시간';
+  }
+
+  @override
+  String get mediaFeedbackComments => '미디어 지시';
+
+  @override
+  String get mediaFeedbackAtTime => '이 시점에 댓글';
+
+  @override
+  String get mediaFeedbackWhole => '전체';
+
+  @override
+  String get mediaFeedbackVideoHint => '이 동영상에 대한 지시…';
+
+  @override
+  String get mediaFeedbackImageHint => '이 이미지에 대한 지시…';
+
+  @override
+  String get mediaFeedbackDone => '완료';
+
+  @override
+  String get mediaFeedbackSendHint => '자동 저장 · 채팅 전송 시 끝에 추가';
+
+  @override
+  String get mediaFeedbackSendError =>
+      '미디어를 첨부할 수 없습니다. 연결 및 이미지 수(최대 5개)를 확인하세요. 지시는 초안에 저장되어 있습니다.';
+
+  @override
+  String get mediaFeedbackSourceChanged =>
+      '댓글 작성 후 미디어가 변경되었습니다. 내용과 시간을 확인하세요.';
+
+  @override
+  String get mediaFeedbackConfirmSource => '업데이트된 미디어에 적용';
+
+  @override
+  String diffCommentHint(String line) {
+    return '$line에 대한 코멘트…';
+  }
+
+  @override
+  String get diffCommentOutdated => '변경되어 코멘트한 줄을 찾을 수 없음';
+
+  @override
+  String get newProject => 'Create a new project';
+
+  @override
+  String get existingProject => 'Start in an existing project';
+
+  @override
+  String get multiProjectStart => 'Start in a multi-project';
+
+  @override
+  String get multiProjectHint =>
+      'Work with multiple projects, such as an app and its API, in one AI session. Folders and Git repositories remain separate.';
+
+  @override
+  String get newProjectName => 'Folder name';
+
+  @override
+  String get newProjectParent => 'Parent folder';
+
+  @override
+  String get newProjectDescription =>
+      'What would you like to build? (optional)';
+
+  @override
+  String get newProjectGit => 'Track changes with Git';
+
+  @override
+  String get newProjectSettingsSource => 'Copy AI settings from';
+
+  @override
+  String get newProjectNoSource => 'None';
+
+  @override
+  String get newProjectSettingsHint =>
+      'Copies instructions, shared AI settings and skills as drafts. Excludes credentials, local-only settings and history. The first message asks the AI to adapt them to this project.';
+
+  @override
+  String get newProjectCreate => '프로젝트 만들기';
+
+  @override
+  String get projectSetupWorking => 'Preparing…';
+
+  @override
+  String get projectSetupCreated => 'Created';
+
+  @override
+  String get projectSetupUpdateHint =>
+      'No response. Check the Bridge connection and version; older Bridges need an update. If the folder was created, open it as an existing project.';
+
+  @override
+  String get projectSetupAdaptPrompt =>
+      'First inspect the AI configuration drafts in .ccpocket-bootstrap and adapt them to this new project. Remove source-specific paths, architecture and release instructions; place useful development rules and skills in their appropriate locations. Do not modify the source project. Explain executable settings such as hooks, external commands and MCP servers and obtain confirmation before enabling them. Explain the adaptations, then proceed with the requested project.';
+
+  @override
+  String get trustProject => 'Trust this project in Codex';
+
+  @override
+  String get trustProjectHint =>
+      'Allows Codex to load this folder’s configuration, hooks and rules. This is separate from command execution permissions.';
+
+  @override
+  String get initializeGit => 'Initialize Git';
+
+  @override
+  String get projectSetupDone => 'Settings saved';
+
+  @override
+  String get gitNoCommits => '아직 커밋이 없습니다';
+
+  @override
+  String get gitHistoryTitle => '기록';
+
+  @override
+  String get gitHistoryTooltip => '커밋 기록';
+
+  @override
+  String get gitHistoryErrorTitle => '기록을 불러오지 못했습니다';
+
+  @override
+  String get gitHistoryErrorUnsupportedBody =>
+      '이 Bridge는 아직 커밋 기록 보기를 지원하지 않습니다. Bridge를 최신 버전으로 업데이트한 뒤 다시 시도하세요.';
+
+  @override
+  String get gitHistoryErrorTooLargeBody => '이 커밋은 변경 내용이 너무 커서 표시할 수 없습니다.';
+
+  @override
+  String get gitHistoryCopyHash => '해시 복사';
+
+  @override
+  String get sessionProject => '프로젝트';
+
+  @override
+  String get createProjectShort => '만들기';
+
+  @override
+  String get multiProjectShort => '멀티';
+
+  @override
+  String get changeProjectLocation => '변경';
+
+  @override
+  String get chooseExistingFolder => '기존 폴더 선택';
+
+  @override
+  String get defaultInputDelivery => '실행 중 보내는 메시지';
+
+  @override
+  String get defaultInputDeliverySubtitle =>
+      '보내기 버튼의 기본 동작입니다. 길게 누르면 다른 옵션을 선택할 수 있습니다.';
+
+  @override
+  String get skillTriggerStyle => '스킬 호출 기호';
+
+  @override
+  String get skillTriggerStyleSubtitle =>
+      '/ 와 \$ 어느 쪽으로도 스킬 후보를 열 수 있습니다. 보낼 때 Claude는 /, Codex는 \$로 자동 변환됩니다.';
+
+  @override
+  String get skillTriggerStyleBoth => '둘 다';
+
+  @override
+  String get skillTriggerStyleSlash => '항상 /';
+
+  @override
+  String get skillTriggerStyleDollar => '항상 \$';
+
+  @override
+  String get inputDeliverySteer => '끼워 넣기';
+
+  @override
+  String get inputDeliveryQueue => '대기열';
+
+  @override
+  String get inputDeliverySteerDescription => '현재 턴을 멈추지 않고 지시를 추가합니다';
+
+  @override
+  String get inputDeliveryQueueDescription => '현재 턴이 끝난 후 보냅니다';
+
+  @override
+  String get sendAsSteer => '현재 턴에 끼워 넣기';
+
+  @override
+  String get sendAsQueue => '다음 턴 대기열에 추가';
+
+  @override
+  String get backgroundTasksRunning => '백그라운드에서 실행 중';
+
+  @override
+  String backgroundTasksMore(int count) {
+    return '외 $count개';
+  }
+
+  @override
+  String sessionCardBackgroundTasks(int count) {
+    return '백그라운드 $count';
+  }
+
+  @override
+  String sessionCardTerminals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '터미널 $count개 실행 중',
+      one: '터미널 실행 중',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get liteModeBackground => '백그라운드 실행 중';
+
+  @override
+  String sessionCardBackgroundAgents(int count) {
+    return '서브에이전트 $count';
+  }
+
+  @override
+  String get backgroundTasksStop => '백그라운드 작업 중지';
+
+  @override
+  String get recentFilterPinnedOnly => '고정됨';
+
+  @override
+  String recentFilterProjectsSummary(String name, int count) {
+    return '$name +$count';
+  }
+
+  @override
+  String get recentFilterPeriod => '기간';
+
+  @override
+  String get recentDateToday => '오늘';
+
+  @override
+  String get recentDateYesterday => '어제';
+
+  @override
+  String get recentDateDayBeforeYesterday => '그저께';
+
+  @override
+  String get recentDateLast7Days => '최근 7일';
+
+  @override
+  String get recentDateLast30Days => '최근 30일';
+
+  @override
+  String get recentDateCustom => '기간 지정…';
+
+  @override
+  String get recentDateAnyTime => '전체 기간';
+
+  @override
+  String get recentFilterClear => '지우기';
+
+  @override
+  String get recentAdvancedSearch => '고급 검색';
+
+  @override
+  String recentAdvancedConditions(int count) {
+    return '상세 조건 $count';
+  }
+
+  @override
+  String get recentDisplaySettings => '표시 설정';
+
+  @override
+  String get recentLayout => '레이아웃';
+
+  @override
+  String get recentLayoutList => '목록';
+
+  @override
+  String get recentLayoutGrouped => '프로젝트별';
+
+  @override
+  String get recentCardText => '카드에 표시할 내용';
+
+  @override
+  String get recentPinnedSection => '고정됨';
+
+  @override
+  String get recentFavoriteProjects => '즐겨찾기';
+
+  @override
+  String get recentOtherProjects => '기타 프로젝트';
+
+  @override
+  String get recentSelectFavorites => '즐겨찾기 모두 선택';
+
+  @override
+  String get recentNoFavoriteProjects => '☆을 눌러 즐겨찾기에 추가';
+
+  @override
+  String get recentProjectPickerTitle => '프로젝트로 필터';
+
+  @override
+  String get recentApply => '적용';
+
+  @override
+  String get recentReset => '초기화';
+
+  @override
+  String get recentKeywords => '키워드';
+
+  @override
+  String get recentKeywordsHint => '이름·프롬프트·요약·프로젝트·브랜치';
+
+  @override
+  String get recentSearchContent => '대화 본문도 검색';
+
+  @override
+  String get recentSearchContentHint => '시간이 걸립니다. 사용자와 AI 메시지가 대상입니다';
+
+  @override
+  String get recentDateField => '기준 일시';
+
+  @override
+  String get recentDateFieldModified => '마지막 업데이트';
+
+  @override
+  String get recentDateFieldCreated => '생성';
+
+  @override
+  String get recentNamedOnly => '이름 있는 세션만';
+
+  @override
+  String get recentPinnedOnly => '고정된 세션만';
+
+  @override
+  String get recentAiTool => 'AI 도구';
+
+  @override
+  String get recentRequiresBridgeUpdate => 'Bridge를 업데이트하면 사용할 수 있습니다';
+
+  @override
+  String recentMatchedIn(String field) {
+    return '일치: $field';
+  }
+
+  @override
+  String get recentMatchName => '이름';
+
+  @override
+  String get recentMatchFirstPrompt => '첫 프롬프트';
+
+  @override
+  String get recentMatchLastPrompt => '마지막 프롬프트';
+
+  @override
+  String get recentMatchSummary => '요약';
+
+  @override
+  String get recentMatchProject => '프로젝트';
+
+  @override
+  String get recentMatchBranch => '브랜치';
+
+  @override
+  String get recentMatchContent => '본문';
+
+  @override
+  String get recentFavoriteTooltip => '즐겨찾기';
+
+  @override
+  String get contextCompactionTitle => '컨텍스트를 압축했습니다';
+
+  @override
+  String get contextCompactionManual => '수동';
+
+  @override
+  String get contextCompactionAuto => '자동';
+
+  @override
+  String contextCompactionTokens(String before, String after) {
+    return '$before → $after tokens';
+  }
+
+  @override
+  String get contextCompactionShowSummary => '요약 보기';
+
+  @override
+  String get contextCompactionHideSummary => '요약 숨기기';
+
+  @override
+  String get contextCompactionOpenTranscript => '이전 대화 보기';
+
+  @override
+  String get contextCompactionInProgress => '컨텍스트 압축 중…';
+
+  @override
+  String get olderHistoryTitle => '이전 메시지가 생략되었습니다';
+
+  @override
+  String get transcriptTitle => '이전 대화';
+
+  @override
+  String get transcriptLoadOlder => '이전 메시지 더 불러오기';
+
+  @override
+  String get transcriptEmpty => '표시할 메시지가 없습니다';
+
+  @override
+  String get transcriptLoadFailed => '메시지를 불러오지 못했습니다';
+
+  @override
+  String get transcriptBridgeUpdate => '이전 대화를 보려면 Bridge를 업데이트해야 합니다.';
+
+  @override
+  String get githubIssuesAndPrs => '이슈 / PR';
+
+  @override
+  String get githubTabIssues => '이슈';
+
+  @override
+  String get githubTabPrs => 'PR';
+
+  @override
+  String get githubDraft => 'Draft';
+
+  @override
+  String get githubFilterHideDrafts => 'Draft 숨기기';
+
+  @override
+  String get githubFilterDependabotOnly => 'dependabot만';
+
+  @override
+  String get githubFilterLabel => '라벨';
+
+  @override
+  String get githubFilterAllLabels => '모든 라벨';
+
+  @override
+  String get githubEmptyPrs => '열린 PR이 없습니다';
+
+  @override
+  String get githubEmptyIssues => '열린 이슈가 없습니다';
+
+  @override
+  String get githubEmptyFiltered => '조건에 맞는 항목이 없습니다';
+
+  @override
+  String get githubOpenOnGitHub => 'GitHub에서 열기';
+
+  @override
+  String get githubRecentComments => '최근 댓글';
+
+  @override
+  String get githubNoComments => '아직 댓글이 없습니다';
+
+  @override
+  String get githubNoDescription => '설명이 없습니다';
+
+  @override
+  String get githubSelectAll => '모두 선택';
+
+  @override
+  String get githubStartFromIssueOrPr => 'Issue / PR에서 시작';
+
+  @override
+  String get githubSelect => '선택';
+
+  @override
+  String get githubDeselect => '선택 해제';
+
+  @override
+  String get githubClearSelection => '선택 모두 해제';
+
+  @override
+  String get githubSelectAllSkipsDrafts => 'Draft는 제외됩니다. 포함하려면 개별로 탭하세요.';
+
+  @override
+  String githubSelectedCount(int count) {
+    return '$count개 선택됨';
+  }
+
+  @override
+  String get githubErrorGhMissingTitle => 'GitHub CLI를 찾을 수 없습니다';
+
+  @override
+  String get githubErrorGhMissingBody =>
+      '연결된 Mac 또는 PC에 GitHub CLI(gh)를 설치한 뒤 다시 시도하세요.';
+
+  @override
+  String get githubErrorUnauthenticatedTitle => 'GitHub CLI에 로그인되어 있지 않습니다';
+
+  @override
+  String get githubErrorUnauthenticatedBody =>
+      '연결된 Mac 또는 PC에서 다음 명령을 실행한 뒤 다시 시도하세요.';
+
+  @override
+  String get githubErrorNotGithubTitle => 'GitHub 저장소가 아닙니다';
+
+  @override
+  String get githubErrorNotGithubBody =>
+      '이 프로젝트의 origin 리모트가 GitHub을 가리키지 않습니다.';
+
+  @override
+  String get githubErrorFailedTitle => 'GitHub에서 불러오지 못했습니다';
+
+  @override
+  String get githubErrorTimeoutBody =>
+      'Mac 또는 PC가 응답하지 않습니다. 연결을 확인하고 다시 시도하세요.';
+
+  @override
+  String get githubErrorUnsupportedTitle => 'Bridge 업데이트가 필요합니다';
+
+  @override
+  String get githubErrorUnsupportedBody =>
+      '이 Bridge는 아직 이슈 / PR 보기를 지원하지 않습니다. Bridge를 최신 버전으로 업데이트한 뒤 다시 시도하세요.';
+
+  @override
+  String get githubChecksSuccess => 'CI 성공';
+
+  @override
+  String get githubChecksFailure => 'CI 실패';
+
+  @override
+  String get githubChecksPending => 'CI 실행 중';
+
+  @override
+  String get githubScreenTitle => 'GitHub';
+
+  @override
+  String get githubTabActions => 'Actions';
+
+  @override
+  String get githubOpen => 'Open';
+
+  @override
+  String get githubAuthorBadge => 'Author';
+
+  @override
+  String githubCommentsCount(int count) {
+    return '댓글 $count개';
+  }
+
+  @override
+  String githubLatestCommentsShown(int shown, int total) {
+    return '전체 $total개 중 최근 $shown개 표시';
+  }
+
+  @override
+  String githubFilesChanged(int count) {
+    return '$count개 파일';
+  }
+
+  @override
+  String get githubFilterWorkflow => '워크플로';
+
+  @override
+  String get githubFilterAllWorkflows => '모든 워크플로';
+
+  @override
+  String get githubEmptyRuns => '워크플로 실행 기록이 없습니다';
+
+  @override
+  String get githubAutoRefreshing => '자동 새로고침 중';
+
+  @override
+  String get githubRunJobs => '작업';
+
+  @override
+  String get githubNoJobs => '기록된 작업이 없습니다';
+
+  @override
+  String get githubRunStatusQueued => '대기 중';
+
+  @override
+  String get githubRunStatusInProgress => '실행 중';
+
+  @override
+  String get githubRunStatusSuccess => '성공';
+
+  @override
+  String get githubRunStatusFailure => '실패';
+
+  @override
+  String get githubRunStatusCancelled => '취소됨';
+
+  @override
+  String get githubRunStatusSkipped => '건너뜀';
+
+  @override
+  String get settingsEnabledModels => '표시할 모델';
+
+  @override
+  String get settingsEnabledModelsDescription =>
+      '모델 선택에 표시할 모델을 제한합니다. 모두 선택하면 제한 없이 표시됩니다.';
+
+  @override
+  String get settingsEnabledModelsAll => '모든 모델';
+
+  @override
+  String get settingsEnabledModelsSelectAll => '모두 선택';
+
+  @override
+  String get settingsEnabledModelsClearAll => '모두 해제';
+
+  @override
+  String get settingsEnabledModelsAtLeastOne => '모델을 1개 이상 선택하세요';
+
+  @override
+  String get settingsEnabledModelsLoading => '모델 목록 불러오는 중…';
+
+  @override
+  String get settingsEnabledModelsUnavailable =>
+      'Mac 또는 PC에 연결하면 사용 가능한 모델 목록을 불러올 수 있습니다';
+
+  @override
+  String get settingsModelPickerStyle => '모델 선택 방식';
+
+  @override
+  String get settingsModelPickerStyleSubtitle =>
+      '모델 이름을 탭했을 때 열리는 방식입니다. 메뉴를 선택하면 시트를 겹치지 않고 그 자리에서 선택합니다.';
+
+  @override
+  String get modelPickerStyleBottomSheet => '시트';
+
+  @override
+  String get modelPickerStylePopupMenu => '메뉴';
+
+  @override
+  String handoffTo(String agent) {
+    return '$agent에 인계';
+  }
+
+  @override
+  String handoffConfirmBody(String source, String agent) {
+    return '$source가 인계 메모를 작성한 뒤 이 세션을 중지하고, $agent가 같은 디렉터리에서 작업을 이어갑니다. 실행 중인 턴은 중단됩니다.';
+  }
+
+  @override
+  String handoffInstructionLabel(String agent) {
+    return '$agent에 전달할 지시 (선택)';
+  }
+
+  @override
+  String get handoffInstructionHint => '비워 두면 작업을 이어서 진행합니다';
+
+  @override
+  String get handoffConfirmAction => '인계';
+
+  @override
+  String handoffStarted(String agent) {
+    return '$agent에 인계를 시작했습니다';
+  }
+
+  @override
+  String handoffCardFrom(String source) {
+    return '$source에서 인계됨';
+  }
+
+  @override
+  String handoffCardNoteRequest(String agent) {
+    return '$agent용 인계 메모 요청';
+  }
+
+  @override
+  String sessionMessageFrom(String name) {
+    return '$name의 메시지';
+  }
+
+  @override
+  String sessionMessageNoticeFrom(String name) {
+    return '$name의 알림';
+  }
+
+  @override
+  String sessionMessageReplyFrom(String name) {
+    return '$name의 답장';
+  }
+
+  @override
+  String sessionMessageFailureFrom(String name) {
+    return '$name의 답장 없음';
+  }
+
+  @override
+  String get sessionMessageOpenSender => '보낸 세션 열기';
+
+  @override
+  String get sessionMessageSenderGone => '보낸 세션이 종료되었습니다';
+
+  @override
+  String sessionSendTo(String name) {
+    return '$name에게 보냄';
+  }
+
+  @override
+  String get sessionSendNoReply => '답장 불필요';
+
+  @override
+  String get sessionListChecked => '다른 세션 확인';
+
+  @override
+  String get sessionReplyPostponed => '답장 보류';
+
+  @override
+  String sessionReadChecked(String name) {
+    return '$name의 최근 메시지 확인';
+  }
+
+  @override
+  String sessionInboxWaiting(int count) {
+    return '다른 세션의 메시지가 대기 중($count건)';
+  }
+
+  @override
+  String get sessionInboxHeldByLimit =>
+      '다른 세션이 시작할 수 있는 턴 한도에 도달했습니다. 이 세션에 입력하면 전달됩니다';
+
+  @override
+  String get sessionInboxWaitingForIdle => '이 세션이 비면 전달됩니다';
+
+  @override
+  String get sessionInboxOpen => '대기 중인 메시지 보기';
+
+  @override
+  String get sessionInboxSheetTitle => '대기 중인 메시지';
+
+  @override
+  String get sessionInboxDiscard => '삭제';
+
+  @override
+  String get sessionInboxDiscardAll => '모두 삭제';
+
+  @override
+  String sessionInboxBadge(int count) {
+    return '수신 $count';
+  }
+
+  @override
+  String get localBridgeTitle => '이 Mac의 Bridge';
+
+  @override
+  String get localBridgeSettingsSubtitle => '상태 · 페어링 · 설정';
+
+  @override
+  String get localBridgeStatusRunning => '실행 중';
+
+  @override
+  String localBridgeStatusDetail(String version, int port) {
+    return 'v$version · 포트 $port';
+  }
+
+  @override
+  String localBridgeStatusCounts(int sessions, int clients) {
+    return '세션 $sessions · 연결된 기기 $clients';
+  }
+
+  @override
+  String get localBridgeNotRunningTitle => 'Bridge가 실행되고 있지 않습니다';
+
+  @override
+  String localBridgeNotRunningBody(int port) {
+    return '포트 $port에서 응답이 없습니다. 터미널에서 다음 명령을 실행해 시작하세요.';
+  }
+
+  @override
+  String get localBridgeSecretUnavailableTitle => '이 Bridge는 관리할 수 없습니다';
+
+  @override
+  String get localBridgeSecretUnavailableBody =>
+      'Bridge가 실행 중이지만 페어링 정보를 읽을 수 없습니다. 다른 사용자가 실행했거나 Bridge가 오래되었을 수 있습니다.';
+
+  @override
+  String get localBridgeUpdateRequiredTitle => 'Bridge 업데이트가 필요합니다';
+
+  @override
+  String get localBridgeUpdateRequiredBody =>
+      '이 Bridge는 앱에서의 관리를 지원하지 않습니다. 최신 버전으로 업데이트한 뒤 다시 시작하세요.';
+
+  @override
+  String get localBridgeErrorTitle => 'Bridge 정보를 가져오지 못했습니다';
+
+  @override
+  String get localBridgeRestartRequired => '일부 변경 사항은 재시작 후 적용됩니다';
+
+  @override
+  String get localBridgeRestartNow => '재시작하여 적용';
+
+  @override
+  String get localBridgeRestarting => '재시작 중…';
+
+  @override
+  String get localBridgeRestartToUpdate => '재시작하여 업데이트';
+
+  @override
+  String get localBridgeRestartingToUpdate => '재시작하여 업데이트 중…';
+
+  @override
+  String get localBridgeRestartConfirmTitle => 'Bridge를 재시작할까요?';
+
+  @override
+  String get localBridgeRestartToUpdateConfirmTitle => 'Bridge를 재시작하여 업데이트할까요?';
+
+  @override
+  String localBridgeRestartToUpdateConfirmVersion(
+    String current,
+    String target,
+  ) {
+    return 'v$current → v$target(으)로 업데이트됩니다.';
+  }
+
+  @override
+  String localBridgeUpdateRestartBanner(String version) {
+    return 'v$version이(가) 있습니다. 재시작하면 최신 버전으로 업데이트됩니다';
+  }
+
+  @override
+  String localBridgeUpdateManualRestartBanner(String version) {
+    return 'v$version이(가) 있습니다. 수동으로 재시작하면 최신 버전으로 업데이트됩니다';
+  }
+
+  @override
+  String get localBridgeRestartConfirmBody => '연결된 기기는 자동으로 다시 연결됩니다.';
+
+  @override
+  String localBridgeRestartConfirmSessions(int count) {
+    return '실행 중인 세션 $count개가 중단됩니다.';
+  }
+
+  @override
+  String get localBridgeNotSupervised =>
+      '이 Bridge는 수동으로 실행되어 앱에서 재시작할 수 없습니다. 실행한 터미널에서 재시작하세요.';
+
+  @override
+  String get localBridgeRestartFailed => 'Bridge가 다시 시작되지 않았습니다';
+
+  @override
+  String get localBridgeActionFailed => '작업에 실패했습니다';
+
+  @override
+  String get localBridgeInvalidSettings => '저장할 수 없는 설정이 있습니다';
+
+  @override
+  String get localBridgeChangePort => '다른 포트의 Bridge 관리';
+
+  @override
+  String get localBridgePairingTitle => '휴대폰 연결';
+
+  @override
+  String get localBridgePairingBody => '휴대폰의 Sozoro로 QR 코드를 스캔하면 연결됩니다.';
+
+  @override
+  String get localBridgePairingSensitive =>
+      'QR 코드에는 API 키가 포함됩니다. 화면 공유 시 주의하세요.';
+
+  @override
+  String get localBridgePairingNoAddress =>
+      '다른 기기에서 접근할 수 있는 주소가 없습니다. Wi-Fi 또는 Tailscale에 연결하세요.';
+
+  @override
+  String get localBridgeCopyLink => '연결 링크 복사';
+
+  @override
+  String get localBridgeShowQr => 'QR 코드 표시';
+
+  @override
+  String get localBridgeHideQr => 'QR 코드 숨기기';
+
+  @override
+  String get localBridgeRotateKey => 'API 키 재생성';
+
+  @override
+  String get localBridgeRotateKeyConfirmBody =>
+      '재시작 후 페어링된 기기는 QR 코드를 다시 스캔해야 합니다.';
+
+  @override
+  String get localBridgeRotateKeyDone => 'API 키를 재생성했습니다. 재시작 후 적용됩니다.';
+
+  @override
+  String get localBridgeAuthDisabled =>
+      '인증이 꺼져 있습니다. 이 포트에 접근할 수 있는 누구나 에이전트를 조작할 수 있습니다.';
+
+  @override
+  String get localBridgeToolsTitle => '필요한 도구';
+
+  @override
+  String get localBridgeToolsReady => '준비가 완료되었습니다';
+
+  @override
+  String get localBridgeToolsNotReady => 'Node.js, Git과 에이전트가 하나 이상 필요합니다';
+
+  @override
+  String get localBridgeToolsUnsupported => '도구를 확인하려면 Bridge를 업데이트하세요';
+
+  @override
+  String get localBridgeToolReady => '사용 가능';
+
+  @override
+  String get localBridgeToolNotInstalled => '설치되지 않음';
+
+  @override
+  String get localBridgeToolNeedsSetup => '설정 필요';
+
+  @override
+  String get localBridgeToolInstall => '설치';
+
+  @override
+  String get localBridgeToolSetup => '설정';
+
+  @override
+  String get localBridgeToolDocs => '공식 가이드 열기';
+
+  @override
+  String get localBridgeToolRecheck => '다시 확인';
+
+  @override
+  String get localBridgeToolRunInTerminal => '터미널에서 실행한 뒤 다시 확인하세요.';
+
+  @override
+  String get localBridgeToolRequired => '필수';
+
+  @override
+  String get localBridgeToolAgent => '에이전트';
+
+  @override
+  String get localBridgeToolOptional => '선택';
+
+  @override
+  String get localBridgeToolDescNode => 'Bridge 실행에 필요합니다';
+
+  @override
+  String get localBridgeToolDescGit => 'diff 표시와 브랜치 작업에 사용합니다';
+
+  @override
+  String get localBridgeToolDescClaude => 'Claude Code 세션에 사용합니다';
+
+  @override
+  String get localBridgeToolDescCodex => 'Codex 세션에 사용합니다';
+
+  @override
+  String get localBridgeToolDescAntigravity => 'Antigravity 세션에 사용합니다';
+
+  @override
+  String get localBridgeToolDescGh => 'GitHub 이슈 · PR 표시에 사용합니다';
+
+  @override
+  String get localBridgeToolDescTailscale => '외부에서도 안전하게 연결할 수 있습니다';
+
+  @override
+  String get localBridgeGroupNetwork => '네트워크';
+
+  @override
+  String get localBridgeGroupAccess => '접근 범위';
+
+  @override
+  String get localBridgeGroupAgents => '에이전트';
+
+  @override
+  String get localBridgeGroupSecurity => '보안';
+
+  @override
+  String get localBridgeSettingPort => '포트';
+
+  @override
+  String get localBridgeSettingHost => '바인드 주소';
+
+  @override
+  String get localBridgeSettingPublicWsUrl => '공개 URL';
+
+  @override
+  String get localBridgeSettingPublicWsUrlDesc =>
+      'QR 코드에 사용할 ws:// 또는 wss:// URL';
+
+  @override
+  String get localBridgeSettingAllowedDirs => '프로젝트를 열 수 있는 폴더';
+
+  @override
+  String get localBridgeSettingReadOnlyDirs => '보기만 허용하는 폴더';
+
+  @override
+  String get localBridgeSettingFileDownloadAllowAllPaths => '모든 파일 공유 허용';
+
+  @override
+  String get localBridgeSettingFileDownloadAllowAllPathsDesc =>
+      '프로젝트 밖의 파일도 다운로드할 수 있습니다';
+
+  @override
+  String get localBridgeSettingInsecureNoAuth => '인증 끄기';
+
+  @override
+  String get localBridgeSettingInsecureNoAuthDesc =>
+      '권장하지 않음. 포트에 접근할 수 있는 누구나 조작할 수 있습니다';
+
+  @override
+  String get localBridgeSettingAllowClaudeOAuth => 'Claude 구독 로그인 사용';
+
+  @override
+  String get localBridgeSettingCodexAppServerMode => 'Codex app-server 공유';
+
+  @override
+  String get localBridgeSettingCodexSharedAppServerUrl => '공유 app-server URL';
+
+  @override
+  String get localBridgeSettingCodexAssistModel => 'Codex 어시스트 모델';
+
+  @override
+  String get localBridgeSettingCodexAssistReasoningEffort => 'Codex 어시스트 추론 강도';
+
+  @override
+  String get localBridgeSettingNotifyGoalTurnCompleted => 'Goal 중간 턴도 알림';
+
+  @override
+  String get localBridgeSettingSessionMessaging => '세션 간 메시지(실험적)';
+
+  @override
+  String get localBridgeSettingSessionMessagingDesc =>
+      '같은 프로젝트의 세션 에이전트끼리 메시지를 주고받을 수 있게 합니다. 다른 세션의 요청으로 사용 중이 아닌 세션의 턴이 시작될 수 있습니다. 켠 뒤에 시작한 세션부터 사용할 수 있습니다. 끄려면 재시작이 필요합니다';
+
+  @override
+  String get localBridgeSettingAntigravityApiKey => 'Antigravity API 키';
+
+  @override
+  String get localBridgeCodexModePrivate => '공유 안 함';
+
+  @override
+  String get localBridgeCodexModeManaged => 'Bridge가 시작';
+
+  @override
+  String get localBridgeCodexModeExternal => '외부 app-server 사용';
+
+  @override
+  String localBridgeSettingLockedByEnv(String env) {
+    return '환경 변수 $env로 지정되어 있습니다';
+  }
+
+  @override
+  String get localBridgeSettingNotSet => '설정 안 됨';
+
+  @override
+  String get localBridgeSettingNeedsRestart => '저장 후 재시작하면 적용됩니다';
+
+  @override
+  String get localBridgeSettingsApplied => '저장하고 적용했습니다';
+
+  @override
+  String get localBridgeSettingConfigured => '설정됨';
+
+  @override
+  String get localBridgeSettingResetToDefault => '기본값으로 되돌리기';
+
+  @override
+  String get localBridgeAllowedDirsAll => '모든 폴더(제한 없음)';
+
+  @override
+  String get localBridgeAddFolder => '폴더 추가';
+
+  @override
+  String get localBridgePermissionsTitle => 'macOS 권한';
+
+  @override
+  String get localBridgePermissionsFooter =>
+      '전체 디스크 접근 권한과 화면 기록 목록에는 \'Sozoro\'로 표시됩니다. 변경 사항은 Bridge를 재시작하면 적용됩니다.';
+
+  @override
+  String get localBridgePermissionsDialogTitle => 'macOS 권한 확인';
+
+  @override
+  String get localBridgePermissionsDialogBody =>
+      'Bridge를 시작했습니다. Sozoro가 백그라운드에서 계속 실행되고 에이전트가 프로젝트 폴더와 세션에 막힘없이 접근할 수 있도록 시스템 설정에서 아래 권한을 허용해 주세요. 나중에 언제든 변경할 수 있습니다.';
+
+  @override
+  String get localBridgePermissionLoginItem => '백그라운드 실행';
+
+  @override
+  String get localBridgePermissionLoginItemDesc =>
+      '로그인할 때 Bridge를 시작하고 앱을 닫아도 계속 실행합니다';
+
+  @override
+  String get localBridgePermissionFullDisk => '전체 디스크 접근 권한';
+
+  @override
+  String get localBridgePermissionFullDiskDesc =>
+      '문서·데스크탑·다운로드 폴더나 외장 디스크의 프로젝트를 Mac의 확인 대화상자 없이 다룰 수 있습니다';
+
+  @override
+  String get localBridgePermissionScreenCapture => '화면 기록';
+
+  @override
+  String get localBridgePermissionScreenCaptureDesc =>
+      '휴대폰에서 이 Mac의 스크린샷을 찍는 기능에 사용합니다';
+
+  @override
+  String get localBridgePermissionLocalNetwork => '로컬 네트워크';
+
+  @override
+  String get localBridgePermissionLocalNetworkDesc =>
+      '에이전트가 같은 네트워크의 기기(개발 서버나 테스트 기기 등)에 연결할 때 사용합니다';
+
+  @override
+  String get localBridgePermissionRequired => '필수';
+
+  @override
+  String get localBridgePermissionRecommended => '권장';
+
+  @override
+  String get localBridgePermissionOptional => '선택';
+
+  @override
+  String get localBridgePermissionGranted => '허용됨';
+
+  @override
+  String get localBridgePermissionMissing => '허용되지 않음';
+
+  @override
+  String get localBridgePermissionUnknown => '상태는 시스템 설정에서 확인하세요';
+
+  @override
+  String get localBridgePermissionOpenSettings => '설정 열기';
+
+  @override
+  String get localBridgePermissionsDialogLater => '나중에';
+
+  @override
+  String get localBridgePermissionsDialogFooter =>
+      '전체 디스크 접근 권한 목록에는 \'Sozoro\'로 표시됩니다. 변경 사항은 Bridge를 재시작하면 적용됩니다.';
+
+  @override
+  String get localBridgeOptionalPermissionsToggle => '선택 권한';
+
+  @override
+  String get localBridgeOptionalPermissionsSubtitle => '화면 기록, 로컬 네트워크';
+
+  @override
+  String get localBridgeFirstRunReadyTitle => '이 Mac의 Bridge가 준비되었습니다';
+
+  @override
+  String get localBridgeFirstRunReadyBody =>
+      '지금 바로 이 Mac에 연결해 세션을 시작하거나, 아래 QR 코드를 휴대폰의 Sozoro로 스캔해 연결하세요.';
+
+  @override
+  String get localBridgeFirstRunConnectHere => '이 Mac에서 시작하기';
+
+  @override
+  String get localBridgeDownloadNodeInstaller => 'Node.js 설치 프로그램(.pkg) 다운로드';
+
+  @override
+  String get localBridgeDownloadNodeInstallerHint =>
+      'Homebrew나 터미널 없이 공식 macOS 설치 프로그램으로 Node.js를 설치할 수 있습니다.';
+
+  @override
+  String get guideLocalBridgeStepPermissions => 'macOS 권한 허용하기';
+
+  @override
+  String get guideLocalBridgeStepPermissionsDetail =>
+      '시작 후 나오는 안내에서 전체 디스크 접근 권한 등을 시스템 설정에서 켭니다. Bridge 관리 화면에서 언제든지 확인할 수 있습니다.';
+
+  @override
+  String get localBridgeSettingPortDesc => '휴대폰 등이 연결하는 포트 번호 (기본값: 8765)';
+
+  @override
+  String get localBridgeSettingHostDesc =>
+      '연결을 받을 주소. 0.0.0.0은 모든 네트워크, 127.0.0.1은 이 Mac만 (기본값: 0.0.0.0)';
+
+  @override
+  String get localBridgeSettingAllowedDirsDesc =>
+      '이 안에 있는 폴더만 프로젝트로 열 수 있습니다 (기본값: 홈 폴더)';
+
+  @override
+  String get localBridgeSettingReadOnlyDirsDesc =>
+      '프로젝트 밖이어도 파일 미리보기·다운로드·Finder에서 보기만 허용합니다';
+
+  @override
+  String get localBridgeSettingAllowClaudeOAuthDesc =>
+      'API 키 대신 Claude 구독으로 Claude Code를 실행합니다. 이용 약관상의 위험을 확인한 뒤 켜세요';
+
+  @override
+  String get localBridgeSettingAntigravityApiKeyDesc =>
+      'Antigravity에 사용할 Gemini API 키. 설정하지 않으면 agy의 Google 로그인을 사용합니다';
+
+  @override
+  String get localBridgeSettingCodexAppServerModeDesc =>
+      'Codex app-server를 터미널의 Codex와 공유할지 여부 (실험적)';
+
+  @override
+  String get localBridgeSettingCodexSharedAppServerUrlDesc =>
+      '공유할 app-server의 ws:// URL. 외부 app-server를 사용할 때는 필수입니다';
+
+  @override
+  String get localBridgeSettingCodexAssistModelDesc =>
+      '세션 이름 자동 생성과 커밋 메시지 작성에 사용하는 모델';
+
+  @override
+  String get localBridgeSettingCodexAssistReasoningEffortDesc =>
+      '위 보조 기능의 추론 강도 (기본값: none)';
+
+  @override
+  String get localBridgeSettingNotifyGoalTurnCompletedDesc =>
+      'Codex Goal이 진행 중이어도 턴이 끝날 때마다 알립니다';
+
+  @override
+  String get localBridgeChooseFolder => '폴더 선택…';
+
+  @override
+  String get localBridgeFolderPathLabel => '경로를 입력해 추가';
+
+  @override
+  String get localBridgeFoldersEmpty => '아직 등록된 폴더가 없습니다';
+
+  @override
+  String get localBridgeFolderSuggestionsTitle => '자주 쓰는 폴더';
+
+  @override
+  String get localBridgeFolderSuggestionAdded => '추가됨';
+
+  @override
+  String get localBridgeFolderSuggestionTmpTitle => '임시 폴더';
+
+  @override
+  String get localBridgeFolderSuggestionTmpDesc =>
+      '에이전트가 스크린샷이나 생성한 파일을 두는 곳으로 자주 사용합니다';
+
+  @override
+  String get localBridgeFolderSuggestionAntigravityTitle => 'Antigravity 결과물';
+
+  @override
+  String get localBridgeFolderSuggestionAntigravityDesc =>
+      'Antigravity가 계획서와 생성한 이미지를 저장합니다';
+
+  @override
+  String get localBridgeUnsavedChanges => '저장하지 않은 변경 사항이 있습니다';
+
+  @override
+  String get localBridgeDiscard => '취소';
+
+  @override
+  String get localBridgeSaved => '저장했습니다';
+
+  @override
+  String get localBridgeLogsTitle => '로그';
+
+  @override
+  String get localBridgeLogsSubtitle => '최근 Bridge 출력';
+
+  @override
+  String get localBridgeLogsEmpty => '로그가 없습니다';
+
+  @override
+  String get localBridgeConnectHere => '이 앱에서 연결';
+
+  @override
+  String get localBridgeStart => 'Bridge 시작';
+
+  @override
+  String get localBridgeStop => '중지';
+
+  @override
+  String get localBridgeStarting => '시작 중… (처음에는 1분 정도 걸릴 수 있습니다)';
+
+  @override
+  String get localBridgeStopping => '중지 중…';
+
+  @override
+  String get localBridgeStartBody => '버튼을 누르면 이 Mac에서 Bridge가 시작됩니다.';
+
+  @override
+  String get localBridgeManagedNote =>
+      '앱을 닫아도 Bridge는 계속 실행되며 로그인 시 자동으로 시작됩니다.';
+
+  @override
+  String get localBridgeManualStartHint => '터미널에서 시작할 수도 있습니다.';
+
+  @override
+  String get localBridgeStopConfirmTitle => 'Bridge를 중지할까요?';
+
+  @override
+  String get localBridgeStopConfirmBody =>
+      '연결된 기기의 연결이 끊기고 로그인 시 자동 시작도 해제됩니다.';
+
+  @override
+  String get localBridgeRequiresApproval =>
+      '시스템 설정의 \'일반 > 로그인 항목 및 확장 프로그램\'에서 \'CC Pocket Bridge\'를 허용하세요.';
+
+  @override
+  String get localBridgeNodeMissing => 'Node.js를 찾을 수 없습니다. 설치하면 자동으로 시작됩니다.';
+
+  @override
+  String localBridgeNodeTooOld(String version) {
+    return 'Node.js $version은(는) 너무 오래되었습니다. 22.19 이상으로 업데이트하면 자동으로 시작됩니다.';
+  }
+
+  @override
+  String localBridgePortInUse(int port) {
+    return '포트 $port은(는) 다른 프로그램이 사용 중입니다.';
+  }
+
+  @override
+  String get localBridgeStartFailed => 'Bridge 시작을 확인하지 못했습니다';
+
+  @override
+  String get localBridgeInstallFailed =>
+      'npm으로 Bridge를 다운로드하지 못했습니다. 자동으로 다시 시도합니다. 네트워크 연결을 확인하세요. 자세한 내용은 ~/.ccpocket/logs/bridge.log에 있습니다.';
+
+  @override
+  String get localBridgeSafeMode =>
+      '저장된 설정으로 시작할 수 없어 기본 설정으로 실행 중입니다. 설정을 확인한 뒤 재시작하세요.';
+
+  @override
+  String get guideLocalBridgeTitle => '이 Mac에서\nBridge 실행';
+
+  @override
+  String get guideLocalBridgeDescription =>
+      'Bridge는 휴대폰과 이 Mac의 에이전트를 연결하는 작은 서버입니다. macOS에서는 앱에서 시작하고 관리할 수 있습니다.';
+
+  @override
+  String get guideLocalBridgeStep1 => '\'Bridge 시작\'을 누릅니다';
+
+  @override
+  String get guideLocalBridgeStep1Detail => '앱을 닫아도 계속 실행되며 로그인 시 자동으로 시작됩니다.';
+
+  @override
+  String get guideLocalBridgeStep2 => '필요한 도구 확인';
+
+  @override
+  String get guideLocalBridgeStep2Detail =>
+      'Node.js, Git 및 Codex, Claude Code, Antigravity 등의 설치 상태와 복사 가능한 설치 명령을 확인할 수 있습니다.';
+
+  @override
+  String get guideLocalBridgeStep3 => '이 Mac에서 연결하거나 스마트폰으로 QR 스캔';
+
+  @override
+  String get guideLocalBridgeStep3Detail =>
+      '\'이 앱에서 연결\'을 눌러 바로 시작하거나, 같은 화면의 QR 코드를 스마트폰으로 스캔하세요.';
+
+  @override
+  String get guideLocalBridgeOpen => 'Bridge 관리 열기';
+
+  @override
+  String get guideBridgeMacAppNote =>
+      'Mac을 사용 중이라면 macOS용 Sozoro에서 Bridge를 시작할 수 있어 아래 명령이 필요 없습니다.';
+
+  @override
+  String bridgeAuthRequiredLocalBody(String host) {
+    return '$host의 Bridge에 API 키가 필요합니다. 이 Mac의 Bridge 관리 화면에서 이 앱을 연결할 수 있습니다.';
+  }
+
+  @override
+  String get localBridgeUnregister => '자동 시작 해제';
+
+  @override
+  String guideStepProgress(int current, int total) {
+    return 'STEP $current / $total';
+  }
+
+  @override
+  String get guideCopyLink => '링크 복사';
+
+  @override
+  String get guideSendToMac => 'Mac으로 보내기';
+
+  @override
+  String get guideSendToPc => 'PC로 보내기';
+
+  @override
+  String get guideOpenWebsite => '페이지 열기';
+
+  @override
+  String guideShareMacDownloadMessage(String url) {
+    return 'Sozoro for macOS: $url';
+  }
+
+  @override
+  String guideShareBridgeCommandMessage(String command) {
+    return 'Sozoro Bridge:\n$command';
+  }
+
+  @override
+  String get guideAboutDesktopTitle => 'Sozoro에 오신 것을 환영합니다';
+
+  @override
+  String get guideAboutMacDescription =>
+      '이 Mac의 Codex, Claude, Antigravity를 편하게 사용하고, 같은 세션을 스마트폰에서도 이어서 진행할 수 있습니다.';
+
+  @override
+  String get guideAboutDesktopDescription =>
+      '내 Mac 또는 PC에서 실행되는 Codex, Claude, Antigravity를 이 앱이나 스마트폰에서 제어할 수 있습니다.';
+
+  @override
+  String get guideAboutDiagramDesktop => 'Mac / 모바일';
+
+  @override
+  String get guideAboutHighlightLocal => '코드와 인증 정보는 내 Mac / PC에만 보관';
+
+  @override
+  String get guideAboutHighlightMac => 'Mac에서는 macOS 앱만 설치하면 끝 (터미널 설정 불필요)';
+
+  @override
+  String get guideAboutHighlightMacLocal => '이 Mac 앱에서 Bridge 시작부터 관리까지 한 번에';
+
+  @override
+  String get guideAboutHighlightHandoff => 'CLI, 데스크톱, 스마트폰에서 같은 세션 이어서 진행';
+
+  @override
+  String get guideHostSetupTitle => 'Mac / PC 준비하기';
+
+  @override
+  String get guideHostSetupDescription =>
+      '사용 중인 환경을 선택하세요. Mac 사용자라면 macOS 앱이 가장 간편합니다.';
+
+  @override
+  String get guideHostTabMac => 'Mac (추천)';
+
+  @override
+  String get guideHostTabCli => 'Linux / Windows / CLI';
+
+  @override
+  String get guideMacRecommendTitle => 'macOS용 Sozoro';
+
+  @override
+  String get guideMacRecommendSubtitle =>
+      '터미널 명령이나 자동 실행 설정 없이 Mac에 앱만 설치하면 Bridge가 바로 동작합니다.';
+
+  @override
+  String get guideMacBenefit1 => '버튼 한 번으로 Bridge 시작 및 로그인 시 자동 실행';
+
+  @override
+  String get guideMacBenefit2 => 'Node.js, Git 및 에이전트 CLI 설치 상태 자동 확인';
+
+  @override
+  String get guideMacBenefit3 => '앱 안에 표시되는 QR 코드만 스캔하면 바로 연결';
+
+  @override
+  String get guideMacInstallMethodDownload => '다운로드 페이지 (.dmg)';
+
+  @override
+  String get guideMacInstallMethodHomebrew => 'Homebrew로 설치';
+
+  @override
+  String get guideMacAppleSiliconNote =>
+      'Apple Silicon Mac(macOS 13 이상) 지원. Intel Mac이거나 터미널을 선호한다면 Linux / Windows / CLI 탭을 이용하세요.';
+
+  @override
+  String get guideMacAfterInstallTitle => 'Mac 설치 후 3단계';
+
+  @override
+  String get guideMacAfterInstallStep1 =>
+      'Mac에서 Sozoro를 열고 \'이 Mac의 Bridge\' 클릭';
+
+  @override
+  String get guideMacAfterInstallStep2 => '\'Bridge 시작\'을 누르고 필요한 도구 상태 확인';
+
+  @override
+  String get guideMacAfterInstallStep3 => '표시된 QR 코드를 이 스마트폰으로 스캔';
+
+  @override
+  String get guideCliPrerequisitesNote =>
+      'Node.js 22.19 이상과 사용할 에이전트 CLI(Codex, Claude, Antigravity 중 하나 이상)가 필요합니다.';
+
+  @override
+  String get guideCliRunTitle => '터미널에서 Bridge 시작';
+
+  @override
+  String get guideCliAutostartToggle => '선택 사항: 부팅 시 자동 실행 설정';
+
+  @override
+  String get guideCliAuthToggle => '에이전트 인증 안내';
+
+  @override
+  String get guideCliAuthCodex =>
+      'Codex: 미리 codex CLI 로그인 (또는 OPENAI_API_KEY 설정)';
+
+  @override
+  String get guideCliAuthClaude =>
+      'Claude: ANTHROPIC_API_KEY 설정 (구독 로그인은 BRIDGE_ALLOW_CLAUDE_OAUTH=1)';
+
+  @override
+  String get guideCliAuthAntigravity =>
+      'Antigravity: 미리 agy CLI로 로그인 (또는 Gemini API 키 설정)';
+
+  @override
+  String get guideTailscaleSectionTitle => '외출 중에도 사용하고 싶다면 (Tailscale)';
+
+  @override
+  String get guideReadyScanQr => 'QR 코드 스캔하여 연결';
+
+  @override
+  String get guideReadyLater => '나중에 연결하고 홈으로';
+
+  @override
+  String get guideReadyDesktopTitle => '스마트폰에서도 이어서 사용하세요';
+
+  @override
+  String get guideReadyDesktopDescription =>
+      '준비되었습니다! iOS 또는 Android에 Sozoro를 설치하고 QR 코드를 스캔하면 어디서든 같은 세션을 이어갈 수 있습니다.';
+
+  @override
+  String get guideMobileAppCardTitle => 'Sozoro 모바일 (iOS / Android)';
+
+  @override
+  String get guideMobileAppCardBody =>
+      '설치 페이지에서 App Store / Google Play로 바로 이동할 수 있습니다.';
+
+  @override
+  String get guideDesktopLocalConnectTip =>
+      '이 컴퓨터의 Bridge에 연결할 때는 ws://127.0.0.1:8765 와 시작 시 표시되는 API 키를 사용합니다.';
+
+  @override
+  String get settingsCategoryLocalBridge => '이 Mac의 Bridge';
+
+  @override
+  String get settingsCategoryShortcuts => '키보드 단축키';
+
+  @override
+  String get settingsCategoryShortcutsSummary => '탐색, 세션 및 보기 단축키';
+
+  @override
+  String get settingsConnectedBridgeSectionTitle => '연결된 Mac / PC';
+
+  @override
+  String get settingsEditBridgeMachine => '연결 설정 편집';
+
+  @override
+  String get settingsReconnectBridge => '다시 연결';
+
+  @override
+  String get settingsCopyBridgeUrl => 'URL 복사';
+
+  @override
+  String get settingsSwitchBridge => 'Mac / PC 전환';
+
+  @override
+  String get settingsBridgeDiagnosticsTitle => '연결된 Bridge 정보';
+
+  @override
+  String get settingsBridgeEndpointLabel => '엔드포인트';
+
+  @override
+  String get settingsBridgeTransportLabel => '전송 방식';
+
+  @override
+  String get settingsBridgeTransportSecure => 'WSS (암호화)';
+
+  @override
+  String get settingsBridgeTransportStandard => 'WS (표준)';
+
+  @override
+  String get settingsBridgeTransportSshTunnel => 'SSH 터널';
+
+  @override
+  String get settingsBridgeProtocolLabel => '프로토콜';
+
+  @override
+  String get settingsBridgeAllowedDirsLabel => '허용된 디렉터리';
+
+  @override
+  String get settingsBridgeAllowedDirsAll => '제한 없음 (*)';
+
+  @override
+  String get settingsConnectedBridgeToolsTitle => '연결된 Mac / PC의 도구';
+
+  @override
+  String get settingsConnectedBridgeToolsError =>
+      '연결된 Mac 또는 PC의 도구 상태를 불러올 수 없습니다';
+
+  @override
+  String get settingsCheckForUpdates => '업데이트 확인…';
+
+  @override
+  String get settingsCheckingForUpdates => '업데이트 확인 중…';
+
+  @override
+  String get settingsUpToDate => '최신 버전입니다';
+
+  @override
+  String get settingsUpdateCheckFailed => '업데이트 확인에 실패했습니다';
+
+  @override
+  String get shortcutsDialogTitle => '키보드 단축키';
+
+  @override
+  String get shortcutsGroupApplication => '애플리케이션';
+
+  @override
+  String get shortcutsGroupNavigation => '탐색';
+
+  @override
+  String get shortcutsGroupSession => '세션';
+
+  @override
+  String get shortcutsGroupViewPanes => '보기 및 패널';
+
+  @override
+  String get shortcutsGroupComposer => '입력창 및 편집';
+
+  @override
+  String get shortcutOpenSettings => '설정 열기';
+
+  @override
+  String get shortcutOpenLocalBridge => '이 Mac의 Bridge 설정';
+
+  @override
+  String get shortcutShowShortcuts => '키보드 단축키 보기';
+
+  @override
+  String get shortcutNewSession => '새 세션';
+
+  @override
+  String get shortcutQuickSearch => '빠른 검색 / 세션 전환';
+
+  @override
+  String get shortcutSwitchSessionNumber => '1~9번 세션으로 전환';
+
+  @override
+  String get shortcutCloseActive => '현재 화면, 세션 또는 창 닫기';
+
+  @override
+  String get shortcutRefresh => '세션 목록 / 기록 새로고침';
+
+  @override
+  String get shortcutApproveTool => '대기 중인 도구 실행 승인';
+
+  @override
+  String get shortcutPermissionMode => '권한 모드 메뉴 열기';
+
+  @override
+  String get shortcutStopGeneration => '생성 중지';
+
+  @override
+  String get shortcutToggleSidebar => '사이드바 표시 전환';
+
+  @override
+  String get shortcutToggleGitPane => 'Git 차이 패널 열기/닫기';
+
+  @override
+  String get shortcutToggleExplorerPane => '파일 탐색기 패널 열기/닫기';
+
+  @override
+  String get shortcutToggleGalleryPane => '갤러리 패널 열기/닫기';
+
+  @override
+  String get shortcutToggleTerminalPane => '터미널 패널 열기/닫기';
+
+  @override
+  String get shortcutZoomIn => '텍스트 확대';
+
+  @override
+  String get shortcutZoomOut => '텍스트 축소';
+
+  @override
+  String get shortcutZoomReset => '실제 크기';
+
+  @override
+  String get shortcutSendMessage => '메시지 전송';
+
+  @override
+  String get shortcutInsertNewline => '줄바꿈 삽입';
+
+  @override
+  String get shortcutFindInBrowser => '파일 탐색기에서 찾기';
+
+  @override
+  String get shortcutDismissOverlay => '팝업 또는 시트 닫기';
+
+  @override
+  String get menuFile => '파일';
+
+  @override
+  String get menuView => '보기';
+
+  @override
+  String get menuSession => '세션';
+
+  @override
+  String get menuNewSession => '새 세션';
+
+  @override
+  String get menuCloseWindow => '창 닫기';
+
+  @override
+  String get menuCloseSession => '세션 닫기';
+
+  @override
+  String get menuCloseSettings => '설정 닫기';
+
+  @override
+  String get menuReconnect => '다시 연결 / 새로고침';
+
+  @override
+  String get menuDisconnect => '연결 해제';
+
+  @override
+  String get menuToggleSidebar => '사이드바 전환';
+
+  @override
+  String get menuQuickSearch => '빠른 검색';
+
+  @override
+  String get menuGitDiff => 'Git 차이';
+
+  @override
+  String get menuFileExplorer => '파일 탐색기';
+
+  @override
+  String get menuGallery => '갤러리';
+
+  @override
+  String get menuActualSize => '실제 크기';
+
+  @override
+  String get menuZoomIn => '확대';
+
+  @override
+  String get menuZoomOut => '축소';
+
+  @override
+  String get menuStopGeneration => '생성 중지';
+
+  @override
+  String get menuPermissionMode => '권한 모드…';
+
+  @override
+  String get menuLocalBridgeSettings => '이 Mac의 Bridge…';
+
+  @override
+  String get menuCheckForUpdates => '업데이트 확인…';
+
+  @override
+  String get menuKeyboardShortcuts => '키보드 단축키';
+
+  @override
+  String get menuSetupGuide => '설정 가이드';
+
+  @override
+  String get menuChangelog => '변경 기록';
+
+  @override
+  String get menuGitHubRepo => 'GitHub 저장소';
+
+  @override
+  String get plainText => '일반 텍스트';
+
+  @override
+  String get resizeSidebar => '사이드바 크기 조절';
+
+  @override
+  String get resizeRightPane => '오른쪽 패널 크기 조절';
+
+  @override
+  String get displayPresetAll => '전체';
+
+  @override
+  String get displayPresetRecommended => '추천';
+
+  @override
+  String get displayPresetCustom => '사용자 지정';
+
+  @override
+  String displayPresetCustomSummary(int enabled, int total) {
+    return '사용자 지정 ($enabled/$total)';
+  }
+
+  @override
+  String get displayPresetAllDescription => '모든 도구 호출, 편집 차이 및 실행 결과를 표시합니다.';
+
+  @override
+  String get displayPresetRecommendedDescription =>
+      '작업, 사고 과정, 서브에이전트는 유지하면서 Bridge가 전송하는 도구 로그와 중간 이미지를 줄입니다.';
+
+  @override
+  String get displayPresetCustomDescription => '표시하고 수신할 항목을 개별적으로 설정했습니다.';
+
+  @override
+  String get displayItemsSectionTitle => '표시할 항목';
+
+  @override
+  String get displayItemsAlwaysVisibleNote =>
+      '메시지 본문, 계획, 승인, 질문, 생성된 이미지 및 오류는 항상 표시됩니다.';
+
+  @override
+  String get displayItemTasks => '작업 / TODO';
+
+  @override
+  String get displayItemTasksSubtitle => '작업 목록 및 진행 체크리스트';
+
+  @override
+  String get displayItemThinking => 'Thinking (사고)';
+
+  @override
+  String get displayItemThinkingSubtitle => '사고 과정 및 실시간 스트리밍';
+
+  @override
+  String get displayItemSubagents => '서브에이전트 / Swarm';
+
+  @override
+  String get displayItemSubagentsSubtitle => '서브에이전트 실행, 요약 및 Swarm 대화';
+
+  @override
+  String get displayItemCodeEdits => '코드 편집 및 차이';
+
+  @override
+  String get displayItemCodeEditsSubtitle => '파일 생성·편집 및 인라인 diff';
+
+  @override
+  String get displayItemOtherTools => '기타 도구 호출';
+
+  @override
+  String get displayItemOtherToolsSubtitle => '명령 실행, 파일 읽기, 검색, MCP 등';
+
+  @override
+  String get displayItemToolResults => '도구 결과 및 첨부 이미지';
+
+  @override
+  String get displayItemToolResultsSubtitle => '도구 출력 본문 및 스크린샷 등 이미지';
+
+  @override
+  String get stopSessionConfirmActive => '이 세션은 현재 실행 중입니다. 중지하시겠습니까?';
+
+  @override
+  String get stopSessionConfirmBackground =>
+      '이 세션에 실행 중인 백그라운드 작업이 남아 있습니다. 중지하시겠습니까?';
+
+  @override
+  String get stopSessionConfirmActiveAndBackground =>
+      '이 세션은 현재 실행 중이며 백그라운드 작업도 남아 있습니다. 중지하시겠습니까?';
+
+  @override
+  String get settingsCategoryGallerySummary => '저장된 이미지 및 스크린샷';
+
+  @override
+  String get addMachine => 'Mac / PC 추가';
+
+  @override
+  String get openMacDownloadPage => 'Mac 다운로드 페이지 열기';
+
+  @override
+  String get onboardingWelcomeTitle => 'Sozoro에 오신 것을 환영합니다';
+
+  @override
+  String get onboardingWelcomeSubtitle =>
+      'Mac이나 PC에서 실행되는 Codex, Claude, Antigravity를 스마트폰에서 바로 조작하세요.';
+
+  @override
+  String get onboardingMacRecommendedBadge => 'Mac 앱 추천';
+
+  @override
+  String get onboardingSetupHostTitle => 'Mac / PC 준비하기';
+
+  @override
+  String get onboardingSetupHostSubtitle =>
+      '처음이신가요? Mac은 앱만 설치하면 되고(터미널 불필요), Linux / Windows에서는 CLI로 시작할 수 있습니다.';
+
+  @override
+  String get onboardingOpenSetupGuide => '설정 가이드 열기';
+
+  @override
+  String get onboardingAlreadyReadyLabel => 'Mac / PC 준비를 이미 마치셨나요?';
+
+  @override
+  String get onboardingAddMachineManually => '수동으로 추가 (IP / SSH)';
+
+  @override
+  String get onboardingMacWelcomeSubtitle =>
+      '이 Mac에서 Bridge를 시작하면 Mac 본체는 물론 스마트폰에서도 Codex, Claude, Antigravity를 조작할 수 있습니다.';
+
+  @override
+  String get onboardingMacHeroTitle => '이 Mac에서 바로 시작하기';
+
+  @override
+  String get onboardingMacHeroSubtitle =>
+      '내장 Bridge를 한 번의 클릭으로 시작하고 스마트폰과 연결할 QR 코드를 표시합니다.';
+
+  @override
+  String get clipboardConnectButton => '복사한 링크로 연결';
+
+  @override
+  String get clipboardConnectEmpty =>
+      '클립보드가 비어 있습니다. Mac용 Sozoro(또는 Bridge 터미널)에서 연결 링크를 복사한 뒤 다시 시도해 주세요.';
+
+  @override
+  String get clipboardConnectInvalid =>
+      '클립보드에서 Sozoro 연결 링크를 찾지 못했습니다. Mac용 Sozoro의 링크 복사(ccpocket://connect?...) 또는 Bridge 연결 URL을 복사해 주세요.';
+
+  @override
+  String get guideMacHomebrewToggle => 'Homebrew로 설치하려면';
+
+  @override
+  String get guideClipboardHint =>
+      'Mac에서 연결 링크를 복사했다면 유니버설 클립보드로 한 번에 연결할 수 있습니다.';
+
+  @override
+  String get guideManualConnectToggle => '수동 입력 또는 SSH로 연결하려면';
+
+  @override
+  String get guideOpenDocs => '공식 문서 열기';
+
+  @override
+  String get guideOpenDocsSubtitle => '설치 가이드, 에이전트 설정, 원격 접속 및 문제 해결';
+
+  @override
+  String get serverUnreachableMacStepTitle => 'macOS용 Sozoro를 사용 중이라면';
+
+  @override
+  String get serverUnreachableMacStepBody =>
+      'Mac 앱에서 \'이 Mac의 Bridge\'를 열어 Bridge가 실행 중인지 확인하세요.';
+
+  @override
+  String get openTroubleshootingDocs => '문제 해결 가이드';
+
+  @override
+  String get fileEditorDiscardTitle => '변경 사항을 버릴까요?';
+
+  @override
+  String get fileEditorDiscardBody => '이 파일의 편집 내용이 저장되지 않았습니다.';
+
+  @override
+  String get fileEditorDiscard => '버리기';
+
+  @override
+  String get fileEditorConflictTitle => '파일이 변경되었습니다';
+
+  @override
+  String get fileEditorConflictBody =>
+      '파일을 연 뒤에 내용이 바뀌었습니다. 다시 불러와 내 편집을 버리거나, 내 편집으로 덮어쓸 수 있습니다.';
+
+  @override
+  String get fileEditorReload => '다시 불러오기';
+
+  @override
+  String get fileEditorOverwrite => '덮어쓰기';
+
+  @override
+  String get fileEditorSaveFailed => '파일을 저장하지 못했습니다';
+
+  @override
+  String get fileEditorErrorTitle => '이 파일은 편집할 수 없습니다';
+
+  @override
+  String get fileEditorErrorUnsupportedBody =>
+      '이 Bridge는 아직 파일 편집을 지원하지 않습니다. Bridge를 최신 버전으로 업데이트한 뒤 다시 시도하세요.';
+
+  @override
+  String get fileEditorErrorNotAllowedBody => '이 Bridge에서는 이 파일을 편집할 수 없습니다.';
+
+  @override
+  String get fileEditorErrorTooLargeBody => '1 MB를 넘는 파일은 여기서 편집할 수 없습니다.';
+
+  @override
+  String get fileEditorErrorNotTextBody => 'UTF-8 텍스트 파일만 편집할 수 있습니다.';
+
+  @override
+  String get fileEditorErrorReadOnlyBody => '이 파일은 연결된 Mac 또는 PC에서 읽기 전용입니다.';
+
+  @override
+  String get aiSettingsFilesTitle => 'AI 설정 파일';
+
+  @override
+  String get aiSettingsFilesSubtitle => 'Claude Code와 Codex의 전역 설정과 스킬 편집';
+
+  @override
+  String get aiSettingsFilesHostNote => '연결된 Mac 또는 PC에 있는 파일입니다.';
+
+  @override
+  String get aiSettingsFilesEmpty => '설정 파일을 찾을 수 없습니다.';
+
+  @override
+  String get aiSettingsFilesTruncated => '일부 파일은 표시되지 않습니다.';
+
+  @override
+  String get aiSettingsFilesErrorTitle => '설정 파일을 불러오지 못했습니다';
+
+  @override
+  String get aiSettingsFilesUnsupportedBody =>
+      '이 Bridge는 아직 AI 설정 편집을 지원하지 않습니다. Bridge를 최신 버전으로 업데이트한 뒤 다시 시도하세요.';
+
+  @override
+  String get aiSettingsFilesDisconnectedBody =>
+      'AI 설정을 편집하려면 Mac 또는 PC에 연결하세요.';
+
+  @override
+  String get quickConnectTitle => 'Mac / PC에 연결';
+
+  @override
+  String get quickConnectDescription =>
+      '연결할 Mac 또는 PC의 연결 링크, URL 또는 주소를 입력하세요.';
+
+  @override
+  String get quickConnectFieldLabel => '연결 링크 또는 주소';
+
+  @override
+  String get quickConnectPaste => '붙여넣기';
+
+  @override
+  String get quickConnectLinkWithKey => 'API 키가 포함된 링크';
+
+  @override
+  String get quickConnectClear => '입력 지우기';
+
+  @override
+  String get quickConnectInvalid =>
+      '연결 대상을 인식할 수 없습니다. 연결 링크, URL 또는 호스트:포트 형식으로 입력하세요.';
+
+  @override
+  String quickConnectUnreachable(String target) {
+    return '$target에 연결할 수 없습니다. Bridge가 실행 중인지, 주소가 올바른지 확인하세요.';
+  }
+
+  @override
+  String get quickConnectKeyRequired =>
+      '이 Mac 또는 PC는 API 키가 필요합니다. 키를 입력하고 다시 연결하세요.';
+
+  @override
+  String get quickConnectLinkHint =>
+      '링크는 Bridge를 시작할 때 터미널에 표시됩니다. Mac용 Sozoro에서는 \"연결 링크 복사\"로 가져올 수 있습니다.';
+
+  @override
+  String get quickConnectAdvanced => 'SSH 시작 등 세부 설정';
+
+  @override
+  String get quickConnectChecking => '확인 중…';
+
+  @override
+  String get terminalTitle => '터미널';
+
+  @override
+  String get terminalNewTab => '새 터미널';
+
+  @override
+  String get terminalCloseTab => '터미널 닫기';
+
+  @override
+  String get terminalRestart => '다시 시작';
+
+  @override
+  String get terminalClear => '지우기';
+
+  @override
+  String get terminalPaste => '붙여넣기';
+
+  @override
+  String get terminalHideKeyboard => '키보드 숨기기';
+
+  @override
+  String get terminalCopyCommand => '명령 복사';
+
+  @override
+  String get terminalCommandCopied => '명령을 복사했습니다';
+
+  @override
+  String get terminalErrorUnsupportedTitle => 'Bridge 업데이트가 필요합니다';
+
+  @override
+  String get terminalErrorUnsupportedBody =>
+      '이 Bridge는 아직 원격 터미널을 지원하지 않습니다. Bridge를 최신 버전으로 업데이트한 뒤 다시 연결하세요.';
+
+  @override
+  String get terminalErrorDisabledTitle => '터미널이 비활성화되었습니다';
+
+  @override
+  String get terminalErrorDisabledBody =>
+      '이 Bridge에서는 원격 터미널이 비활성화되어 있습니다(BRIDGE_DISABLE_TERMINAL=1). 플래그를 제거하고 Bridge를 재시작하세요.';
+
+  @override
+  String get terminalErrorUnavailableTitle => '이 Bridge에서 터미널을 사용할 수 없습니다';
+
+  @override
+  String get terminalErrorUnavailableBody =>
+      'Bridge 호스트에서 PTY 백엔드를 불러올 수 없습니다. 호스트에서 doctor를 실행해 설치 상태를 확인하세요.';
+
+  @override
+  String get terminalErrorNotAllowedTitle => '허용되지 않은 디렉터리입니다';
+
+  @override
+  String get terminalErrorNotAllowedBody =>
+      '대상 디렉터리가 BRIDGE_ALLOWED_DIRS 범위를 벗어났거나 존재하지 않습니다.';
+
+  @override
+  String get terminalErrorLimitTitle => '터미널 한도에 도달했습니다';
+
+  @override
+  String get terminalErrorLimitBody => '새 터미널을 열기 전에 기존 터미널을 닫아 주세요.';
+
+  @override
+  String get terminalErrorDisconnectedTitle => 'Bridge 연결이 끊어졌습니다';
+
+  @override
+  String get terminalErrorDisconnectedBody => '터미널을 다시 시작하려면 Bridge에 다시 연결하세요.';
+
+  @override
+  String get terminalErrorFailedTitle => '터미널을 시작할 수 없습니다';
+
+  @override
+  String get terminalToggleTooltip => '터미널 표시 전환';
+
+  @override
+  String get terminalEmptyHint => 'Bridge 호스트에서 셸을 엽니다';
+
+  @override
+  String get frostedGlassEffect => '반투명 유리 효과';
+
+  @override
+  String get frostedGlassEffectDescription =>
+      '채팅의 플로팅 바에 배경 흐림 효과를 적용합니다. Android에서는 GPU 사용량과 배터리 소모가 늘어날 수 있습니다.';
+
+  @override
+  String get forkSession => '세션 분기';
+
+  @override
+  String get forkSessionTitle => '세션을 분기할까요?';
+
+  @override
+  String get forkSessionBody => '현재 대화의 끝에서 새 세션을 만듭니다. 현재 세션은 변경되지 않습니다.';
+
+  @override
+  String get autoReviewEscalated => '자동 리뷰';
+
+  @override
+  String autoReviewEscalatedWithMode(String mode) {
+    return '자동 리뷰 ($mode)';
+  }
+
+  @override
+  String get autoReviewEscalatedFallback => '수동 승인으로 전환되었습니다';
+
+  @override
+  String get autoReviewTriggerDefaultFallback => '이 모드에서는 수동 승인이 필요합니다';
+
+  @override
+  String get autoReviewTriggerOutsideWorkspace => '워크스페이스 외부에 접근합니다';
+
+  @override
+  String get autoReviewTriggerHighRisk => '위험할 수 있는 작업으로 감지되었습니다';
+
+  @override
+  String autoReviewTriggerRule(String rule) {
+    return '일치 규칙: $rule';
   }
 
   @override

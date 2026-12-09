@@ -1,6 +1,32 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/app_localizations.dart';
+import '../../theme/app_spacing.dart';
+import '../../theme/code_text_style.dart';
 import '../google_search_text_selection.dart';
+import '../shared_low_fps_clock.dart';
+
+/// Builds the collapsed preview text for [ThinkingBubble].
+///
+/// While streaming, shows the latest 2 non-empty lines so the user can follow
+/// progress; once complete, shows up to the first 80 characters.
+@visibleForTesting
+String buildThinkingPreview(String thinking, {required bool isStreaming}) {
+  if (isStreaming) {
+    final nonEmptyLines = thinking
+        .split('\n')
+        .map((line) => line.trimRight())
+        .where((line) => line.trim().isNotEmpty)
+        .toList();
+    if (nonEmptyLines.isEmpty) return thinking.trim();
+    final start = nonEmptyLines.length > 2 ? nonEmptyLines.length - 2 : 0;
+    return nonEmptyLines.sublist(start).join('\n');
+  }
+  return thinking.length > 80 ? '${thinking.substring(0, 80)}...' : thinking;
+}
 
 /// Displays Claude's thinking content with a collapsible UI.
 ///
@@ -25,157 +51,291 @@ class ThinkingBubble extends StatefulWidget {
 
 class _ThinkingBubbleState extends State<ThinkingBubble>
     with SingleTickerProviderStateMixin {
+  static const _pulseDuration = Duration(milliseconds: 1000);
+  static const _minOpacity = 0.6;
+  static const _maxOpacity = 1.0;
+
   late bool _expanded;
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
+  AnimationController? _pulseController;
+  Animation<double>? _pulseAnimation;
+  SharedClockAnimation? _clockAnimation;
+  bool _usingLowFps = false;
+  bool _shouldAnimate = false;
+  Timer? _copiedResetTimer;
+  bool _copied = false;
 
   @override
   void initState() {
     super.initState();
     _expanded = widget.initiallyExpanded;
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1000),
-    );
-    _pulseAnimation = Tween<double>(begin: 0.6, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-    if (widget.isStreaming) {
-      _pulseController.repeat(reverse: true);
-    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncDriver();
   }
 
   @override
   void didUpdateWidget(ThinkingBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isStreaming && !_pulseController.isAnimating) {
-      _pulseController.repeat(reverse: true);
-    } else if (!widget.isStreaming && _pulseController.isAnimating) {
-      _pulseController.stop();
-      _pulseController.reset();
+    _syncDriver();
+  }
+
+  void _syncDriver() {
+    final lowFps = useLowFpsStatusAnimations;
+    final shouldAnimate = shouldAnimateStatus(
+      context,
+      active: widget.isStreaming,
+    );
+    _usingLowFps = lowFps;
+    _shouldAnimate = shouldAnimate;
+
+    if (lowFps) {
+      if (_pulseController != null) {
+        _pulseController!.dispose();
+        _pulseController = null;
+        _pulseAnimation = null;
+      }
+      _clockAnimation ??= SharedClockAnimation(
+        clock: SharedAnimationClock.instance,
+        evaluator: (clock) => clock.pulseRange(
+          _pulseDuration,
+          begin: _minOpacity,
+          end: _maxOpacity,
+        ),
+        idleValue: 1.0,
+      );
+      _clockAnimation!.setActive(shouldAnimate);
+    } else {
+      if (_clockAnimation != null) {
+        _clockAnimation!.dispose();
+        _clockAnimation = null;
+      }
+      if (shouldAnimate) {
+        if (_pulseController == null) {
+          _pulseController = AnimationController(
+            vsync: this,
+            duration: _pulseDuration,
+          );
+          _pulseAnimation = Tween<double>(begin: _minOpacity, end: _maxOpacity)
+              .animate(
+                CurvedAnimation(
+                  parent: _pulseController!,
+                  curve: Curves.easeInOut,
+                ),
+              );
+        }
+        if (!_pulseController!.isAnimating) {
+          _pulseController!.repeat(reverse: true);
+        }
+      } else if (_pulseController != null) {
+        if (_pulseController!.isAnimating) {
+          _pulseController!.stop();
+        }
+        _pulseController!.reset();
+      }
     }
   }
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _copiedResetTimer?.cancel();
+    _clockAnimation?.dispose();
+    _pulseController?.dispose();
     super.dispose();
+  }
+
+  /// Claude ends each thinking block with a blank line; showing it as-is
+  /// leaves an empty gap at the bottom and inflates the line count.
+  String get _thinking => widget.thinking.trim();
+
+  void _copyThinking() {
+    Clipboard.setData(ClipboardData(text: _thinking));
+    HapticFeedback.lightImpact();
+    _copiedResetTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedResetTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final thinkingColor = cs.tertiary;
-    final preview = widget.thinking.length > 80
-        ? '${widget.thinking.substring(0, 80)}...'
-        : widget.thinking;
-    final lineCount = '\n'.allMatches(widget.thinking).length + 1;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final codeSettings = codeTextSettingsOf(context);
+    final thinking = _thinking;
+    final preview = buildThinkingPreview(
+      thinking,
+      isStreaming: widget.isStreaming,
+    );
+    final lineCount = '\n'.allMatches(thinking).length + 1;
 
+    final cardBg = isDark ? cs.surfaceContainerLow : cs.surfaceContainerLowest;
+    final borderColor = cs.outlineVariant.withValues(alpha: 0.85);
+    final dividerColor = cs.outlineVariant.withValues(alpha: 0.6);
+    final badgeBg = cs.onSurface.withValues(alpha: isDark ? 0.06 : 0.05);
+
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.bubbleMarginH,
+        vertical: AppSpacing.bubbleMarginV,
+      ),
       child: Material(
-        color: thinkingColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: thinkingColor.withValues(alpha: 0.2),
-                width: 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    // Animated icon when streaming
-                    if (widget.isStreaming)
-                      AnimatedBuilder(
-                        animation: _pulseAnimation,
-                        builder: (context, child) {
-                          return Opacity(
-                            opacity: _pulseAnimation.value,
-                            child: Icon(
-                              Icons.psychology,
-                              size: 16,
-                              color: thinkingColor,
-                            ),
-                          );
-                        },
-                      )
-                    else
-                      Icon(Icons.psychology, size: 16, color: thinkingColor),
-                    const SizedBox(width: 6),
-                    Text(
-                      widget.isStreaming ? 'Thinking...' : 'Thinking',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: thinkingColor,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: thinkingColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '$lineCount lines',
-                        style: TextStyle(fontSize: 10, color: thinkingColor),
-                      ),
-                    ),
-                    const Spacer(),
-                    Icon(
-                      _expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 18,
-                      color: thinkingColor.withValues(alpha: 0.6),
-                    ),
-                  ],
+        color: cardBg,
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+            border: Border.all(color: borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                key: const ValueKey('thinking_bubble_toggle'),
+                borderRadius: BorderRadius.vertical(
+                  top: const Radius.circular(AppSpacing.cardRadius),
+                  bottom: _expanded
+                      ? Radius.zero
+                      : const Radius.circular(AppSpacing.cardRadius),
                 ),
-                if (!_expanded) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    preview,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: cs.onSurface.withValues(alpha: 0.6),
-                      fontFamily: 'monospace',
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(12, 10, 10, _expanded ? 6 : 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          // Subtle accent pulse only while streaming; neutral when idle
+                          if (widget.isStreaming)
+                            RepaintBoundary(
+                              child: FadeTransition(
+                                opacity: _shouldAnimate
+                                    ? (_usingLowFps
+                                          ? (_clockAnimation ??
+                                                const AlwaysStoppedAnimation<
+                                                  double
+                                                >(1.0))
+                                          : (_pulseAnimation ??
+                                                const AlwaysStoppedAnimation<
+                                                  double
+                                                >(1.0)))
+                                    : const AlwaysStoppedAnimation<double>(1.0),
+                                child: Icon(
+                                  Icons.psychology,
+                                  size: 15,
+                                  color: cs.primary,
+                                ),
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.psychology,
+                              size: 15,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          const SizedBox(width: 6),
+                          Text(
+                            widget.isStreaming ? 'Thinking...' : 'Thinking',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '$lineCount lines',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          if (_expanded)
+                            IconButton(
+                              key: const ValueKey(
+                                'thinking_bubble_copy_button',
+                              ),
+                              icon: Icon(
+                                _copied ? Icons.check : Icons.copy_outlined,
+                                size: 14,
+                              ),
+                              color: _copied ? cs.primary : cs.onSurfaceVariant,
+                              tooltip: _copied
+                                  ? (l?.copied ?? 'Copied')
+                                  : (l?.copy ?? 'Copy'),
+                              onPressed: _copyThinking,
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 26,
+                                height: 24,
+                              ),
+                            ),
+                          Icon(
+                            _expanded ? Icons.expand_less : Icons.expand_more,
+                            size: 16,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                      if (!_expanded) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          preview,
+                          style: codeSettings.style(
+                            color: cs.onSurfaceVariant,
+                            height: 1.4,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-                if (_expanded) ...[
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
+                ),
+              ),
+              if (_expanded) ...[
+                Divider(height: 1, color: dividerColor),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 300),
                     child: SingleChildScrollView(
-                      child: SelectableText(
-                        widget.thinking,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurface.withValues(alpha: 0.8),
-                          fontFamily: 'monospace',
-                          height: 1.5,
+                      child: GoogleSearchSelectionArea(
+                        child: Text(
+                          thinking,
+                          style: codeSettings.style(
+                            color: cs.onSurface.withValues(alpha: 0.88),
+                            height: 1.5,
+                          ),
                         ),
-                        contextMenuBuilder:
-                            googleSearchSelectableTextContextMenuBuilder,
                       ),
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),

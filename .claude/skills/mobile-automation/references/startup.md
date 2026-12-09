@@ -1,5 +1,15 @@
 ## アプリ起動ワークフロー
 
+### シミュレーターの画面表示
+
+Xcode 27.2 以降、Simulator.app は廃止され Apple の `DeviceHub.app`（bundle id `com.apple.dt.Devices`）に置き換わった。`open -a Simulator` は失敗する。画面を表示するときは次を使う。
+
+```bash
+open "$(xcode-select -p)/../Applications/DeviceHub.app"
+```
+
+`xcrun simctl` と `flutter run -d <udid>` は GUI がなくても動く。sim-preview の「Expo Device Hub」は別製品。
+
 ### Step 1: デバイス確認
 
 ```bash
@@ -54,6 +64,22 @@ mcp__marionette__get_interactive_elements
 
 UI要素の一覧が返れば接続成功。
 
+## profile ビルドで検証する
+
+Marionette は release 以外（debug / profile）で有効。性能計測（`ccpocket.performance.*`）や release に近い挙動の確認は profile で行う。
+
+- iOS シミュレーターは profile を実行できない。Android エミュレーター、実機、macOS を使う。
+- profile は hot reload 不可。コード変更後は再ビルドする。
+- dart-mcp `launch_app` は使わず CLI で起動し、出力の VM Service URI（`http://127.0.0.1:<port>/<token>=/`）を `ws://127.0.0.1:<port>/<token>=/ws` にして Marionette `connect` に渡す。
+
+```bash
+cd apps/mobile
+flutter build apk --profile
+flutter run -d emulator-5554 --profile --use-application-binary build/app/outputs/flutter-apk/app-profile.apk
+```
+
+`flutter run --profile` を直接使うと Android で `package identifier or launch activity not found` になる場合がある。先に APK をビルドして `--use-application-binary` で渡す。
+
 ## CLI vs MCP の使い分け
 
 **原則: DTD/VM Service接続が必要な操作はMCP、それ以外はCLI**
@@ -87,6 +113,8 @@ MCP が必要な操作はアプリのランタイムに接続して情報を取�
 | カスタム拡張一覧 | Marionette | `list_custom_extensions` |
 | カスタム拡張呼び出し | Marionette | `call_custom_extension` |
 
+権限ダイアログ・システムアラート・端末の回転など Flutter 外のネイティブUIは Marionette から操作できない。agent-device CLI を使う: [agent-device.md](agent-device.md)
+
 ### CLI 操作一覧
 
 | 操作 | コマンド |
@@ -96,3 +124,10 @@ MCP が必要な操作はアプリのランタイムに接続して情報を取�
 | 静的解析 | `dart analyze apps/mobile` |
 | フォーマット | `dart format apps/mobile` |
 | 依存関係 | `cd apps/mobile && flutter pub get` |
+| ネイティブダイアログ・回転 | `mise exec -- agent-device ...`（[agent-device.md](agent-device.md)） |
+
+## macOS で動かす
+
+macOS の debug / profile ビルドは、リリース版とは別のアプリ「Sozoro Dev」（`com.k9i.ccpocket.dev`、DEV 帯つきアイコン）として起動する。データはリリース版と分かれているので、インストール済みの Sozoro を動かしたまま使える。初回は保存済みの接続先がない。
+
+署名で失敗したら `bash scripts/macos-dev-signing.sh` を実行する。詳細は [docs/macos-dev-app.md](../../../../docs/macos-dev-app.md)。

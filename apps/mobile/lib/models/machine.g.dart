@@ -14,6 +14,7 @@ _BridgeVersionInfo _$BridgeVersionInfoFromJson(Map<String, dynamic> json) =>
       arch: json['arch'] as String?,
       gitCommit: json['gitCommit'] as String?,
       gitBranch: json['gitBranch'] as String?,
+      managedBy: json['managedBy'] as String?,
     );
 
 Map<String, dynamic> _$BridgeVersionInfoToJson(_BridgeVersionInfo instance) =>
@@ -24,6 +25,7 @@ Map<String, dynamic> _$BridgeVersionInfoToJson(_BridgeVersionInfo instance) =>
       'arch': instance.arch,
       'gitCommit': instance.gitCommit,
       'gitBranch': instance.gitBranch,
+      'managedBy': instance.managedBy,
     };
 
 _Machine _$MachineFromJson(Map<String, dynamic> json) => _Machine(
@@ -43,6 +45,13 @@ _Machine _$MachineFromJson(Map<String, dynamic> json) => _Machine(
   lastConnected: json['lastConnected'] == null
       ? null
       : DateTime.parse(json['lastConnected'] as String),
+  deviceKind:
+      $enumDecodeNullable(
+        _$MachineDeviceKindEnumMap,
+        json['deviceKind'],
+        unknownValue: MachineDeviceKind.laptop,
+      ) ??
+      MachineDeviceKind.laptop,
   isFavorite: json['isFavorite'] as bool? ?? false,
   sshEnabled: json['sshEnabled'] as bool? ?? false,
   sshUsername: json['sshUsername'] as String?,
@@ -70,6 +79,7 @@ Map<String, dynamic> _$MachineToJson(_Machine instance) => <String, dynamic>{
   'hasResolvedTransport': instance.hasResolvedTransport,
   'hasApiKey': instance.hasApiKey,
   'lastConnected': instance.lastConnected?.toIso8601String(),
+  'deviceKind': _$MachineDeviceKindEnumMap[instance.deviceKind]!,
   'isFavorite': instance.isFavorite,
   'sshEnabled': instance.sshEnabled,
   'sshUsername': instance.sshUsername,
@@ -87,6 +97,12 @@ const _$BridgeConnectionModeEnumMap = {
   BridgeConnectionMode.automatic: 'automatic',
   BridgeConnectionMode.secureOnly: 'secureOnly',
   BridgeConnectionMode.standardOnly: 'standardOnly',
+};
+
+const _$MachineDeviceKindEnumMap = {
+  MachineDeviceKind.laptop: 'laptop',
+  MachineDeviceKind.desktop: 'desktop',
+  MachineDeviceKind.server: 'server',
 };
 
 const _$SshAuthTypeEnumMap = {

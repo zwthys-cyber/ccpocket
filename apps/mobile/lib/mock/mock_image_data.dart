@@ -6,7 +6,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Generates a pair of mock images for diff testing.
 /// Returns (oldBytes, newBytes) as PNG-encoded Uint8List.
@@ -161,7 +161,7 @@ void _drawGeneratedConcept(Canvas canvas, Size size, int index) {
 
   _paintGeneratedText(
     canvas,
-    'CODEX  +  CC POCKET',
+    'CODEX  +  SOZORO',
     Offset(50, size.height - 88),
     size.width - 100,
     fontSize: 17,

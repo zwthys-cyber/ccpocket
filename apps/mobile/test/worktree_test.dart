@@ -1,9 +1,11 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ccpocket/models/messages.dart';
+import 'package:ccpocket/models/new_session_tab.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/services/bridge_service.dart';
 import 'package:ccpocket/widgets/new_session_sheet.dart';
 import 'package:ccpocket/theme/app_theme.dart';
@@ -44,6 +46,25 @@ class _BridgeWithCodexModels extends BridgeService {
   };
 }
 
+class _BridgeWithClaudeModelOptions extends BridgeService {
+  @override
+  List<String> get claudeModels => const ['default', 'claude-fable-5-1[1m]'];
+
+  @override
+  List<ClaudeModelOption> get claudeModelOptions => const [
+    ClaudeModelOption(
+      value: 'default',
+      displayName: 'Default (recommended)',
+      description: 'Use the default model (currently Opus 5.5)',
+    ),
+    ClaudeModelOption(
+      value: 'claude-fable-5-1[1m]',
+      displayName: 'Fable',
+      description: 'Fable 5.1 · Most capable for your hardest tasks',
+    ),
+  ];
+}
+
 class _BridgeWithAstra extends BridgeService {
   @override
   List<String> get codexModels => const ['gpt-6-astra'];
@@ -61,7 +82,7 @@ class _BridgeWithManagedBrowserUsePolicy extends BridgeService {
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -291,13 +312,15 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const ValueKey('selected_project_card')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('dialog_project_path')));
       await tester.pumpAndSettle();
 
       expect(tester.testTextInput.isVisible, isTrue);
 
       await tester.tap(
-        find.byKey(const ValueKey('new_session_dismiss_keyboard_button')),
+        find.byKey(const ValueKey('project_location_dismiss_keyboard_button')),
       );
       await tester.pumpAndSettle();
 
@@ -396,7 +419,53 @@ void main() {
       await tester.tap(addButton);
       await tester.pumpAndSettle();
 
-      expect(find.text(extraProject), findsOneWidget);
+      // The chip names the folder; the path is its tooltip, not its label.
+      expect(find.text('codex'), findsOneWidget);
+      expect(find.text(extraProject), findsNothing);
+      expect(find.byTooltip(extraProject), findsOneWidget);
+    });
+
+    testWidgets('additional writable root suggestions with the same folder '
+        'name show their paths', (tester) async {
+      const first = '/Users/me/Workspace/codex';
+      const second = '/Users/me/Archive/codex';
+      SharedPreferences.setMockInitialValues({
+        _additionalWritableRootHistoryKey: [first, second],
+      });
+      _enlargeViewport(tester);
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () {
+                showNewSessionSheet(
+                  context: context,
+                  recentProjects: [
+                    (path: '/Users/me/Workspace/main', name: 'main'),
+                  ],
+                  initialParams: NewSessionParams(
+                    projectPath: '/Users/me/Workspace/main',
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final addButton = find.byKey(
+        const ValueKey('additional_writable_root_add_button'),
+      );
+      await tester.ensureVisible(addButton);
+      await tester.tap(addButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('codex'), findsNothing);
+      expect(find.text(first), findsOneWidget);
+      expect(find.text(second), findsOneWidget);
     });
 
     testWidgets(
@@ -601,7 +670,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
           theme: AppTheme.darkTheme,
@@ -655,7 +724,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
           theme: AppTheme.darkTheme,
@@ -730,6 +799,43 @@ void main() {
       expect(result!.codexModelOverridden, false);
     });
 
+    testWidgets('Claude starts in Auto permission mode by default', (
+      tester,
+    ) async {
+      _enlargeViewport(tester);
+      NewSessionParams? result;
+
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                result = await showNewSessionSheet(
+                  context: context,
+                  recentProjects: [(path: '/test/proj', name: 'proj')],
+                  visibleTabs: const [NewSessionTab.claude],
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('proj'));
+      await tester.pumpAndSettle();
+
+      final startButton = find.byKey(const ValueKey('dialog_start_button'));
+      await tester.ensureVisible(startButton);
+      await tester.tap(startButton);
+      await tester.pumpAndSettle();
+
+      expect(result!.provider, Provider.claude);
+      expect(result!.permissionMode, PermissionMode.auto);
+    });
+
     testWidgets('Codex provider can also enable worktree', (tester) async {
       _enlargeViewport(tester);
       await tester.pumpWidget(
@@ -770,7 +876,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
           theme: AppTheme.darkTheme,
@@ -810,7 +916,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
           theme: AppTheme.darkTheme,
@@ -1061,15 +1167,83 @@ void main() {
       await tester.tap(find.text('Open Claude'));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('dialog_claude_model')), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('dialog_claude_effort')),
+        find.byKey(const ValueKey('dialog_claude_settings')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('dialog_claude_effort_slider')),
         findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('dialog_advanced_claude')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('Claude model picker shows SDK display names like the CLI', (
+      tester,
+    ) async {
+      _enlargeViewport(tester);
+      final bridge = _BridgeWithClaudeModelOptions();
+      addTearDown(bridge.dispose);
+      NewSessionParams? result;
+
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () async {
+                result = await showNewSessionSheet(
+                  context: context,
+                  bridge: bridge,
+                  recentProjects: [(path: '/test/proj', name: 'proj')],
+                  initialParams: NewSessionParams(
+                    projectPath: '/test/proj',
+                    provider: Provider.claude,
+                    permissionMode: PermissionMode.acceptEdits,
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final settingsPanel = find.byKey(
+        const ValueKey('dialog_claude_settings'),
+      );
+      expect(
+        find.descendant(of: settingsPanel, matching: find.text('Default')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('dialog_claude_advanced')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dialog_claude_model_row')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Use the default model (currently Opus 5.5)'),
+        findsOneWidget,
+      );
+      expect(find.text('claude-fable-5-1[1m]'), findsNothing);
+      expect(
+        find.text('Fable 5.1 · Most capable for your hardest tasks'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Fable'));
+      await tester.pumpAndSettle();
+
+      final startButton = find.byKey(const ValueKey('dialog_start_button'));
+      await tester.ensureVisible(startButton);
+      await tester.tap(startButton);
+      await tester.pumpAndSettle();
+
+      expect(result?.claudeModel, 'claude-fable-5-1[1m]');
     });
 
     testWidgets('Codex quick Speed button toggles Fast mode', (tester) async {

@@ -1,9 +1,9 @@
-/// ccpocket - Claude Code Mobile Client
+/// Sozoro - Claude Code Mobile Client
 ///
-/// This is the main entry point for the ccpocket Flutter application.
+/// This is the main entry point for the Sozoro Flutter application.
 ///
 /// Key responsibilities:
-/// - Initializes Marionette binding for E2E testing in debug mode
+/// - Initializes Marionette binding for E2E testing in debug and profile modes
 /// - Sets up global error handling
 /// - Initializes core services (BridgeService, DatabaseService, NotificationService, etc.)
 /// - Configures repository and Bloc providers for state management
@@ -18,36 +18,42 @@ import 'dart:convert';
 import 'package:app_links/app_links.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:marionette_flutter/marionette_flutter.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shorebird_code_push/shorebird_code_push.dart';
-import 'package:talker_bloc_logger/talker_bloc_logger.dart';
 
+import 'core/app_bloc_observer.dart';
 import 'core/logger.dart';
 import 'l10n/app_localizations.dart';
+import 'l10n/app_localizations_delegates.dart';
+import 'features/file_peek/playback/background_media_handler.dart';
 import 'features/session_list/state/session_list_cubit.dart';
+import 'features/session_list/workspace_shell_screen.dart';
 import 'features/git/state/git_status_cubit.dart';
 import 'features/git/state/git_view_cache_service.dart';
+import 'features/github/state/github_view_cache_service.dart';
 import 'features/settings/state/settings_cubit.dart';
 import 'features/settings/state/settings_state.dart';
+import 'features/settings/widgets/keyboard_shortcuts_dialog.dart';
+import 'features/terminal/state/terminal_cubit.dart';
 import 'models/messages.dart';
 import 'providers/bridge_cubits.dart';
 import 'providers/machine_manager_cubit.dart';
-import 'providers/server_discovery_cubit.dart';
 import 'router/app_router.dart';
 import 'router/session_route_observer.dart';
 import 'router/session_stack_navigation.dart';
 import 'services/app_icon_service.dart';
 import 'services/bridge_service.dart';
+import 'services/connect_deep_link_scope.dart';
 import 'services/connection_url_parser.dart';
 import 'services/database_service.dart';
 import 'services/deep_link_dispatcher.dart';
+import 'services/desktop_menu_service.dart';
 import 'services/draft_service.dart';
+import 'services/floating_keyboard_service.dart';
 import 'services/fcm_service.dart';
 import 'services/in_app_review_service.dart';
 import 'services/machine_manager_service.dart';
@@ -57,12 +63,16 @@ import 'services/performance_probe_extension.dart';
 import 'services/prompt_history_service.dart';
 import 'services/revenuecat_service.dart';
 import 'services/ssh_bridge_tunnel_service.dart';
+import 'services/shared_state_adapters.dart';
+import 'services/shared_state_sync.dart';
 import 'services/ssh_startup_service.dart';
 import 'services/support_banner_service.dart';
 import 'theme/app_theme.dart';
 import 'services/store_screenshot_extension.dart';
-import 'theme/markdown_style.dart';
+import 'theme/legacy_material_bridge.dart';
+import 'theme/provider_style.dart';
 import 'utils/platform_helper.dart';
+import 'widgets/duo/duo_control_strip.dart';
 import 'widgets/release_error_widget.dart';
 
 /// Top-level handler for FCM background messages.
@@ -74,34 +84,46 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // warning on Android.
 }
 
-/// Checks for Shorebird patches using the user-selected update track.
-Future<void> _checkShorebirdUpdate(SharedPreferences prefs) async {
-  try {
-    final updater = ShorebirdUpdater();
-    final trackName =
-        prefs.getString(SettingsCubit.keyShorebirdTrack) ?? 'stable';
-    final track = UpdateTrack(trackName);
-    final status = await updater.checkForUpdate(track: track);
-    if (status == UpdateStatus.outdated) {
-      await updater.update(track: track);
-      logger.info('[shorebird] Patch downloaded (track: $trackName)');
-    }
-  } catch (e) {
-    logger.warning('[shorebird] Update check failed: $e');
-  }
-}
-
 void main() async {
-  if (kDebugMode && !kIsWeb) {
+  if (!kReleaseMode && !kIsWeb) {
     MarionetteBinding.ensureInitialized();
-    registerStoreScreenshotExtensions();
-    registerMockPreviewExtensions();
-    registerPerformanceProbeExtensions();
+    registerCcpocketDebugExtensions();
   } else {
     WidgetsFlutterBinding.ensureInitialized();
   }
-  MediaKit.ensureInitialized();
-  Bloc.observer = TalkerBlocObserver(talker: logger);
+  final bootstrap = await bootstrapCcpocket();
+  runApp(bootstrap.wrap(CcpocketApp(fcmService: bootstrap.fcmService)));
+}
+
+/// Registers the debug-only Marionette extensions (store screenshots, mock
+/// previews, performance probes). Call once, after the Marionette binding.
+void registerCcpocketDebugExtensions() {
+  registerStoreScreenshotExtensions();
+  registerMockPreviewExtensions();
+  registerPerformanceProbeExtensions();
+}
+
+/// Services created once per process by [bootstrapCcpocket].
+class CcpocketBootstrap {
+  const CcpocketBootstrap({required this.fcmService, required this.wrap});
+
+  final FcmService fcmService;
+
+  /// Places the app-wide repository and bloc providers above [child].
+  ///
+  /// Call it once: the providers own the services and dispose them.
+  /// `multi_device_preview` uses it as its wrapper, so every previewed
+  /// [CcpocketApp] shares the same services.
+  final Widget Function(Widget child) wrap;
+}
+
+/// Initializes the services shared by the whole app. The binding must be
+/// initialized first.
+Future<CcpocketBootstrap> bootstrapCcpocket() async {
+  // MediaKit and BackgroundMediaHandler are initialized lazily when a media
+  // preview is opened, so cold startup avoids loading libmpv.so and binding
+  // Android's AudioService (which would block Android's App Freezer).
+  Bloc.observer = AppBlocObserver(logger: logger);
 
   FlutterError.onError = (details) {
     logger.error(
@@ -120,11 +142,6 @@ void main() async {
   } catch (e) {
     logger.error('[main] NotificationService init failed', e);
   }
-  try {
-    await initializeMarkdownSyntaxHighlight();
-  } catch (e) {
-    logger.error('[main] syntax_highlight init failed', e);
-  }
 
   // Initialize SharedPreferences and services
   final prefs = await SharedPreferences.getInstance();
@@ -141,15 +158,8 @@ void main() async {
     machineManagerService.configureBridgeTunnelResolvers(
       wsUrlResolver: sshBridgeTunnelService.buildWsUrl,
       httpBaseUrlResolver: sshBridgeTunnelService.buildHttpBaseUrl,
+      machineIdForLocalPort: sshBridgeTunnelService.machineIdForLocalPort,
     );
-  }
-
-  // Shorebird manual update check (auto_update is disabled in shorebird.yaml).
-  // Reads the user-selected track from SharedPreferences and checks for patches
-  // in the background. The patch is applied on next app restart.
-  // Shorebird OTA is only available on mobile platforms (iOS/Android).
-  if (!kIsWeb && isMobilePlatform) {
-    unawaited(_checkShorebirdUpdate(prefs));
   }
 
   final bridge = BridgeService();
@@ -164,9 +174,15 @@ void main() async {
   );
   StoreScreenshotState.draftService = draftService;
   final dbService = DatabaseService();
-  final promptHistoryService = PromptHistoryService(dbService);
+  final promptHistoryService = PromptHistoryService(
+    dbService,
+    sshBridgeTunnelService: sshBridgeTunnelService,
+  );
+  unawaited(promptHistoryService.warmUp());
+  final detachPromptHistoryBridge = promptHistoryService.attachToBridge(bridge);
   final promptHistorySyncSub = bridge.connectionStatus.listen((state) {
-    if (state == BridgeConnectionState.connected) {
+    if (state == BridgeConnectionState.connected &&
+        !bridge.isSuspendedForBackground) {
       unawaited(
         promptHistoryService.syncAll(
           machineManager: machineManagerService,
@@ -185,6 +201,15 @@ void main() async {
     revenueCatService: revenueCatService,
     appIconService: appIconService,
   );
+  // Created before any screen so that stores and cubits can share through it.
+  final sharedStateSync = SharedStateSync(bridge: bridge, prefs: prefs);
+  SharedStateSync.instance = sharedStateSync;
+  registerPrefsSharedStateAdapters(
+    sharedStateSync,
+    prefs: prefs,
+    bridge: bridge,
+  );
+  sharedStateSync.register(settingsCubit.sharedStateAdapter);
   final gitStatusCubit = GitStatusCubit(
     bridge: bridge,
     remoteStatusBadgeEnabled: () =>
@@ -195,8 +220,9 @@ void main() async {
     gitStatusCubit: gitStatusCubit,
   );
   unawaited(revenueCatService.initialize());
-  runApp(
-    MultiRepositoryProvider(
+  return CcpocketBootstrap(
+    fcmService: fcmService,
+    wrap: (child) => MultiRepositoryProvider(
       providers: [
         RepositoryProvider.value(value: logger),
         RepositoryProvider<BridgeService>(
@@ -204,6 +230,8 @@ void main() async {
           lazy: false,
           dispose: (service) {
             unawaited(promptHistorySyncSub.cancel());
+            detachPromptHistoryBridge();
+            promptHistoryService.dispose();
             service.dispose();
           },
         ),
@@ -212,20 +240,29 @@ void main() async {
           lazy: false,
           dispose: (service) => unawaited(service.dispose()),
         ),
+        RepositoryProvider<GitHubViewCacheService>(
+          create: (_) => GitHubViewCacheService(bridge: bridge),
+          dispose: (service) => unawaited(service.dispose()),
+        ),
         RepositoryProvider<DatabaseService>(
           create: (_) => dbService,
           lazy: false,
           dispose: (service) => unawaited(service.close()),
         ),
         RepositoryProvider<DraftService>.value(value: draftService),
+        RepositoryProvider<FloatingKeyboardService>(
+          create: (_) => FloatingKeyboardService()..start(),
+          dispose: (service) => service.dispose(),
+        ),
         RepositoryProvider<InAppReviewService>(
           create: (_) => inAppReviewService,
           lazy: false,
           dispose: (service) => service.dispose(),
         ),
-        ChangeNotifierProvider<SupportBannerService>(
+        RepositoryProvider<SupportBannerService>(
           create: (_) => supportBannerService,
           lazy: false,
+          dispose: (service) => service.dispose(),
         ),
         RepositoryProvider<PromptHistoryService>.value(
           value: promptHistoryService,
@@ -258,6 +295,12 @@ void main() async {
               bridge.connectionStatus,
             ),
           ),
+          BlocProvider(
+            create: (_) => BridgeAuthRejectionCubit(
+              bridge.authRejection,
+              bridge.authRejectionStream,
+            ),
+          ),
           BlocProvider<GitStatusCubit>(
             create: (_) => gitStatusCubit,
             lazy: false,
@@ -283,7 +326,6 @@ void main() async {
               bridge.projectsStream,
             ),
           ),
-          BlocProvider(create: (_) => ServerDiscoveryCubit()),
           BlocProvider(
             create: (ctx) =>
                 SessionListCubit(bridge: ctx.read<BridgeService>()),
@@ -300,7 +342,7 @@ void main() async {
             lazy: false,
           ),
         ],
-        child: CcpocketApp(fcmService: fcmService),
+        child: child,
       ),
     ),
   );
@@ -315,7 +357,7 @@ class CcpocketApp extends StatefulWidget {
   State<CcpocketApp> createState() => _CcpocketAppState();
 }
 
-class _CcpocketAppState extends State<CcpocketApp> {
+class _CcpocketAppState extends State<CcpocketApp> with WidgetsBindingObserver {
   AppLinks? _appLinks;
   final _deepLinkNotifier = ValueNotifier<ConnectionParams?>(null);
   StreamSubscription<Uri>? _linkSub;
@@ -324,22 +366,28 @@ class _CcpocketAppState extends State<CcpocketApp> {
 
   late final AppRouter _appRouter;
   late final DeepLinkDispatcher _deepLinkDispatcher;
+  final GlobalKey _duoStripHostKey = GlobalKey();
   bool _routerInitialized = false;
   bool _fcmHandlersInitialized = false;
   late final AppLifecycleListener _lifecycleListener;
+  Timer? _backgroundGraceTimer;
+  bool _wasBackgrounded = false;
+  bool _backgroundSuspended = false;
+  bool _backgroundMediaListenerAttached = false;
+
+  static const _defaultBackgroundGracePeriod = Duration(seconds: 15);
+  static const _activeSessionNoFcmGracePeriod = Duration(seconds: 45);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _deepLinkDispatcher = DeepLinkDispatcher(_handleUri);
 
-    // Clear stale notifications on launch and whenever the app is resumed.
+    // Coordinate foreground/background suspension and clear stale notifications
+    // whenever the app returns to the foreground.
     _lifecycleListener = AppLifecycleListener(
-      onStateChange: (state) {
-        if (state == AppLifecycleState.resumed) {
-          NotificationService.instance.cancelAll();
-        }
-      },
+      onStateChange: _handleAppLifecycleState,
     );
     NotificationService.instance.cancelAll();
 
@@ -349,11 +397,124 @@ class _CcpocketAppState extends State<CcpocketApp> {
     }
   }
 
+  void _handleAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        if (!isMobilePlatform) return;
+        _wasBackgrounded = true;
+        if (_backgroundSuspended || _backgroundGraceTimer != null) return;
+        if (mounted) {
+          context.read<BridgeService>().enterBackgroundGrace();
+        }
+        final grace = _computeBackgroundGracePeriod();
+        _backgroundGraceTimer = Timer(grace, _suspendForBackground);
+      case AppLifecycleState.resumed:
+        NotificationService.instance.cancelAll();
+        _backgroundGraceTimer?.cancel();
+        _backgroundGraceTimer = null;
+        _detachBackgroundMediaListener();
+        if (!_wasBackgrounded) return;
+        _wasBackgrounded = false;
+        if (_backgroundSuspended) {
+          _backgroundSuspended = false;
+          if (!mounted) return;
+          context.read<SshBridgeTunnelService?>()?.resumeFromBackground();
+          context.read<BridgeService>().resumeFromBackground();
+          TerminalCubit.resumeAllFromBackground();
+        } else if (isMobilePlatform && mounted) {
+          final bridge = context.read<BridgeService>();
+          if (bridge.isBackgroundReconnectBlocked) {
+            bridge.resumeFromBackground();
+          } else {
+            bridge.ensureConnected();
+          }
+        }
+      case AppLifecycleState.detached:
+        _backgroundGraceTimer?.cancel();
+        _backgroundGraceTimer = null;
+        // On Android, AudioService can keep the FlutterEngine alive after
+        // MainActivity is evicted/finished while media is actively playing.
+        // Keep the background media listener attached (cleaned up in dispose()
+        // or on resumed) and ensure background suspension runs if detached
+        // before the grace timer fired.
+        if (isMobilePlatform &&
+            _wasBackgrounded &&
+            !_backgroundSuspended &&
+            BackgroundMediaHandler.isActivelyPlaying) {
+          _suspendForBackground();
+        }
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  Duration _computeBackgroundGracePeriod() {
+    if (!mounted) return _defaultBackgroundGracePeriod;
+    final settings = context.read<SettingsCubit>().state;
+    final bridge = context.read<BridgeService>();
+    final hasRunningSession = bridge.sessions.any(
+      (s) =>
+          s.status == 'running' ||
+          s.status == 'starting' ||
+          s.status == 'compacting',
+    );
+    if (!settings.fcmReady && hasRunningSession) {
+      return _activeSessionNoFcmGracePeriod;
+    }
+    return _defaultBackgroundGracePeriod;
+  }
+
+  void _suspendForBackground() {
+    _backgroundGraceTimer = null;
+    if (!mounted || !_wasBackgrounded || _backgroundSuspended) return;
+    _backgroundSuspended = true;
+    // Detach terminal PTY streams while the socket is still open so the Bridge
+    // immediately stops streaming output.
+    TerminalCubit.suspendAllForBackground();
+    context.read<BridgeService>().suspendForBackground();
+    _attachBackgroundMediaListener();
+    if (!BackgroundMediaHandler.isActivelyPlaying) {
+      context.read<SshBridgeTunnelService?>()?.suspendAllForBackground();
+    }
+  }
+
+  void _attachBackgroundMediaListener() {
+    if (_backgroundMediaListenerAttached) return;
+    _backgroundMediaListenerAttached = true;
+    BackgroundMediaHandler.activelyPlayingListenable.addListener(
+      _handleBackgroundMediaPlaybackChanged,
+    );
+  }
+
+  void _detachBackgroundMediaListener() {
+    if (!_backgroundMediaListenerAttached) return;
+    _backgroundMediaListenerAttached = false;
+    BackgroundMediaHandler.activelyPlayingListenable.removeListener(
+      _handleBackgroundMediaPlaybackChanged,
+    );
+  }
+
+  void _handleBackgroundMediaPlaybackChanged() {
+    if (!mounted || !_wasBackgrounded || !_backgroundSuspended) return;
+    final sshTunnels = context.read<SshBridgeTunnelService?>();
+    if (sshTunnels == null) return;
+    if (BackgroundMediaHandler.isActivelyPlaying) {
+      if (sshTunnels.isSuspendedForBackground) {
+        sshTunnels.resumeFromBackground();
+      }
+    } else {
+      if (!sshTunnels.isSuspendedForBackground) {
+        sshTunnels.suspendAllForBackground();
+      }
+    }
+  }
+
   void _initRouter() {
     if (_routerInitialized) return;
     _routerInitialized = true;
     _appRouter = AppRouter();
-    StoreScreenshotState.navigatorKey = _appRouter.navigatorKey;
+    StoreScreenshotState.navigatorKeys.add(_appRouter.navigatorKey);
     // Navigate to session screen when user taps a notification
     NotificationService.instance.onNotificationTap = (payload) {
       _openSessionFromPayload(payload);
@@ -407,14 +568,18 @@ class _CcpocketAppState extends State<CcpocketApp> {
     }
 
     final notification = message.notification;
-    final title =
-        notification?.title ?? data['title']?.toString() ?? 'CC Pocket';
+    final title = notification?.title ?? data['title']?.toString() ?? 'Sozoro';
     final body =
         notification?.body ??
         data['body']?.toString() ??
         'New update available';
     final eventType = data['eventType']?.toString() ?? '';
-    final payload = jsonEncode({'sessionId': sessionId, 'provider': provider});
+    final providerSessionId = data['providerSessionId']?.toString();
+    final payload = jsonEncode({
+      'sessionId': sessionId,
+      'provider': provider,
+      'providerSessionId': ?providerSessionId,
+    });
 
     await NotificationService.instance.show(
       title: title,
@@ -459,6 +624,7 @@ class _CcpocketAppState extends State<CcpocketApp> {
       key: UniqueKey(),
       sessionId: sessionId,
       provider: provider,
+      fallbackSessionId: data['providerSessionId']?.toString(),
     );
     if (_appRouter.current.name == SessionLinkRoute.name) {
       _appRouter.replace(route);
@@ -467,8 +633,10 @@ class _CcpocketAppState extends State<CcpocketApp> {
     _appRouter.push(route);
   }
 
+  /// Provider of a notification payload. Payloads without one predate the
+  /// field and belong to Claude.
   String _normalizeProvider(String? provider) {
-    return provider == 'codex' ? 'codex' : 'claude';
+    return providerFromRaw(provider).value;
   }
 
   int _notificationId(String sessionId, String provider, String eventType) {
@@ -505,7 +673,18 @@ class _CcpocketAppState extends State<CcpocketApp> {
   }
 
   @override
+  void didChangeLocales(List<Locale>? locales) {
+    setState(() {});
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_routerInitialized) {
+      StoreScreenshotState.navigatorKeys.remove(_appRouter.navigatorKey);
+    }
+    _backgroundGraceTimer?.cancel();
+    _detachBackgroundMediaListener();
     _lifecycleListener.dispose();
     _linkSub?.cancel();
     _fcmOnMessageSub?.cancel();
@@ -527,37 +706,154 @@ class _CcpocketAppState extends State<CcpocketApp> {
         final appLocale = settings.appLocaleId.isEmpty
             ? null
             : Locale(settings.appLocaleId);
-        final themeLocale =
-            appLocale ?? WidgetsBinding.instance.platformDispatcher.locale;
+        final themeLocale = AppTheme.resolveTypographyLocale(
+          appLocale: appLocale,
+          platformLocales: WidgetsBinding.instance.platformDispatcher.locales,
+        );
         updateReleaseErrorWidgetLocale(appLocale);
-        return MaterialApp.router(
-          title: 'CC Pocket',
-          theme: AppTheme.lightThemeForLocale(themeLocale),
-          darkTheme: AppTheme.darkThemeForLocale(themeLocale),
-          themeMode: settings.themeMode,
-          locale: appLocale,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          routerConfig: _appRouter.config(
-            navigatorObservers: () => [SessionRouteObserver()],
-          ),
-          builder: (context, child) {
-            final mediaQuery = MediaQuery.maybeOf(context);
-            final app = child ?? const SizedBox.shrink();
-            if (mediaQuery == null) return app;
-            return MediaQuery(
-              data: mediaQuery.copyWith(
-                textScaler: _AppTextScaler(
-                  base: mediaQuery.textScaler,
-                  multiplier: settings.textScale,
+        return ConnectDeepLinkScope(
+          notifier: _deepLinkNotifier,
+          child: MaterialApp.router(
+            title: 'Sozoro',
+            theme: AppTheme.lightThemeForLocale(themeLocale),
+            darkTheme: AppTheme.darkThemeForLocale(themeLocale),
+            themeMode: settings.themeMode,
+            locale: appLocale,
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: _appRouter.config(
+              navigatorObservers: () => [SessionRouteObserver()],
+            ),
+            builder: (context, child) {
+              final bridged = LegacyMaterialBridge(
+                child: child ?? const SizedBox.shrink(),
+              );
+              final app = _AppDesktopShortcutsHost(
+                appRouter: _appRouter,
+                child: bridged,
+              );
+              final host = DuoStripHost(key: _duoStripHostKey, child: app);
+              if (settings.textScale == 1.0) {
+                return host;
+              }
+              final mediaQuery = MediaQuery.maybeOf(context);
+              if (mediaQuery == null) return host;
+              return MediaQuery(
+                data: mediaQuery.copyWith(
+                  textScaler: _AppTextScaler(
+                    base: mediaQuery.textScaler,
+                    multiplier: settings.textScale,
+                  ),
                 ),
-              ),
-              child: app,
-            );
-          },
-          debugShowCheckedModeBanner: false,
+                child: host,
+              );
+            },
+            debugShowCheckedModeBanner: false,
+          ),
         );
       },
+    );
+  }
+}
+
+class _AppDesktopShortcutsHost extends StatelessWidget {
+  const _AppDesktopShortcutsHost({
+    required this.appRouter,
+    required this.child,
+  });
+
+  final AppRouter appRouter;
+  final Widget child;
+
+  void _dispatch(BuildContext context, DesktopMenuAction action) {
+    final shell = WorkspaceShellScreen.activeShell;
+    if (shell != null && shell.mounted) {
+      shell.handleDesktopMenuAction(action);
+      return;
+    }
+    switch (action) {
+      case DesktopMenuAction.openSettings:
+        appRouter.navigate(SettingsRoute());
+      case DesktopMenuAction.closeActive:
+        final nav = appRouter.navigatorKey.currentState;
+        if (nav != null && nav.canPop()) {
+          unawaited(nav.maybePop());
+        }
+      case DesktopMenuAction.zoomIn:
+        context.read<SettingsCubit>().zoomIn();
+      case DesktopMenuAction.zoomOut:
+        context.read<SettingsCubit>().zoomOut();
+      case DesktopMenuAction.actualSize:
+        context.read<SettingsCubit>().resetZoom();
+      case DesktopMenuAction.showShortcuts:
+        final navContext = appRouter.navigatorKey.currentContext;
+        if (navContext != null) {
+          unawaited(KeyboardShortcutsDialog.show(navContext));
+        }
+      default:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // macOS handles menu key equivalents natively via AppMenuBridge.swift
+    // (avoiding double-firing), and WorkspaceShellScreen handles Cmd+1..9.
+    // On non-macOS desktop platforms, handle global app shortcuts even when
+    // focus is inside a modal dialog or a pushed root route.
+    if (!isDesktopPlatform || isMacOSPlatform) {
+      return child;
+    }
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(
+          LogicalKeyboardKey.comma,
+          control: true,
+          includeRepeats: false,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.openSettings),
+        const SingleActivator(
+          LogicalKeyboardKey.keyW,
+          control: true,
+          includeRepeats: false,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.closeActive),
+        const SingleActivator(
+          LogicalKeyboardKey.digit0,
+          control: true,
+          includeRepeats: false,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.actualSize),
+        const SingleActivator(
+          LogicalKeyboardKey.numpad0,
+          control: true,
+          includeRepeats: false,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.actualSize),
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+            _dispatch(context, DesktopMenuAction.zoomIn),
+        const SingleActivator(LogicalKeyboardKey.add, control: true): () =>
+            _dispatch(context, DesktopMenuAction.zoomIn),
+        const SingleActivator(
+          LogicalKeyboardKey.numpadAdd,
+          control: true,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.zoomIn),
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+            _dispatch(context, DesktopMenuAction.zoomOut),
+        const SingleActivator(
+          LogicalKeyboardKey.numpadSubtract,
+          control: true,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.zoomOut),
+        const SingleActivator(
+          LogicalKeyboardKey.slash,
+          control: true,
+          includeRepeats: false,
+        ): () =>
+            _dispatch(context, DesktopMenuAction.showShortcuts),
+      },
+      child: child,
     );
   }
 }

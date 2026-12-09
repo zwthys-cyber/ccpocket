@@ -1,12 +1,13 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../models/git_diff_interaction_mode.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/code_text_style.dart';
 import '../../../utils/diff_parser.dart';
-import '../../../widgets/adaptive_context_menu.dart';
+import '../../../widgets/google_search_text_selection.dart';
 import 'git_swipe_action_background.dart';
 
 const _prefixWidth = 10.0;
@@ -77,6 +78,13 @@ class DiffHunkWidget extends StatefulWidget {
   final VoidCallback? onSwipeRevert;
   final CodeTextSettings codeSettings;
 
+  /// Tapping a line starts or extends a review comment.
+  final ValueChanged<int>? onTapLine;
+  final Set<int> selectedLines;
+
+  /// Widgets shown directly below the line at each index (review comments).
+  final Map<int, List<Widget>> belowLines;
+
   const DiffHunkWidget({
     super.key,
     required this.hunk,
@@ -90,6 +98,9 @@ class DiffHunkWidget extends StatefulWidget {
     this.onSwipeUnstage,
     this.onSwipeRevert,
     this.codeSettings = const CodeTextSettings(),
+    this.onTapLine,
+    this.selectedLines = const {},
+    this.belowLines = const {},
   });
 
   @override
@@ -98,6 +109,13 @@ class DiffHunkWidget extends StatefulWidget {
 
 class _DiffHunkWidgetState extends State<DiffHunkWidget> {
   double _maxContentWidth = 0.0;
+  bool _hasSelectedText = false;
+
+  void _handleSelectionChanged(SelectedContent? content) {
+    final hasSelection = content?.plainText.isNotEmpty ?? false;
+    if (hasSelection == _hasSelectedText) return;
+    setState(() => _hasSelectedText = hasSelection);
+  }
 
   @override
   void initState() {
@@ -130,41 +148,72 @@ class _DiffHunkWidgetState extends State<DiffHunkWidget> {
     _maxContentWidth = maxWidth;
   }
 
+  /// Splits the body after lines that have widgets below them, so comments can
+  /// sit between lines in both wrapped and horizontally scrolling layouts.
+  List<Widget> _buildBody() {
+    final lines = widget.hunk.lines;
+    if (lines.isEmpty) return const [];
+    final breaks =
+        widget.belowLines.keys
+            .where((i) => i >= 0 && i < lines.length - 1)
+            .toList()
+          ..sort();
+    final children = <Widget>[];
+    var start = 0;
+    final onShowActions = widget.onShowActions;
+    for (final end in [...breaks, lines.length - 1]) {
+      Widget body = _DiffHunkBody(
+        lines: lines.sublist(start, end + 1),
+        offset: start,
+        maxContentWidth: _maxContentWidth,
+        lineNumberWidth: widget.lineNumberWidth,
+        lineWrapEnabled: widget.lineWrapEnabled,
+        codeSettings: widget.codeSettings,
+        onLongPress: onShowActions == null ? widget.onLongPress : null,
+        onTapLine: widget.onTapLine,
+        selectedLines: widget.selectedLines,
+      );
+      if (onShowActions != null) {
+        body = GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapDown: _hasSelectedText
+              ? null
+              : (details) => onShowActions(details.globalPosition),
+          onLongPressStart: (details) => onShowActions(details.globalPosition),
+          child: body,
+        );
+      }
+      children.add(body);
+      children.addAll(widget.belowLines[end] ?? const []);
+      start = end + 1;
+    }
+    return children;
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget content = Column(
+    final onShowActions = widget.onShowActions;
+    final Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.hunk.header.isNotEmpty)
           _DiffHunkHeader(
             header: widget.hunk.header,
             codeSettings: widget.codeSettings,
-            onLongPress: widget.onShowActions == null
-                ? widget.onLongPress
-                : null,
+            onLongPress: onShowActions == null ? widget.onLongPress : null,
+            onShowActions: onShowActions,
+            hasSelectedText: _hasSelectedText,
           ),
-        if (widget.hunk.lines.isNotEmpty)
-          _DiffHunkBody(
-            lines: widget.hunk.lines,
-            maxContentWidth: _maxContentWidth,
-            lineNumberWidth: widget.lineNumberWidth,
-            lineWrapEnabled: widget.lineWrapEnabled,
-            codeSettings: widget.codeSettings,
-            onLongPress: widget.onShowActions == null
-                ? widget.onLongPress
-                : null,
+        GoogleSearchSelectionArea(
+          onSelectionChanged: _handleSelectionChanged,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _buildBody(),
           ),
+        ),
         const SizedBox(height: 4),
       ],
     );
-
-    final onShowActions = widget.onShowActions;
-    if (onShowActions != null) {
-      content = AdaptiveContextMenuRegion(
-        onOpen: onShowActions,
-        child: content,
-      );
-    }
 
     final hasSwipeAction =
         widget.onSwipeStage != null ||
@@ -194,18 +243,28 @@ class _DiffHunkHeader extends StatelessWidget {
   final String header;
   final CodeTextSettings codeSettings;
   final VoidCallback? onLongPress;
+  final ValueChanged<Offset?>? onShowActions;
+  final bool hasSelectedText;
 
   const _DiffHunkHeader({
     required this.header,
     required this.codeSettings,
     this.onLongPress,
+    this.onShowActions,
+    this.hasSelectedText = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final appColors = Theme.of(context).extension<AppColors>()!;
     return GestureDetector(
-      onLongPress: onLongPress,
+      onLongPress: onShowActions == null ? onLongPress : null,
+      onLongPressStart: onShowActions == null
+          ? null
+          : (details) => onShowActions!(details.globalPosition),
+      onSecondaryTapDown: onShowActions == null || hasSelectedText
+          ? null
+          : (details) => onShowActions!(details.globalPosition),
       behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -233,6 +292,9 @@ class _DiffHunkHeader extends StatelessWidget {
 
 class _DiffHunkBody extends StatelessWidget {
   final List<DiffLine> lines;
+  final int offset;
+  final ValueChanged<int>? onTapLine;
+  final Set<int> selectedLines;
   final double maxContentWidth;
   final double lineNumberWidth;
   final bool lineWrapEnabled;
@@ -241,12 +303,20 @@ class _DiffHunkBody extends StatelessWidget {
 
   const _DiffHunkBody({
     required this.lines,
+    this.offset = 0,
+    this.onTapLine,
+    this.selectedLines = const {},
     required this.maxContentWidth,
     required this.lineNumberWidth,
     required this.lineWrapEnabled,
     required this.codeSettings,
     this.onLongPress,
   });
+
+  VoidCallback? _tap(int i) =>
+      onTapLine == null ? null : () => onTapLine!(offset + i);
+
+  bool _selected(int i) => selectedLines.contains(offset + i);
 
   @override
   Widget build(BuildContext context) {
@@ -255,7 +325,7 @@ class _DiffHunkBody extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final line in lines)
+          for (final (i, line) in lines.indexed)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -264,6 +334,8 @@ class _DiffHunkBody extends StatelessWidget {
                   appColors: appColors,
                   lineNumberWidth: lineNumberWidth,
                   codeSettings: codeSettings,
+                  selected: _selected(i),
+                  onTap: _tap(i),
                 ),
                 Expanded(
                   child: _DiffCodeRow(
@@ -272,6 +344,8 @@ class _DiffHunkBody extends StatelessWidget {
                     wrap: true,
                     codeSettings: codeSettings,
                     onLongPress: onLongPress,
+                    selected: _selected(i),
+                    onTap: _tap(i),
                   ),
                 ),
               ],
@@ -286,12 +360,14 @@ class _DiffHunkBody extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final line in lines)
+            for (final (i, line) in lines.indexed)
               _DiffGutterRow(
                 line: line,
                 appColors: appColors,
                 lineNumberWidth: lineNumberWidth,
                 codeSettings: codeSettings,
+                selected: _selected(i),
+                onTap: _tap(i),
               ),
           ],
         ),
@@ -309,7 +385,7 @@ class _DiffHunkBody extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final line in lines)
+                    for (final (i, line) in lines.indexed)
                       _DiffCodeRow(
                         line: line,
                         appColors: appColors,
@@ -317,6 +393,8 @@ class _DiffHunkBody extends StatelessWidget {
                         codeSettings: codeSettings,
                         contentWidth: effectiveWidth,
                         onLongPress: onLongPress,
+                        selected: _selected(i),
+                        onTap: _tap(i),
                       ),
                   ],
                 ),
@@ -334,12 +412,16 @@ class _DiffGutterRow extends StatelessWidget {
   final AppColors appColors;
   final double lineNumberWidth;
   final CodeTextSettings codeSettings;
+  final bool selected;
+  final VoidCallback? onTap;
 
   const _DiffGutterRow({
     required this.line,
     required this.appColors,
     required this.lineNumberWidth,
     required this.codeSettings,
+    this.selected = false,
+    this.onTap,
   });
 
   @override
@@ -347,8 +429,8 @@ class _DiffGutterRow extends StatelessWidget {
     final (bgColor, textColor, prefix) = _lineStyle(line, appColors);
     final displayNumber = line.newLineNumber ?? line.oldLineNumber;
 
-    return Container(
-      color: bgColor,
+    final row = Container(
+      color: _selectedColor(context, bgColor, selected),
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -379,8 +461,24 @@ class _DiffGutterRow extends StatelessWidget {
         ],
       ),
     );
+    final gutter = SelectionContainer.disabled(child: row);
+    return onTap == null
+        ? gutter
+        : GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: gutter,
+          );
   }
 }
+
+Color _selectedColor(BuildContext context, Color base, bool selected) =>
+    selected
+    ? Color.alphaBlend(
+        Theme.of(context).colorScheme.primary.withValues(alpha: 0.22),
+        base,
+      )
+    : base;
 
 class _DiffCodeRow extends StatelessWidget {
   final DiffLine line;
@@ -389,6 +487,8 @@ class _DiffCodeRow extends StatelessWidget {
   final CodeTextSettings codeSettings;
   final double? contentWidth;
   final VoidCallback? onLongPress;
+  final bool selected;
+  final VoidCallback? onTap;
 
   const _DiffCodeRow({
     required this.line,
@@ -397,6 +497,8 @@ class _DiffCodeRow extends StatelessWidget {
     required this.codeSettings,
     this.contentWidth,
     this.onLongPress,
+    this.selected = false,
+    this.onTap,
   });
 
   @override
@@ -411,8 +513,9 @@ class _DiffCodeRow extends StatelessWidget {
 
     return GestureDetector(
       onLongPress: onLongPress,
+      onTap: onTap,
       child: Container(
-        color: bgColor,
+        color: _selectedColor(context, bgColor, selected),
         padding: const EdgeInsets.symmetric(vertical: 1),
         constraints: wrap ? null : BoxConstraints(minWidth: contentWidth ?? 0),
         child: text,

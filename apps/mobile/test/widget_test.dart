@@ -1,13 +1,14 @@
+import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ccpocket/features/session_list/state/session_list_cubit.dart';
+import 'package:ccpocket/features/session_list/widgets/connect_form.dart';
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
 import 'package:ccpocket/main.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/providers/bridge_cubits.dart';
-import 'package:ccpocket/providers/server_discovery_cubit.dart';
 import 'package:ccpocket/services/bridge_service.dart';
 import 'package:ccpocket/services/fcm_service.dart';
 
@@ -53,7 +54,6 @@ void main() {
                 bridge.projectsStream,
               ),
             ),
-            BlocProvider(create: (_) => ServerDiscoveryCubit()),
             BlocProvider(
               create: (ctx) =>
                   SessionListCubit(bridge: ctx.read<BridgeService>()),
@@ -68,7 +68,7 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
 
     // Connect screen should be visible when disconnected.
-    expect(find.text('Connect to Bridge Server'), findsOneWidget);
-    expect(find.text('Setup Guide'), findsOneWidget);
+    expect(find.byType(ConnectForm), findsOneWidget);
+    expect(find.byKey(const ValueKey('setup_guide_button')), findsOneWidget);
   });
 }

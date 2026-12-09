@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:ccpocket/features/chat_session/widgets/ios_image_paste_button.dart';
 import 'package:ccpocket/features/chat_session/widgets/image_attachment_sheet.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:flutter/material.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -54,7 +55,7 @@ void main() {
   Future<void> pumpButton(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         locale: const Locale('en'),
         home: Scaffold(
@@ -82,16 +83,18 @@ void main() {
   iosTest('attachment menu delivers directly without a paste sheet', (
     tester,
   ) async {
+    var galleryTapped = 0;
+    var sketchTapped = 0;
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ImageAttachmentSheet(
             clipboardHasImage: Future.value(true),
-            onGallery: () {},
+            onGallery: () => galleryTapped++,
             onClipboard: () => legacyPastes++,
-            onSketch: () {},
+            onSketch: () => sketchTapped++,
             onNativeImage: (bytes, mimeType) =>
                 received.add((bytes: bytes, mimeType: mimeType)),
           ),
@@ -101,12 +104,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(UiKitView), findsOneWidget);
     expect(find.byType(IOSImagePasteSheet), findsNothing);
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(IOSAttachmentActionButton), findsNWidgets(2));
     expect(
       tester
           .widget<IOSImagePasteButton>(find.byType(IOSImagePasteButton))
           .menuStyle,
       isTrue,
     );
+
+    final galleryRect = tester.getRect(
+      find.byKey(const ValueKey('attach_from_gallery')),
+    );
+    final clipboardRect = tester.getRect(
+      find.byKey(const ValueKey('attach_from_clipboard')),
+    );
+    final sketchRect = tester.getRect(
+      find.byKey(const ValueKey('attach_sketch')),
+    );
+    expect(galleryRect.left, clipboardRect.left);
+    expect(galleryRect.right, clipboardRect.right);
+    expect(galleryRect.height, clipboardRect.height);
+    expect(sketchRect.left, clipboardRect.left);
+    expect(sketchRect.right, clipboardRect.right);
+    expect(sketchRect.height, clipboardRect.height);
+
+    await tester.tap(find.byKey(const ValueKey('attach_from_gallery')));
+    await tester.tap(find.byKey(const ValueKey('attach_sketch')));
+    expect(galleryTapped, 1);
+    expect(sketchTapped, 1);
+
     await nativeEvent('image', {
       'bytes': Uint8List.fromList([1]),
       'mimeType': 'image/png',
@@ -192,7 +219,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: navigator,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: const Scaffold(body: Text('Home')),
       ),

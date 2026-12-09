@@ -10,7 +10,661 @@
 
 # Changelog
 
-All notable changes to `@ccpocket/bridge` will be documented in this file.
+All notable changes to `sozoro-bridge` (formerly `@ccpocket/bridge`) will be documented in this file.
+
+## [1.133.0] - 2026-12-08
+
+### Added
+
+- Antigravity: added tail-fork support using ACP `session/fork` (`agy` 1.5.23+), advertised via `antigravity_fork_v1` and per-session `supportsFork`. Clients can branch an idle Antigravity session from its current end without stopping the source session, carrying over conversation history and stored session metadata while closing the forked handle in the source process.
+- Antigravity: added `autoReview` escalation metadata (`agy` 1.5.25+) extracted from ACP `session/request_permission` and `tool_call_update` payloads and attached as an optional `autoReview` field on `permission_request` and `session_list.pendingPermission`.
+
+### Changed
+
+- Antigravity: switched quota fetching in `get_usage` to the dedicated `agy usage --json` subcommand (`agy` 1.5.22+), with automatic fallback to `agy -p /usage --output-format json` for older `agy` versions.
+- Antigravity: consolidated multi-hunk `edit_file` approval diffs (`agy` 1.5.22+) for the same file into a single `FileChange` entry with a combined unified diff header.
+- Dependencies: bumped `@anthropic-ai/claude-agent-sdk` and minor/patch npm dependencies.
+
+### Fixed
+
+- Antigravity: avoided emitting uninitialized stub `antigravity` settings on `session_created` before the ACP process finishes initialization.
+
+## [1.132.0] - 2026-12-06
+
+### Added
+
+- Terminal: a remote terminal. The Bridge runs a shell in a PTY and clients open, attach to, type into, resize and close it over the WebSocket (`terminal_*` messages, capability `terminal_v1`). A terminal starts in a directory inside `BRIDGE_ALLOWED_DIRS`, keeps running while no client is attached, and replays its recent output on attach. Several clients can share one terminal: it takes the size of the client that is typing, and the others are told when it is closed. A shell that outruns its readers is paused instead of filling memory. On by default; `BRIDGE_DISABLE_TERMINAL=1` (or `"disableTerminal": true` in `bridge-config.json`) turns it off. `BRIDGE_TERMINAL_MAX_SESSIONS` and `BRIDGE_TERMINAL_IDLE_TTL_MINUTES` set the limits.
+- Terminal: `session_list` carries `terminalCount` for each session, the number of running terminals in the session's directory, and is sent again when a terminal starts, exits or is closed.
+
+### Changed
+
+- Session messaging is on by default. The agents of sessions in one project get the `list_sessions`, `send_message`, `read_session` and `reply_later` tools, so one session can start a turn in another without the user. Set `BRIDGE_SESSION_MESSAGING=0` (or `"sessionMessaging": false` in `bridge-config.json`) to turn it off; a config file that already says `false` keeps it off. `BRIDGE_SESSION_MESSAGING_EXCLUDE_ANTIGRAVITY=1` still keeps Antigravity sessions out.
+
+## [1.131.0] - 2026-12-06
+
+### Added
+
+- GitHub: added `github_runs` and `github_run` read-only endpoints backed by `gh run list` / `gh run view` to list recent GitHub Actions workflow runs and inspect job/step progress.
+- GitHub: `github_list_result` and `github_item_result` now include `commentCount`, `labelColors`, and PR detail metadata (`baseRefName`, `headRefName`, `additions`, `deletions`, `changedFiles`).
+
+### Changed
+
+- Prompt history: skip sending full snapshots when the client's `sinceRevision` already matches the latest revision.
+
+## [1.130.0] - 2026-12-05
+
+### Changed
+
+- Claude: a session the user has not named is shown under the title Claude Code gives it. The title appears a few seconds after the first prompt, in the session list and on the running session, for every Claude session. A name the user gives still wins, and clearing it goes back to Claude's title.
+- Claude: the Bridge no longer runs `claude -p` after the first turn to generate a session name. `autoRename` in `start` is accepted and ignored for Claude sessions. Codex auto rename is unchanged.
+
+## [1.129.0] - 2026-12-04
+
+### Added
+
+- Session messaging: `read_session` lets an agent read the latest messages of another session in the project without sending it anything or starting a turn there.
+- Session messaging: `reply_later` lets the session that received a message postpone its reply. Nothing goes back when its turn ends, and its next `send_message` to the sender is delivered as the reply. `list_sessions` shows a postponed reply on both sides.
+
+### Changed
+
+- Session messaging: a notice (`expect_reply: false`) sent to a session that is working now joins its running turn instead of waiting for the turn to end. Messages that expect a reply are still delivered between turns. Steered notices count towards the limit of turns other sessions may start, are not steered while the session waits for its user, and are not steered past earlier messages of the same sender.
+- Session messaging: the session tools grew from two to four. Codex threads created before this release keep the two tools they were created with.
+
+### Fixed
+
+- Codex: input steered into a turn while a tool call was running appeared twice after the history was reloaded.
+- Session messaging: no message is delivered to a Claude session while a steered input is still about to start its next turn, so a reply is not taken from the wrong turn.
+
+## [1.128.0] - 2026-12-04
+
+### Added
+
+- Commit history: `git_log` returns the commits reachable from HEAD page by page, and `git_commit_diff` returns one commit's diff against its first parent.
+- In-app editor: `read_file_for_edit` returns the whole text of a file and `write_file` saves it. A save goes through only while the file still has the bytes the editor loaded, so a change made by an agent in the meantime is reported as a conflict instead of being overwritten. Files are UTF-8 text up to 1 MB; saving keeps the file's permissions and writes through symlinks.
+- Project files can be edited only inside a project this Bridge knows (workspaces, project history, running sessions), never the home directory as a whole, `.git`, read-only files or hard-linked files.
+- Global AI settings: `list_ai_settings` lists the hand-written settings under `~/.claude`, `~/.codex` and `~/.agents` (`CLAUDE.md`, `settings.json`, `config.toml`, `AGENTS.md`, skills, agents, commands, hooks, rules, prompts), honoring `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. These files can be edited regardless of `BRIDGE_ALLOWED_DIRS`. Credentials, history, session records and files named like tokens, secrets or keys are never listed or editable.
+
+## [1.127.0] - 2026-12-03
+
+### Added
+
+- Antigravity recent sessions now extract `firstPrompt`, `lastPrompt`, `summary` (last assistant response when unrenamed), and `created` from local transcript logs (`transcript.jsonl` / `transcript_full.jsonl`) with head/tail chunk reads and an `mtimeMs`+`size` cache, matching Claude and Codex recent session previews and metadata search.
+
+## [1.126.1] - 2026-12-03
+
+### Fixed
+
+- File downloads now allow files in any directory listed in `BRIDGE_ALLOWED_DIRS` (as well as read-only allowed directories), matching file previews, instead of restricting downloads to the current project directory.
+
+## [1.126.0] - 2026-12-02
+
+### Changed
+
+- CC Pocket is now Sozoro. The Bridge is published as `sozoro-bridge` and the CLI command is `sozoro-bridge`. Every release is still published as `@ccpocket/bridge` too, and the `ccpocket-bridge` command keeps working, so existing setups need no change. `setup` now writes `npx --yes sozoro-bridge@1`.
+- Help, the startup banner, `doctor` and error messages say Sozoro.
+
+### Added
+
+- Environment variables can use the `SOZORO_` prefix (for example `SOZORO_ANTIGRAVITY_API_KEY`). The `CCPOCKET_` names keep working.
+
+## [1.125.0] - 2026-12-01
+
+### Added
+
+- Local Bridge management: saving configuration through `/admin/config` now applies settings live to the running Bridge when they are not tied to the listening socket, authentication, or the shared Codex app-server. `restartRequired` covers only settings that still need a restart, and each setting reports `live`.
+
+### Fixed
+
+- Push notifications: permission and goal notifications now include `providerSessionId` (matching completion notifications) so clients can resolve and resume the session even after the session ends or the Bridge restarts, and session link resolutions are logged with their outcome.
+
+## [1.124.0] - 2026-12-01
+
+### Added
+
+- Experimental: session messaging. With `BRIDGE_SESSION_MESSAGING=1` (or `"sessionMessaging": true` in `bridge-config.json`), the agents of sessions running in the same project can message each other. Each session gets two tools, `list_sessions` and `send_message`. A message starts a turn in the other session when it is free, and that turn's final text comes back to the sender as the reply. Works across Claude, Codex and Antigravity. Off by default, because one session can then start a turn in another without the user.
+  - Codex sessions can send only if they were created with the feature on (Codex fixes its tools when a thread is created); every session can receive.
+  - Limits: one unanswered message per pair of sessions, at most 8 turns started by other sessions until the user writes in that session, and 20 waiting messages per session.
+  - `session_list` reports the messages waiting for each session (`sessionInbox`), and clients can drop them with `discard_session_messages`.
+  - `BRIDGE_SESSION_MESSAGING_EXCLUDE_ANTIGRAVITY=1` keeps Antigravity sessions from getting the tools.
+  - Bridges with the feature on announce `session_messaging_v1`.
+- Antigravity: the five-hour and weekly plan quota is back in `usage_result`, read with `agy -p /usage --output-format json`. Antigravity's terms and FAQ changed on 2026-12-01 to permit running the unmodified CLI in headless mode from another harness. Bridges that read it announce `antigravity_usage_v1`.
+
+### Changed
+
+- Codex: a dynamic tool call (`item/tool/call`) is now always answered. A thread keeps its dynamic tools after a resume, so a call that nobody answered would have stalled the turn.
+
+## [1.123.2] - 2026-12-01
+
+### Changed
+
+- Updated dependencies: `@anthropic-ai/claude-agent-sdk` 0.3.332 (parity with Claude Code v2.1.332), `undici` 8.14.0, and `ws` 8.23.1.
+
+## [1.123.1] - 2026-11-28
+
+### Fixed
+
+- Antigravity: an image generation is now marked as finished when its subagent reports back. Previously it was closed only when the agent named the image in its reply, so an agent that read the report and carried on left every image generation listed as running for the rest of the turn.
+
+## [1.123.0] - 2026-11-27
+
+### Added
+
+- `/version` reports `managedBy`: `desktop-app` when the CC Pocket desktop app's launcher started the Bridge, otherwise `other`. Clients use it to explain how that Bridge is updated (restart it from the desktop app) instead of offering the SSH update, which only drives the `setup` service.
+
+## [1.122.1] - 2026-11-27
+
+### Fixed
+
+- Antigravity: removed background `agy -p /usage` plan quota fetching to stay strictly within `agy acp`, since invoking `agy -p` from third-party apps is not supported on consumer plans. Existing `get_usage` requests with `refreshAntigravity` remain accepted and ignored for backwards compatibility.
+
+## [1.122.0] - 2026-11-25
+
+### Added
+
+- Per-category delivery filtering (`performance_mode_v2`): `client_capabilities` now accepts `performanceFilter` and `sessionPerformanceFilters` to independently toggle tasks/TODO checklists (`TodoWrite`/`update_steps`, `UpdatePlan`, `TaskCreate`/`TaskUpdate`), thinking blocks and `thinking_delta` streams, subagent calls/summaries and Swarm conversation, code edit diffs, other tool calls, and non-essential tool outputs/screenshots. Legacy `performanceMode` clients remain fully compatible.
+
+## [1.121.0] - 2026-11-24
+
+### Added
+
+- Antigravity sessions: the step checklist (`update_steps`, agy 1.5.16) is sent as a todo list, with skipped and failed steps marked.
+- Antigravity sessions: the plan the Orchestrator hands to its executor (`exit_plan_mode`) is sent as a plan card.
+- Antigravity sessions: timers and background commands are listed as background work while their turn stays open (agy 1.5.15 and later), and the text written before and after the wait are separate messages.
+- Antigravity swarms: an approval that agy forwards to the coordinator's session (agy 1.5.16) names the worker and is kept when the coordinator's turn ends.
+
+### Changed
+
+- Antigravity sessions: a command agy marks as a daemon (a dev server) no longer holds the completion notification back, and stays in the background list when a later turn is cancelled.
+
+### Fixed
+
+- Antigravity sessions: an image generation card stayed on "generating" with agy 1.5.15 and later, because the turn now stays open until the image is done.
+- Antigravity sessions: the history of a session that is not loaded showed the user's prompt with agy's wrapper tags and tools without their input; tools now have the same names and inputs as in a live session.
+
+## [1.120.1] - 2026-11-24
+
+### Changed
+
+- Updated `@anthropic-ai/claude-agent-sdk` to 0.3.330, plus `socks`, `undici` and the test tooling.
+
+### Fixed
+
+- Claude sessions: a status update from Claude no longer takes a session out of "waiting for approval" while a request is still pending.
+- Claude sessions: an approval request that Claude withdraws, an interrupt, and a stream that ends by itself now settle the pending requests, so the status moves on and clients are told the request is resolved.
+- Claude sessions: input sent to a session whose query has ended after an error is rejected (`input_rejected`) instead of being acknowledged and never delivered.
+
+## [1.120.0] - 2026-11-23
+
+### Added
+
+- Config file: settings can be saved in `~/.ccpocket/bridge-config.json` (`BRIDGE_CONFIG_FILE` overrides the path). The precedence is CLI flag > environment variable > config file > default, so existing environment-based setups are unchanged.
+- Local management API (`/admin/*`) for the CC Pocket desktop app on the same machine: status, settings, restart, API key replacement and recent logs. It requires a loopback connection and the per-start pairing secret, and does not accept the API key, so a paired phone cannot change what the Bridge may access.
+- `GET /tools` (API key required): Node.js, Git, Claude Code, Codex, Antigravity, GitHub CLI and Tailscale with their install state and install commands. The report is cached for 30 seconds; `?refresh=1` runs the checks again.
+- Safe mode: with `CCPOCKET_BRIDGE_SAFE_MODE=1` (set by the macOS app's launcher after repeated failed starts) the saved settings are ignored so they can be fixed through the management API.
+
+## [1.119.0] - 2026-11-22
+
+### Added
+
+- Session handoff: `handoff_session` takes `start`, the start options the app remembers for the target agent. The target follows the source's permission mode where it has a counterpart (Claude auto, Codex auto review and Antigravity auto; default; full access; accept edits between Claude and Antigravity). Without a counterpart (plan mode, custom Codex permissions, accept edits to Codex, auto review switched off, an Antigravity mode the account does not offer) it starts in the remembered mode. Model, effort and the other options also come from `start`.
+- Antigravity swarms: workers are numbered in the order they joined, read from the briefs on the board, and the number is sent on board posts (`agentIndex`, `targetIndex`) and background tasks (`swarmIndex`) so clients can give each worker its own colour.
+
+### Fixed
+
+- Session handoff: an auto-mode session handed over to another agent started in default mode.
+- Performance mode: an Antigravity swarm's board posts and the brief a worker is given were removed from the chat. They are kept now; other swarm tool calls are still removed.
+
+## [1.118.0] - 2026-11-22
+
+### Added
+
+- Session handoff: `handoff_session` stops a session and continues its task in a new session of another agent (Claude Code, Codex and Antigravity, in every direction), announced as `session_handoff_v1`. The source agent writes a handoff note in one last turn; the Bridge adds the recent conversation and the path of a transcript saved under `~/.ccpocket/handoffs/`, starts the target in the same directory, worktree and workspace with that as its first prompt, and stops the source. A running turn is interrupted first. When the source cannot write the note (usage limit, error, three-minute timeout) the target starts from the Bridge-built context alone. The session name is carried over. `session_created` for the new session carries `handoff` and `sourceSessionId`. See `docs/session-handoff.md`.
+
+## [1.117.0] - 2026-11-22
+
+### Added
+
+- Pinned sessions and pinned projects are now kept on the Bridge (`~/.ccpocket/pins.json`) and shared by every app connected to it. A change on one device reaches the others at once. The first app that connects with pins of its own defines the Bridge's pins. New messages: `get_pins`, `set_session_pin`, `set_project_pin` and the opt-in `pins`.
+- Shared state: a store on the Bridge (`~/.ccpocket/shared-state.json`) for settings and data that belong to the Bridge's machine rather than to a device, announced as `shared_state_v1`. The app uses it for per-session Claude settings, read marks, the Codex profile per project, recently used additional writable directories, the parent directory for new projects, new-session defaults and the auto-rename switches. New messages: `get_shared_state`, `set_shared_state`, `seed_shared_state` and the opt-in `shared_state`, `shared_state_changed`, `shared_state_seeded`.
+- `CCPOCKET_PINS_FILE` and `CCPOCKET_SHARED_STATE_FILE` override where the two files are stored.
+
+## [1.116.0] - 2026-11-22
+
+### Added
+
+- Antigravity swarms: while a swarm is active (the coordinator is in a turn or at least one worker is busy), workers that are alive but waiting are also reported as background tasks, with `Waiting` as their summary and busy workers listed first. The agent count no longer drops to 0 between turns. Once the coordinator and all workers are idle the list is empty again, so the completion push is not held back.
+- The session list is re-sent when a session's background task or agent count changes, so session cards follow the count without waiting for another update.
+
+### Fixed
+
+- Antigravity swarms: a worker that sends live updates (thinking, text, tool calls, approval requests) is marked busy right away and stays busy for 10 seconds after its last update, instead of waiting for the swarm roster file to catch up.
+
+## [1.115.1] - 2026-11-22
+
+### Changed
+
+- Internal restructuring with no intended change in behaviour: `websocket.ts` (12,700 lines) is split into one handler per client message under `src/websocket/handlers/` and helper modules under `src/websocket/`.
+- Ten server messages that were sent as untyped records (`session_list`, `recent_sessions`, `input_ack` and others) are now declared in the protocol types, and a type-level check fails the build when the app and the Bridge disagree about message types or keys. Nothing on the wire changes.
+
+## [1.115.0] - 2026-11-21
+
+### Added
+
+- Antigravity swarms (`/swarm`) now run to the end. A swarm worker is a conversation of its own whose approval requests never reached the Bridge, so it timed out after 60 seconds and the swarm stalled. The Bridge now opens each worker's conversation, relays its approval requests (the tool input carries `swarmWorker`), keeps workers in the coordinator's permission mode, and applies bypass and session grants to them.
+- Antigravity swarms: board posts are sent as `SwarmPost` tool calls, and busy workers are reported as background tasks (`Swarm: <name>`), which also holds the completion push while they work.
+
+### Fixed
+
+- Slash command and skill completion no longer goes missing in a chat reopened after a long conversation: the command list is now re-sent with `get_history_delta` and Codex history snapshots, as it already was with `get_history`.
+- Antigravity: updates from a swarm worker's conversation no longer change the coordinator's mode, commands or title, and the terminal-only `Run /swarm board` hint is removed from replies.
+
+## [1.114.1] - 2026-11-21
+
+### Fixed
+
+- Assistant markdown images: an inline code span between an image's alt text and its destination (``![a]`code`(x.png)``) is no longer read as an image. Code is now replaced by whitespace instead of being removed, so the text on both sides is not joined.
+- Antigravity: Recent Sessions now report the worktree branch of a worktree session even when `agy` recorded the main checkout as the session directory.
+
+## [1.114.0] - 2026-11-21
+
+### Changed
+
+- Performance mode now keeps thinking for clients that enable it: `thinking` blocks stay in assistant messages and history, and `thinking_delta` streams are delivered through the normal batched delta queue instead of being dropped.
+- Performance mode now keeps assistant images: `ImageGeneration` tool calls are preserved alongside their results, and assistant messages that carry only markdown-embedded `images` are delivered with empty content instead of being removed. Other tool inputs, tool output bodies, incidental tool images and tool summaries are still stripped.
+
+## [1.113.2] - 2026-11-21
+
+### Fixed
+
+- Antigravity: normalize Windows file-URI pathname `cwd` values (e.g. `/D:/%E9%A1%B9%E7%9B%AE/demo` and `file://` URIs) returned by `agy acp` `session/list` into native Windows paths so Recent Sessions display, project-scoped filtering, and `resume_session` work properly on Windows (#358).
+
+## [1.113.1] - 2026-11-20
+
+### Fixed
+
+- Antigravity (preview): "Allow for session" now generalizes safe single shell commands by binary and subcommand prefix (matching `agy` CLI behavior while keeping compound shell syntax, wrappers, and destructive commands exact-match) and persists session grants across `session/load` resumes.
+- Antigravity (preview): flush buffered assistant thinking/text and wait for replay/async message drains before recording a new `user_input`, preventing prior agent output from appearing below newly sent messages.
+
+## [1.113.0] - 2026-11-20
+
+### Added
+
+- Opt-in `agent_activity` server message (and snapshot delivery on open/resync) carrying ephemeral mid-turn progress across Claude and Codex sessions: streaming tool JSON preparation hints (`content_block_start` / `input_json_delta`), tool execution elapsed seconds (`tool_progress`), classifier `task_summary` phrases, foreground/background subagent progress summaries (`agentProgressSummaries: true` / `system/task_progress`), redacted thinking token estimates (`system/thinking_tokens`), and Codex `item/mcpToolCall/progress` updates.
+- Opt-in `session_recap` server message and `past_history` `recap` entries surfacing Claude Code's Session Recap (`away_summary` in `.jsonl` transcripts and live frames, plus `/recap` command output).
+
+### Changed
+
+- Claude sessions request summarized thinking display (`--thinking-display=summarized`, and `{ type: "adaptive", display: "summarized" }` on Opus 4.7+) so adaptive thinking streams live `thinking_delta` progress instead of silent omitted blocks.
+- Codex sessions emit `assistant(tool_use)` immediately on `item/started` for `mcpToolCall` and `webSearch` items instead of waiting until `item/completed`.
+
+### Fixed
+
+- Claude parallel tool calls now emit all `tool_result` blocks from a multi-result `user` message instead of dropping results after the first.
+- Codex reasoning items no longer duplicate already-streamed `thinking_delta` text on `item/completed`, properly separate multi-part summaries (`summaryPartAdded`), and support string arrays in `item.summary`.
+
+## [1.112.0] - 2026-11-20
+
+### Added
+
+- Antigravity (preview): image generation through the `image-generator` subagent (Nano Banana) is surfaced as an `ImageGeneration` tool call, tracked as a background agent while running, and linked to the generated image card and gallery once the file is written.
+- Antigravity (preview): context compaction (`/compact` and automatic compaction detected from context usage drops) emits `context_compaction` boundaries and replays them when a conversation is resumed.
+- Antigravity (preview): full conversation transcripts (`get_session_transcript` / "View earlier messages") from the untrimmed session transcript or the stored Antigravity brain log on disk.
+- Antigravity (preview): recent session pinning, session link resolution (`resolve_session_link`), project/filter matching, and base64 image blocks in tool results.
+
+### Changed
+
+- Antigravity (preview): conversations remember their approval mode (including Bypass and the mode before Plan) across restarts, report context usage as soon as an idle session loads, and group worktree conversations under their main repository (falling back to the main repository path if the worktree was deleted).
+
+### Fixed
+
+- Antigravity (preview): large file edits compute minimal unified diffs in linear time instead of replacing the whole file past 2,000 lines, and plan reviews include the `ExitPlanMode` tool block so the plan card renders even without assistant prose.
+- Antigravity (preview): `session/load` populates history quietly before `session_created` instead of broadcasting every replayed message live, and trailing notifications before the first prompt no longer put a resumed session into a stuck running state.
+
+## [1.111.0] - 2026-11-20
+
+### Added
+
+- Antigravity (preview): timers and commands a turn leaves running are reported as background tasks, like those of Claude and Codex sessions.
+- Antigravity (preview): MCP tools are shown under their server and tool name instead of as a shell command, and "Always allow" covers the tool for the session whatever its arguments.
+
+### Changed
+
+- Antigravity (preview): the completion notification waits while the agent is expected to carry on by itself, and is sent once for the work instead of once per pause. That is while a timer is set, or for five minutes after a turn that left a command running.
+
+### Fixed
+
+- Antigravity (preview): a session no longer looks finished while the agent works. When a timer or a finished background command wakes the agent after its turn ended, the session runs again, returns to running after an approval, and reports the end of that turn.
+- Antigravity (preview): a timer that fires after its turn ended is no longer shown as a second tool call.
+
+## [1.110.0] - 2026-11-19
+
+### Added
+
+- Antigravity (preview) sessions now cover most of what Claude and Codex sessions do:
+  - Question forms: `ask_question` reaches the app as a form to answer.
+  - Plan review: a plan written in plan mode is offered for approval; approving returns to the earlier mode and proceeds.
+  - Model family and thinking level, chosen before the session starts or while it runs. The app can read the models, levels, modes and plan of the account without starting a conversation.
+  - New sessions start in Auto where the account has it, as the `agy` CLI does.
+  - "Always allow" for the same command or for file edits, kept by the Bridge for the session, and a Bypass mode in which the Bridge allows every request.
+  - Messages sent during a turn can be queued until it ends, or steered into it.
+  - Plan usage (5-hour and weekly) from `agy -p /usage`, read only when a client asks for usage and never with an API key.
+  - Context window usage, thinking tokens, duration and tool counts per turn.
+  - Extra directories, descriptions for slash commands, and familiar names for read, search and fetch tools.
+  - Conversations can be renamed, and resume on the model they last used.
+
+### Changed
+
+- Antigravity conversations join searched and project-path listings of recent sessions.
+
+### Fixed
+
+- A missing project folder is reported as such instead of as a missing Antigravity CLI.
+- The question notification no longer says "Claude" for other agents.
+
+## [1.109.0] - 2026-11-19
+
+### Added
+
+- Preview: Google Antigravity sessions through the Antigravity CLI (`agy acp`). When `agy` is installed on the Bridge machine, the app offers an Antigravity tab: start and resume conversations, approve file edits and commands, switch model and mode, attach images, and find Antigravity conversations in the recent list. Sessions use the Google login stored by `agy`, or a Gemini API key when `CCPOCKET_ANTIGRAVITY_API_KEY` is set; the Bridge never sends prompts of its own to Antigravity. Rewind, fork, message editing and usage display are not available for these sessions yet. See "Preview: Antigravity" in the README for setup, authentication and limits.
+- `doctor` lists the Antigravity CLI when it is installed.
+- `setup` keeps `CCPOCKET_ANTIGRAVITY_API_KEY` in the launchd / systemd service when it is set.
+
+## [1.108.1] - 2026-11-18
+
+### Fixed
+
+- Claude sessions now start with the Claude Code system prompt (the SDK's `claude_code` preset), so they follow the same instructions as the `claude` CLI. Until now they ran with an empty system prompt. Sessions use a few thousand more input tokens as a result, and a session started on an older Bridge may keep its previous prompt until it is compacted. ([#355](https://github.com/K9i-0/ccpocket/issues/355), reported by @hustneverland)
+
+## [1.108.0] - 2026-11-17
+
+### Removed
+
+- mDNS advertisement (`_ccpocket._tcp`). The app no longer discovers Bridges over mDNS, and advertising was already off on macOS. Connect with the QR code, a saved machine, a manual URL, or Tailscale. `--no-mdns` is still accepted and ignored, so existing commands and service definitions keep working; `BRIDGE_DISABLE_MDNS` no longer has any effect. The `bonjour-service` dependency is gone.
+
+### Changed
+
+- Updated `@anthropic-ai/claude-agent-sdk` to 0.3.325.
+- Updated `ws` to 8.23.0, which fixes a memory exhaustion issue where a peer flooding Ping frames could make the Bridge run out of memory.
+
+## [1.107.5] - 2026-11-17
+
+### Fixed
+
+- Session history is no longer empty when `sessions-index.json` still points at a transcript path that no longer exists (for example after the project moved). The Bridge now falls back to finding the transcript where it lives now. ([#345](https://github.com/K9i-0/ccpocket/pull/345) by @KuljeetSinghXDA)
+- Image paths in tool output are extracted as printed: a relative path such as `src/assets/logo.png` is no longer turned into `/assets/logo.png`, a Windows drive prefix (`C:/...`) stays attached, and directory names with non-ASCII letters no longer split the path. ([#346](https://github.com/K9i-0/ccpocket/pull/346) by @KuljeetSinghXDA)
+- Two quick project switches can no longer leave an older recent-projects list on disk; saves of `project-history.json` now run one at a time. ([#347](https://github.com/K9i-0/ccpocket/pull/347) by @KuljeetSinghXDA)
+
+## [1.107.4] - 2026-11-17
+
+### Fixed
+
+- The worktree list no longer includes worktrees from a sibling directory that only shares the `<project>-worktrees` prefix (for example `<project>-worktrees-legacy/`). ([#342](https://github.com/K9i-0/ccpocket/pull/342) by @KuljeetSinghXDA)
+- A 1.0 prompt history import that contains no usable prompt (an empty list or blank text only) now leaves the Bridge history and its revision unchanged instead of erasing it. ([#343](https://github.com/K9i-0/ccpocket/pull/343) by @KuljeetSinghXDA)
+- A prompt that was deleted and then restored or used again on another device is no longer kept deleted when that device's newer copy is merged through `sync_prompt_history`. Older copies and copies without a timestamp still keep the delete. ([#344](https://github.com/K9i-0/ccpocket/pull/344) by @KuljeetSinghXDA)
+
+## [1.107.3] - 2026-11-16
+
+### Fixed
+
+- Claude sessions now start on hosts that use Google Cloud Vertex AI (`CLAUDE_CODE_USE_VERTEX=1` in the environment or in the Claude Code user settings) without an Anthropic API key, the same way Amazon Bedrock hosts do. `ccpocket-bridge doctor` reports Vertex AI mode instead of checking the Anthropic login. ([#340](https://github.com/K9i-0/ccpocket/pull/340) by @KuljeetSinghXDA)
+- Markdown images whose alt text contains brackets (`![a [b] c](...)`) or whose path contains balanced or escaped parentheses (`Screenshot(1).png`) are now attached instead of being dropped. Windows paths keep their backslashes. ([#339](https://github.com/K9i-0/ccpocket/pull/339) by @KuljeetSinghXDA)
+- A Git remote that spells out the scheme's default port (for example `ssh://git@github.com:22/owner/repo.git`) now matches the same repository written without the port, so the session is attached to its project. Non-default ports still count as a different host. ([#341](https://github.com/K9i-0/ccpocket/pull/341) by @KuljeetSinghXDA)
+
+## [1.107.2] - 2026-11-16
+
+### Fixed
+
+- Auto-rename now uses the session name when the model wraps its answer in a Markdown code fence on separate lines (` ``` `, ` ```text `, or `~~~`), instead of keeping the old title. A name wrapped in a one-line fence keeps its first word. ([#336](https://github.com/K9i-0/ccpocket/pull/336) by @KuljeetSinghXDA)
+- On Windows, the allowed root directory itself is accepted when its letter casing differs from the configured path (for example `c:\users\...` vs `C:\Users\...`, or UNC share names). POSIX paths remain case-sensitive. ([#337](https://github.com/K9i-0/ccpocket/pull/337) by @KuljeetSinghXDA)
+- The branch list no longer includes a `(HEAD detached at ...)` entry when HEAD is detached, so it can no longer be selected as a branch to check out. ([#338](https://github.com/K9i-0/ccpocket/pull/338) by @KuljeetSinghXDA)
+
+## [1.107.1] - 2026-11-16
+
+### Fixed
+
+- Clearing a Claude session name no longer brings back an older name. A cleared title in the transcript is no longer replaced by an earlier title near the end of a large transcript or by a stale `sessions-index.json` name. ([#335](https://github.com/K9i-0/ccpocket/pull/335) by @KuljeetSinghXDA)
+- Windows drive paths (`C:\...`) and UNC paths (`\\server\share\...`) are now kept in the project history instead of being silently dropped. Removing a worktree path also removes its parent project entry, matching how it was added. ([#333](https://github.com/K9i-0/ccpocket/pull/333) by @KuljeetSinghXDA)
+- A value-taking CLI option followed directly by a known flag (for example `ccpocket-bridge --port --help`) no longer treats that flag as its value. Values that start with a hyphen, such as API keys, are still accepted. Text previews with a negative line limit now return empty content instead of the full text. ([#334](https://github.com/K9i-0/ccpocket/pull/334) by @KuljeetSinghXDA)
+
+## [1.107.0] - 2026-11-16
+
+### Added
+
+- `github_list` and `github_item` requests list a project's open Issues and pull requests and fetch one item's body and latest comments, for the app's new Issues / PRs screen. The Bridge runs the GitHub CLI (`gh`) on its host, read-only, for the project's `github.com` `origin` remote. Errors are reported as `gh_missing`, `gh_unauthenticated`, `not_github`, or `failed`.
+- `ccpocket-bridge doctor` checks whether the GitHub CLI is installed and signed in. This check is optional and only needed for the Issues / PRs screen.
+
+## [1.106.4] - 2026-11-15
+
+### Fixed
+
+- On Windows, automatic session naming for Codex failed with `spawn codex ENOENT` when Codex was installed globally with npm (only the `codex.cmd` shim is on PATH), leaving sessions unnamed. Auto-rename now uses a native `codex.exe` found on PATH, or runs the npm package's `bin/codex.js` with the current Node runtime. Arguments are passed without a shell. ([#332](https://github.com/K9i-0/ccpocket/pull/332) by @hustneverland)
+
+## [1.106.3] - 2026-11-15
+
+### Changed
+
+- Updated `undici` to 8.12.4, which fixes six security issues in its redirect, cache, and `fetch()` integrity handling (one rated high: CVE-2026-116592).
+- Updated `@anthropic-ai/claude-agent-sdk` to 0.3.319 (parity with Claude Code v2.1.319).
+
+## [1.106.2] - 2026-11-13
+
+### Fixed
+
+- On Windows, the project path of Claude sessions in `recent_sessions` kept its JSON escapes (`C:\\Users\\dev\\demo` instead of `C:\Users\dev\demo`). Resuming such a session left a "Restoring" card that never cleared and replayed the resume after every reconnect, creating duplicate sessions. The path is now decoded, which also makes `.claude\worktrees\<name>` sessions group under their repository on Windows. ([#326](https://github.com/K9i-0/ccpocket/issues/326), [#327](https://github.com/K9i-0/ccpocket/pull/327) by @hustneverland)
+
+## [1.106.1] - 2026-11-12
+
+### Fixed
+
+- When `resume_session` is rejected because the project (or an extra directory) is outside `BRIDGE_ALLOWED_DIRS`, or because the same session is already being restored with different settings, the `error` message now carries `sessionId` and `requestId` like the other resume failures, so the app can show it for the tap that caused it. ([#324](https://github.com/K9i-0/ccpocket/issues/324))
+- A `BRIDGE_ALLOWED_DIRS` or `BRIDGE_READONLY_DIRS` entry that contains `;` logs a warning at startup. Paths are separated by commas; a semicolon-separated list was silently treated as one path that matched nothing.
+
+## [1.106.0] - 2026-11-11
+
+### Added
+
+- Local images that the assistant shows with Markdown image syntax (`![label](path)`) in its reply are attached to the `assistant` message as an optional `images` list, both live and when history is restored, for Claude and Codex. Only files inside `BRIDGE_ALLOWED_DIRS` or `BRIDGE_READONLY_DIRS` are attached (up to 12 per message). Older apps ignore the field.
+- `BRIDGE_READONLY_DIRS`: a comma-separated list of extra directories whose files can be previewed, downloaded, and revealed in Finder from the app (for example `/tmp,/private/tmp` for agent screenshots). They cannot be used as projects, upload destinations, or Git targets. `setup` persists the setting.
+
+## [1.105.0] - 2026-11-11
+
+### Added
+
+- `/usage` includes model-scoped weekly limits (for example Fable on Max plans) as an optional `modelWindows` list on the Claude entry. Labels come from the server, and the field is omitted when the account has no such limit, so older apps ignore it.
+
+## [1.104.0] - 2026-11-09
+
+### Changed
+
+- **The Bridge now requires an API key by default.** If `BRIDGE_API_KEY` / `--api-key` is not set, the first start generates a key and stores it in `~/.ccpocket/bridge-api-key` (mode `0600`); later starts reuse it. Devices that connected without a key must pair again: scan the QR code shown when the Bridge starts in a terminal, or run `npx @ccpocket/bridge@1 qr` for a background service. CC Pocket 1.160.0 or later shows how to re-pair when the key is rejected. Pass `--insecure-no-auth` (or set `BRIDGE_INSECURE_NO_AUTH=1`) to keep running without authentication; `setup` persists it.
+- `/usage`, `/doctor`, gallery upload and gallery delete require `Authorization: Bearer <key>`. `/health` and `/version` stay public.
+- The connection block at startup and from `ccpocket-bridge qr` shows a QR code for each route (LAN, Tailscale, public URL) with a colored label and hint, side by side when the terminal is wide enough. Link-local `169.254.x.x` addresses are no longer listed.
+- Background services no longer write the token-bearing QR code to their log; they print how to run `ccpocket-bridge qr` instead. `setup` prints the same hint.
+- `ccpocket-bridge qr` also prints the API key, for the desktop apps that cannot scan QR codes.
+
+## [1.103.0] - 2026-11-07
+
+### Added
+
+- `ccpocket-bridge qr [--port <port>]` prints the pairing QR code of the Bridge running on this machine, so devices can be re-paired with a background (launchd/systemd) service. It reads a new local-only `/pairing` endpoint that requires a per-start secret in `~/.ccpocket/pairing-secret-<port>` (mode `0600`) and rejects non-loopback and browser requests.
+- `/health` reports `auth: "required"` or `"none"`, so clients can tell before connecting whether an API key is needed.
+- Starting without an API key prints a warning. A future 1.x release will require an API key by default; see `docs/bridge-auth-required.md`.
+
+### Changed
+
+- API key comparison is constant-time.
+- CORS allows the `Authorization` header, used by upcoming authenticated HTTP endpoints.
+
+## [1.102.0] - 2026-11-07
+
+### Added
+
+- Context compaction is reported as a `context_compaction` message for Claude (`compact_boundary`, with trigger, token counts and the compaction summary) and Codex (`contextCompaction` item), both live and in restored history. Clients opt in through `supportedServerMessages`; others receive neither the message nor the `compaction` history entries. Advertised as the `context_compaction_v1` protocol capability.
+- Codex sessions report a `compacting` status while the context is being compacted.
+- `get_session_transcript` returns the full provider transcript (Claude JSONL, Codex thread) in pages, so clients can show messages hidden by compaction or dropped from the live history window. `history` and `history_snapshot` carry `olderHistoryAvailable` when earlier messages exist outside the window.
+
+### Fixed
+
+- The compaction summary no longer includes Claude's resume instructions, and a finished Claude compaction no longer re-broadcasts a stale `compacting` status.
+
+## [1.101.0] - 2026-11-06
+
+### Changed
+
+- The completion push for a Claude session is held only while background agents (subagents, remote agents, workflows) are running, since their reports start a follow-up turn. Background shells and monitors, such as a dev server, no longer suppress the push.
+
+## [1.100.0] - 2026-11-06
+
+### Changed
+
+- Claude plan usage is read through a running Claude session when one exists (it works mid-turn), instead of starting a separate Claude Code process for every refresh. Without a session, or if the session does not answer within 5 seconds, Bridge falls back to the standalone query.
+- If a Claude usage refresh fails, Bridge keeps reporting the last successful windows with the error attached, for up to an hour and only while each window has not reset. Previously the usage card showed only the error.
+
+## [1.99.1] - 2026-11-05
+
+### Fixed
+
+- Claude's short notes between tool calls (narration) are delivered as assistant text, as in the Claude Code terminal. They were sent as thinking, so performance mode dropped them and restored history skipped them.
+
+## [1.99.0] - 2026-11-05
+
+### Added
+
+- Support Claude Code ultracode as a Claude session setting: turn it on at start, toggle it during a session with `set_claude_settings`, and restore it on resume. It stays on across effort and model changes, and Bridge reports it in `claude_settings`. Claude Code rejects it for models or accounts that cannot run dynamic workflows.
+
+## [1.98.0] - 2026-11-05
+
+### Changed
+
+- **Requires Node.js 22.19.0 or newer** (Node.js 20 is end-of-life). `npx @ccpocket/bridge@1` on an older Node.js keeps resolving to 1.97.0, the last release that supports it; upgrade Node.js to receive new releases. `ccpocket-bridge doctor` reports the new minimum.
+- Update undici to v8 and ws to 8.22.1.
+
+## [1.97.0] - 2026-11-03
+
+### Added
+
+- Filter recent sessions by project, date and pinned status, and search project names, branches and transcript content.
+- Defer queued Claude and Codex input until usage limits reset, preserving limit metadata when sessions reopen.
+
+### Changed
+
+- Speed up recent session filtering and content search with indexed lookups, cached Codex rollouts, a background thread snapshot and byte-based transcript scanning.
+
+### Fixed
+
+- List Codex threads split across rollout segments only once and exclude non-interactive Codex exec rollouts.
+- Search both indexed Claude transcript locations and allow content search to continue beyond the per-request file limit.
+- Keep the first recent session request responsive while the Codex thread snapshot loads.
+
+## [1.96.0] - 2026-11-02
+
+### Added
+
+- Edit a sent message and resend it with `edit_message` (Codex App style): the conversation is rewound in place before that message and the edited text is sent in the same session. Bridges advertise `message_edit_v1`.
+- Retract an unanswered prompt with `interrupt { retract: true }` (Claude Code's Esc-to-edit): when the agent has shown no output yet, the prompt is removed and returned as `input_retracted` so the app can put it back in the composer.
+- Notify clients with `conversation_rewound` when a conversation is rewound in place.
+
+### Changed
+
+- Rewind conversations in place, keeping the session and its id: Codex uses `thread/revert` (falling back to `thread/rollback`) and Claude restarts the same process with `resumeSessionAt`.
+
+### Fixed
+
+- Fork Codex conversations in a throwaway app-server so the fork no longer fails with "thread already has an active writer".
+- Interrupt a Codex turn that was stopped before its turn id arrived instead of letting it run.
+- Show only the current branch of rewound conversations: Codex rollout segments created by `thread/revert` are followed through `history_base`, and Claude history and UUID backfill skip turns abandoned by a rewind or edit.
+- Wait for a replaced Codex app-server to exit before resuming a rewound thread.
+
+## [1.95.0] - 2026-11-01
+
+### Added
+
+- Return pinned sessions with the first page of `list_recent_sessions` when the client sends `pinnedSessions`, so pinned sessions stay visible regardless of pagination.
+
+### Fixed
+
+- Report failures while handling a client message as an `error` instead of crashing the Bridge, including Git diffs for a deleted working directory and Codex resumes whose profile lookup fails.
+- Keep the Claude model, effort, fast mode and sandbox setting when approving with Clear & Accept, toggling sandbox mode, or rewinding a conversation.
+- List Git submodules (and nested repositories) as folders in file lists, so they can be opened from the file browser (#192).
+- Show Claude sessions renamed from ccpocket in the named-only session list.
+- Stop a missing Codex CLI from leaving app-server startup and pending requests waiting forever.
+- Decline a rejected Codex MCP form request instead of submitting it, and stop a finished Codex turn from being treated as still running.
+- Generate session names without blocking the Bridge, with a timeout.
+- Write the gallery index atomically so concurrent saves can no longer corrupt it.
+- Keep idle sessions with running background tasks from being evicted, and deny pending tool permission requests when a turn is interrupted or stopped.
+- Keep trailing whitespace when staging, unstaging or reverting individual hunks.
+- Create a real branch when a worktree name matches a tag or other non-branch ref.
+- Allow folders whose names start with `..` inside allowed directories, and include the `requestId` when a Project start is rejected for a disallowed root.
+
+## [1.94.0] - 2026-11-01
+
+### Added
+
+- Convert skill triggers in a new session's first prompt: `/name` for Codex and `$name` for Claude are rewritten to the provider's syntax, and Codex also receives the skills as structured inputs.
+- Warn in `doctor` when a Mac host will go to sleep while idle (and, on laptops, when the lid is closed), since the Bridge goes offline while the Mac sleeps.
+
+### Changed
+
+- Keep Claude sessions busy until background tasks settle, and send the completion push with the latest result once the session stays idle. Stopping a session between turns also stops its background tasks. Codex terminals and child agent threads that outlive their turn are tracked as background tasks.
+
+## [1.93.0] - 2026-10-31
+
+### Added
+
+- Report Claude background tasks (background shells, monitors and subagents) that keep running after a turn ends, as an opt-in `background_tasks` message and a `backgroundTaskCount` session summary field.
+- Support catalog-driven Codex service tiers with labels, descriptions and explicit extended-speed selection.
+
+### Changed
+
+- Update TypeScript to 7.0.2, Vitest to 5.0.5 and other minor and patch dependencies.
+
+## [1.92.0] - 2026-10-31
+
+### Added
+
+- Queue or steer Claude input sent mid-turn like Codex. Queued messages can be steered, edited or cancelled and are delivered once the turn becomes idle.
+- Change the Claude model, effort and fast mode during a session; the change applies from the next message and survives resume.
+- Fork a Claude session from an assistant message.
+
+### Fixed
+
+- Keep a Claude session idle after local command echoes, and drain queued input only after the idle state is published.
+- Keep fork and Claude settings state consistent.
+- Drop Claude content blocks clients cannot render, such as advisor and other server-side tool blocks.
+
+## [1.91.3] - 2026-10-31
+
+### Fixed
+
+- Republish the 1.91.2 fixes; the 1.91.2 release was not published because a test depended on a local environment variable.
+
+## [1.91.2] - 2026-10-31
+
+### Fixed
+
+- Report Claude result cost per turn. The SDK's `total_cost_usd` is a running total, so each turn re-counted earlier spend and the session total was inflated.
+- Keep a running Claude turn running when the CLI's per-turn `init` arrives, instead of briefly dropping to idle (input sent in that window could skip the queue).
+
+## [1.91.1] - 2026-10-31
+
+### Fixed
+
+- Stop showing Claude task notifications and `[Request interrupted by user]` markers as user messages in live and restored chat history.
+
+## [1.91.0] - 2026-10-31
+
+### Added
+
+- Fetch Claude plan usage through the Agent SDK usage API.
+- Send Claude model display options (name and description) matching the Claude Code CLI, with alias-based fallbacks.
+
+### Changed
+
+- Update `@anthropic-ai/claude-agent-sdk` to 0.3.316.
+
+### Fixed
+
+- Keep Claude subagent frames out of the main conversation. Background agents no longer mark an idle session as running, so new messages are delivered instead of interrupting the agents and getting stuck, and subagent prompts, narration and interrupt markers no longer appear as main messages.
 
 ## [1.90.0] - 2026-10-20
 

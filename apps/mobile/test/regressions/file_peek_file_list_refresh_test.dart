@@ -6,6 +6,7 @@ import 'package:ccpocket/features/codex_session/codex_session_screen.dart';
 import 'package:ccpocket/features/chat_session/widgets/session_mode_bar.dart';
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/providers/bridge_cubits.dart';
 import 'package:ccpocket/services/bridge_service.dart';
@@ -13,7 +14,7 @@ import 'package:ccpocket/services/database_service.dart';
 import 'package:ccpocket/services/draft_service.dart';
 import 'package:ccpocket/services/prompt_history_service.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,7 +70,7 @@ class _RecordingBridgeService extends BridgeService {
   void send(ClientMessage message) => sentMessages.add(message);
 
   @override
-  void interrupt(String sessionId) {}
+  void interrupt(String sessionId, {bool retract = false}) {}
 
   @override
   void requestSessionList() {}
@@ -103,7 +104,7 @@ Future<Widget> _wrap(Widget child, _RecordingBridgeService bridge) async {
   final prefs = await SharedPreferences.getInstance();
 
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -328,7 +329,7 @@ void main() {
         ),
         sessionId: 'claude-session',
       );
-      await tester.pump();
+      await tester.pump(Duration.zero);
 
       expect(
         find.byKey(const ValueKey('appbar_explore_button')),
@@ -358,7 +359,7 @@ void main() {
           const StatusMessage(status: ProcessStatus.idle),
           sessionId: 'claude-session',
         );
-        await tester.pump();
+        await tester.pump(Duration.zero);
         await tester.enterText(
           find.byKey(const ValueKey('message_input')),
           'draft survives context hydration',
@@ -391,7 +392,7 @@ void main() {
           ),
           sessionId: 'claude-session',
         );
-        await tester.pump();
+        await tester.pump(Duration.zero);
 
         expect(find.byType(SessionModeBar), findsOneWidget);
         expect(
@@ -408,7 +409,7 @@ void main() {
         );
         expect(input.controller?.text, 'draft survives context hydration');
 
-        await tester.tap(find.text('main.dart'));
+        await tester.tap(find.text('main.dart', findRichText: true));
         await tester.pump();
 
         // Unknown paths are resolved by filesystem type before previewing.
@@ -465,7 +466,7 @@ void main() {
         ),
         sessionId: 'codex-session',
       );
-      await tester.pump();
+      await tester.pump(Duration.zero);
 
       expect(
         find.byKey(const ValueKey('appbar_explore_button')),
@@ -572,7 +573,7 @@ void main() {
         ),
         sessionId: 'codex-session',
       );
-      await tester.pump();
+      await tester.pump(Duration.zero);
 
       expect(
         find.byKey(const ValueKey('appbar_copy_codex_join_button')),
@@ -583,7 +584,7 @@ void main() {
         const UserInputMessage(text: 'hello'),
         sessionId: 'codex-session',
       );
-      await tester.pump();
+      await tester.pump(Duration.zero);
 
       expect(
         find.byKey(const ValueKey('appbar_copy_codex_join_button')),

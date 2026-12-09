@@ -681,11 +681,15 @@ void main() {
       expect(json['protocolVersion'], 1);
       expect(json['minimumProtocolVersion'], 1);
       expect(json['supportedServerMessages'], [
+        'agent_activity',
+        'background_tasks',
+        'context_compaction',
         'conversation_queue',
         'goal_state',
         'codex_recovery_state',
         'guardian_approval',
         'history_delta',
+        'pins',
         'history_snapshot',
         'git_status_result',
         'prompt_history_status',
@@ -693,6 +697,12 @@ void main() {
         'push_registration_result',
         'session_context',
         'session_activity',
+        'session_recap',
+        'shared_state',
+        'shared_state_changed',
+        'shared_state_seeded',
+        'terminal_output',
+        'terminal_exit',
       ]);
     });
 
@@ -871,6 +881,46 @@ void main() {
       expect(session.codexNetworkAccessEnabled, false);
       expect(session.codexWebSearchMode, 'cached');
       expect(session.codexAdditionalWritableRoots, ['/tmp/shared']);
+    });
+
+    test('SessionListMessage parses Claude model display options', () {
+      final msg = ServerMessage.fromJson({
+        'type': 'session_list',
+        'sessions': const [],
+        'claudeModels': ['default', 'claude-fable-5-1[1m]'],
+        'claudeModelOptions': [
+          {
+            'value': 'default',
+            'displayName': 'Default (recommended)',
+            'description': 'Use the default model (currently Opus 5.5)',
+          },
+          {'value': 'claude-fable-5-1[1m]', 'displayName': 'Fable'},
+          {'displayName': 'missing value'},
+        ],
+      }) as SessionListMessage;
+
+      expect(msg.claudeModelOptions.map((o) => o.value), [
+        'default',
+        'claude-fable-5-1[1m]',
+      ]);
+      expect(msg.claudeModelOptions.first.label, 'Default');
+      expect(
+        msg.claudeModelOptions.first.description,
+        'Use the default model (currently Opus 5.5)',
+      );
+      expect(msg.claudeModelOptions.last.label, 'Fable');
+      expect(msg.claudeModelOptions.last.description, isNull);
+    });
+
+    test('SessionListMessage synthesizes Claude options for old Bridges', () {
+      final msg = ServerMessage.fromJson({
+        'type': 'session_list',
+        'sessions': const [],
+        'claudeModels': ['sonnet', 'haiku'],
+      }) as SessionListMessage;
+
+      expect(msg.claudeModelOptions.map((o) => o.label), ['sonnet', 'haiku']);
+      expect(msg.claudeModelOptions.every((o) => o.description == null), true);
     });
 
     test('SessionListMessage parses model metadata', () {

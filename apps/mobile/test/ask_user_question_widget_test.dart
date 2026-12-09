@@ -1,15 +1,16 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/widgets/bubbles/ask_user_question_widget.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -443,6 +444,131 @@ void main() {
 
       expect(find.text('Size?'), findsOneWidget);
       expect(find.text('Color?'), findsNothing);
+    });
+
+    testWidgets('multi-select page in multi-question advances with Next', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          AskUserQuestionWidget(
+            toolUseId: 'test-multi-next',
+            input: {
+              'questions': [
+                {
+                  'question': 'Features?',
+                  'header': 'Scope',
+                  'options': [
+                    {'label': 'Fork', 'description': ''},
+                    {'label': 'Fast mode', 'description': ''},
+                  ],
+                  'multiSelect': true,
+                },
+                {
+                  'question': 'Size?',
+                  'header': 'Size',
+                  'options': [
+                    {'label': 'Small', 'description': ''},
+                    {'label': 'Large', 'description': ''},
+                  ],
+                  'multiSelect': false,
+                },
+              ],
+            },
+            onAnswer: (_, _) {},
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      FilledButton nextButton() => tester.widget<FilledButton>(
+        find.byKey(const ValueKey('ask_multi_next_button_0')),
+      );
+      expect(nextButton().onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('ask_option_0_Fork')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ask_option_0_Fast mode')));
+      await tester.pumpAndSettle();
+      expect(nextButton().onPressed, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('ask_multi_next_button_0')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Size?'), findsOneWidget);
+      expect(find.text('Features?'), findsNothing);
+    });
+
+    testWidgets('secret answers stay masked during entry and review', (
+      tester,
+    ) async {
+      const secretAnswer = 'top-secret-value';
+      String? submittedResult;
+
+      await tester.pumpWidget(
+        _wrap(
+          AskUserQuestionWidget(
+            toolUseId: 'test-secret',
+            input: {
+              'questions': [
+                {
+                  'id': 'credential',
+                  'question': 'Access token?',
+                  'isSecret': true,
+                  'options': [],
+                },
+                {
+                  'id': 'confirmation',
+                  'question': 'Save this token?',
+                  'options': [
+                    {'label': 'Yes', 'description': ''},
+                  ],
+                  'multiSelect': false,
+                },
+                {
+                  'id': 'optional_token',
+                  'question': 'Optional token note?',
+                  'required': false,
+                  'isSecret': true,
+                  'options': [],
+                },
+              ],
+            },
+            onAnswer: (_, result) => submittedResult = result,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Other answer...'));
+      await tester.pumpAndSettle();
+      final secretField = find.byKey(const ValueKey('ask_custom_text_input'));
+      expect(tester.widget<TextField>(secretField).obscureText, isTrue);
+      await tester.enterText(secretField, secretAnswer);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('ask_option_1_Yes')));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const ValueKey('ask_question_2_scroll_view')),
+        const Offset(-600, 0),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hidden for privacy'), findsOneWidget);
+      expect(find.text('-'), findsOneWidget);
+      expect(find.text(secretAnswer), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('ask_submit_summary_button')));
+      await tester.pumpAndSettle();
+
+      final result = jsonDecode(submittedResult!) as Map<String, dynamic>;
+      final answers = result['answers'] as Map<String, dynamic>;
+      expect(answers['credential'], secretAnswer);
+      expect(answers['confirmation'], 'Yes');
+      expect(answers.containsKey('optional_token'), isFalse);
     });
 
     testWidgets('long summary stays scrollable inside a bounded parent', (

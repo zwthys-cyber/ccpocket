@@ -8,6 +8,7 @@ import {
 } from "./codex-app-server-config.js";
 import { parseBridgePort } from "./bridge-port.js";
 import { BRIDGE_STABLE_PACKAGE_SPEC } from "./distribution.js";
+import { activeBrandEnvName, readBrandEnv } from "./env.js";
 
 const SERVICE_NAME = "ccpocket-bridge";
 
@@ -54,7 +55,7 @@ interface SetupOptions {
   host?: string;
   apiKey?: string;
   publicWsUrl?: string;
-  disableMdns?: boolean;
+  insecureNoAuth?: boolean;
   codexAppServerMode?: string;
   codexSharedAppServerUrl?: string;
   /** @deprecated Use codexSharedAppServerUrl. */
@@ -100,7 +101,8 @@ export function setupSystemd(opts: SetupOptions): void {
   const allowedDirs = process.env.BRIDGE_ALLOWED_DIRS ?? "";
   const publicWsUrl =
     opts.publicWsUrl ?? process.env.BRIDGE_PUBLIC_WS_URL ?? "";
-  const disableMdns = opts.disableMdns || process.env.BRIDGE_DISABLE_MDNS;
+  const insecureNoAuth =
+    opts.insecureNoAuth || process.env.BRIDGE_INSECURE_NO_AUTH === "1";
   const allowClaudeOAuth = process.env.BRIDGE_ALLOW_CLAUDE_OAUTH === "1";
   const codexAssistModel = process.env.BRIDGE_CODEX_ASSIST_MODEL?.trim() ?? "";
   const codexAssistReasoningEffort =
@@ -154,17 +156,28 @@ Environment=BRIDGE_HOST=${host}`;
   if (allowedDirs) {
     envLines += `\nEnvironment=BRIDGE_ALLOWED_DIRS=${allowedDirs}`;
   }
+  const readOnlyDirs = process.env.BRIDGE_READONLY_DIRS?.trim() ?? "";
+  if (readOnlyDirs) {
+    envLines += `\nEnvironment=BRIDGE_READONLY_DIRS=${readOnlyDirs}`;
+  }
   if (process.env.BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS === "1") {
     envLines += "\nEnvironment=BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS=1";
   }
   if (publicWsUrl) {
     envLines += `\nEnvironment=BRIDGE_PUBLIC_WS_URL=${publicWsUrl}`;
   }
-  if (disableMdns) {
-    envLines += "\nEnvironment=BRIDGE_DISABLE_MDNS=1";
+  if (insecureNoAuth) {
+    envLines += "\nEnvironment=BRIDGE_INSECURE_NO_AUTH=1";
   }
   if (allowClaudeOAuth) {
     envLines += "\nEnvironment=BRIDGE_ALLOW_CLAUDE_OAUTH=1";
+  }
+  // Optional Gemini API key for Antigravity sessions; without it they use
+  // the Google login from `agy`.
+  const antigravityApiKeyEnv = activeBrandEnvName("ANTIGRAVITY_API_KEY");
+  const antigravityApiKey = readBrandEnv("ANTIGRAVITY_API_KEY")?.trim() ?? "";
+  if (antigravityApiKeyEnv && antigravityApiKey) {
+    envLines += `\nEnvironment=${antigravityApiKeyEnv}=${antigravityApiKey}`;
   }
   if (codexAssistModel) {
     envLines += `\nEnvironment=BRIDGE_CODEX_ASSIST_MODEL=${codexAssistModel}`;
@@ -184,7 +197,7 @@ Environment=BRIDGE_HOST=${host}`;
   // service follow stable shims/current symlinks instead of pinning one NVM
   // version forever, while still falling back to the npx path found at setup.
   const unit = `[Unit]
-Description=CC Pocket Bridge Server
+Description=Sozoro Bridge Server
 After=network.target
 
 [Service]
@@ -215,6 +228,11 @@ WantedBy=default.target
   try {
     execSync(`systemctl --user restart "${SERVICE_NAME}"`);
     console.log(`==> Bridge Server started on port ${port}`);
+    if (!insecureNoAuth) {
+      console.log(
+        `==> To pair a device, run: npx --yes @ccpocket/bridge@1 qr${port === 8765 ? "" : ` --port ${port}`}`,
+      );
+    }
     if (codexAppServerMode && codexAppServerUrl) {
       console.log(
         `    Codex remote: codex resume --all --remote ${codexAppServerUrl}`,

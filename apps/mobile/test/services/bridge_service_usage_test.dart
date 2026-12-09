@@ -9,6 +9,48 @@ import 'package:ccpocket/models/protocol_version.dart';
 import 'package:ccpocket/services/bridge_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
+
+class _GatedSharedPreferencesStore extends InMemorySharedPreferencesStore {
+  _GatedSharedPreferencesStore() : super.empty();
+
+  final blockedWriteStarted = Completer<void>();
+  final releaseBlockedWrite = Completer<void>();
+  bool Function()? shouldBlockWrite;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final isTargetInputWrite =
+        value is List<String> &&
+        value.any((entry) => entry.contains('cm-history-race'));
+    if (valueType == 'StringList' &&
+        key == 'flutter.bridge_offline_pending_messages_v1' &&
+        isTargetInputWrite &&
+        !blockedWriteStarted.isCompleted &&
+        (shouldBlockWrite?.call() ?? false)) {
+      blockedWriteStarted.complete();
+      await releaseBlockedWrite.future;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
+
+class _GatedReadSharedPreferencesStore extends InMemorySharedPreferencesStore {
+  _GatedReadSharedPreferencesStore(super.data) : super.withData();
+
+  final readStarted = Completer<void>();
+  final releaseRead = Completer<void>();
+
+  @override
+  Future<Map<String, Object>> getAllWithParameters(
+    GetAllParameters parameters,
+  ) async {
+    if (!readStarted.isCompleted) readStarted.complete();
+    await releaseRead.future;
+    return super.getAllWithParameters(parameters);
+  }
+}
 
 Map<String, dynamic> _galleryImageJson(
   String id, {
@@ -26,6 +68,7 @@ Map<String, dynamic> _galleryImageJson(
 };
 
 bool _automaticallyAnnounceLegacyProtocol = true;
+String _announcedBridgeInstanceId = 'bridge-test';
 
 /// Mirrors the production Bridge handshake for test servers that only care
 /// about the request or response under test. Protocol-specific tests can opt
@@ -37,7 +80,11 @@ class WebSocketTransformer
     return io.WebSocketTransformer().bind(stream).map((socket) {
       if (_automaticallyAnnounceLegacyProtocol) {
         socket.add(
-          jsonEncode({'type': 'session_list', 'sessions': <Object>[]}),
+          jsonEncode({
+            'type': 'session_list',
+            'sessions': <Object>[],
+            'bridgeInstanceId': _announcedBridgeInstanceId,
+          }),
         );
       }
       return socket;
@@ -52,6 +99,7 @@ void main() {
     setUp(() {
       SharedPreferences.setMockInitialValues({});
       _automaticallyAnnounceLegacyProtocol = true;
+      _announcedBridgeInstanceId = 'bridge-test';
     });
 
     test('auto-connect cancellation skips the saved Bridge URL', () async {
@@ -1868,6 +1916,61 @@ void main() {
       bridge.dispose();
     });
 
+    test(
+      'resolveSessionLink retries after the socket drops and reconnects',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var connectionCount = 0;
+
+        server.transform(WebSocketTransformer()).listen((socket) {
+          connectionCount++;
+          final socketNumber = connectionCount;
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] != 'resolve_session_link') return;
+            if (socketNumber == 1) {
+              // A socket that died while the app was suspended: the request
+              // is lost and the close is only noticed now.
+              socket.close();
+              return;
+            }
+            socket.add(
+              jsonEncode({
+                'type': 'session_link_resolution',
+                'requestId': json['requestId'],
+                'sourceSessionId': 'claude-uuid',
+                'status': 'live',
+                'bridgeSessionId': 'bridge-1',
+                'provider': 'claude',
+              }),
+            );
+          });
+        });
+
+        final bridge = BridgeService();
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        await bridge.connectionStatus.firstWhere(
+          (state) => state == BridgeConnectionState.connected,
+        );
+
+        final stopwatch = Stopwatch()..start();
+        final result = await bridge.resolveSessionLink(
+          'claude-uuid',
+          timeout: const Duration(seconds: 8),
+        );
+
+        expect(result.support, SessionLinkResolveSupport.resolved);
+        expect(result.resolution?.bridgeSessionId, 'bridge-1');
+        expect(connectionCount, 2);
+        // A notification tap does not wait out the reconnect backoff.
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+
+        bridge.disconnect();
+        await server.close(force: true);
+        bridge.dispose();
+      },
+    );
+
     test('stale reconnect does not interrupt an unresolved approval', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final requestReady = Completer<void>();
@@ -2120,10 +2223,7 @@ void main() {
         final results = await Future.wait([first, second]);
         expect(
           results.map((result) => result.support),
-          unorderedEquals([
-            SessionLinkResolveSupport.resolved,
-            SessionLinkResolveSupport.unavailable,
-          ]),
+          everyElement(SessionLinkResolveSupport.resolved),
         );
         expect(connectionCount, 2);
 
@@ -2563,6 +2663,90 @@ void main() {
       bridge.dispose();
     });
 
+    test(
+      'resolving a later prompt preserves the oldest session-list prompt',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final socketReady = Completer<WebSocket>();
+
+        server.transform(WebSocketTransformer()).listen((socket) {
+          socketReady.complete(socket);
+        });
+
+        final bridge = BridgeService();
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        final socket = await socketReady.future;
+        socket.add(
+          jsonEncode({
+            'type': 'session_list',
+            'sessions': [
+              {
+                'id': 's1',
+                'provider': 'codex',
+                'projectPath': '/tmp/project',
+                'status': 'waiting_approval',
+              },
+            ],
+          }),
+        );
+        await bridge.sessionList.firstWhere(
+          (sessions) => sessions.any((session) => session.id == 's1'),
+        );
+
+        final firstPromptReady = Completer<void>();
+        final subscription = bridge.sessionList.listen((sessions) {
+          if (sessions.any(
+            (session) => session.pendingPermission?.toolUseId == 'tool-1',
+          )) {
+            firstPromptReady.complete();
+          }
+        });
+        socket.add(
+          jsonEncode({
+            'type': 'permission_request',
+            'sessionId': 's1',
+            'toolUseId': 'tool-1',
+            'toolName': 'Bash',
+            'input': {'command': 'first'},
+          }),
+        );
+        await firstPromptReady.future.timeout(const Duration(seconds: 1));
+
+        final secondPromptResolved = bridge
+            .messagesForSession('s1')
+            .firstWhere(
+              (message) =>
+                  message is PermissionResolvedMessage &&
+                  message.toolUseId == 'tool-2',
+            );
+        socket.add(
+          jsonEncode({
+            'type': 'permission_request',
+            'sessionId': 's1',
+            'toolUseId': 'tool-2',
+            'toolName': 'Bash',
+            'input': {'command': 'second'},
+          }),
+        );
+        socket.add(
+          jsonEncode({
+            'type': 'permission_resolved',
+            'sessionId': 's1',
+            'toolUseId': 'tool-2',
+          }),
+        );
+        await secondPromptResolved.timeout(const Duration(seconds: 1));
+
+        expect(bridge.sessions.single.pendingPermission?.toolUseId, 'tool-1');
+
+        await subscription.cancel();
+        bridge.disconnect();
+        await socket.close();
+        await server.close(force: true);
+        bridge.dispose();
+      },
+    );
+
     test('conversation queue updates cached session queued input', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final socketReady = Completer<WebSocket>();
@@ -2865,12 +3049,88 @@ void main() {
         'text': 'retry after reconnect',
         'sessionId': 's1',
         'clientMessageId': 'cm-retry',
+        '_ccpocketOriginBridgeInstanceId': 'bridge-test',
       });
 
       bridge.disconnect();
       await server.close(force: true);
       bridge.dispose();
     });
+
+    test(
+      'socket replacement retries input without an acknowledgement',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final firstSocketReady = Completer<WebSocket>();
+        final secondSocketReady = Completer<WebSocket>();
+        final firstInputReady = Completer<void>();
+        final resentInputReady = Completer<Map<String, dynamic>>();
+        var connectionCount = 0;
+
+        server.transform(WebSocketTransformer()).listen((socket) {
+          connectionCount++;
+          final socketNumber = connectionCount;
+          if (socketNumber == 1) {
+            firstSocketReady.complete(socket);
+          } else if (socketNumber == 2) {
+            secondSocketReady.complete(socket);
+          }
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] != 'input' ||
+                json['clientMessageId'] != 'cm-reconnect-replace') {
+              return;
+            }
+            if (socketNumber == 1 && !firstInputReady.isCompleted) {
+              firstInputReady.complete();
+            } else if (socketNumber == 2 && !resentInputReady.isCompleted) {
+              resentInputReady.complete(json);
+            }
+          });
+        });
+
+        final bridge = BridgeService();
+        final url = 'ws://127.0.0.1:${server.port}';
+        bridge.connect(url);
+        final firstSocket = await firstSocketReady.future;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        await bridge.queueInput(
+          ClientMessage.input(
+            'keep this message',
+            sessionId: 's1',
+            clientMessageId: 'cm-reconnect-replace',
+          ),
+        );
+        await firstInputReady.future.timeout(const Duration(seconds: 1));
+
+        // Replacing the transport invalidates callbacks from the old socket.
+        // With no ACK, the input is retried on the replacement socket.
+        bridge.connect(url);
+        final secondSocket = await secondSocketReady.future.timeout(
+          const Duration(seconds: 1),
+        );
+        final resentInput = await resentInputReady.future.timeout(
+          const Duration(seconds: 1),
+        );
+        expect(resentInput['text'], 'keep this message');
+        expect(resentInput['sessionId'], 's1');
+        expect(resentInput['clientMessageId'], 'cm-reconnect-replace');
+        expect(
+          bridge.inputDeliveryWasAttempted(
+            sessionId: 's1',
+            clientMessageId: 'cm-reconnect-replace',
+          ),
+          isTrue,
+        );
+
+        bridge.disconnect();
+        await firstSocket.close();
+        await secondSocket.close();
+        await server.close(force: true);
+        bridge.dispose();
+      },
+    );
 
     test('acked in-flight input is not requeued when socket closes', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -2940,6 +3200,594 @@ void main() {
           'baseSeq': 4,
         });
 
+        bridge.dispose();
+      },
+    );
+
+    test('queueInput persists before accepting disconnected input', () async {
+      final bridge = BridgeService();
+      await bridge.queueInput(
+        ClientMessage.input(
+          'keep this while offline',
+          sessionId: 's1',
+          clientMessageId: 'cm-durable-offline',
+        ),
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      final queued = prefs.getStringList('bridge_offline_pending_messages_v1');
+      expect(queued, hasLength(1));
+      expect(jsonDecode(queued!.single), {
+        'type': 'input',
+        'text': 'keep this while offline',
+        'sessionId': 's1',
+        'clientMessageId': 'cm-durable-offline',
+      });
+
+      bridge.dispose();
+    });
+
+    test('retains queued input across BridgeService disposal', () async {
+      final originalBridge = BridgeService();
+      await originalBridge.queueInput(
+        ClientMessage.input(
+          'keep this for the next app launch',
+          sessionId: 's1',
+          clientMessageId: 'cm-survives-dispose',
+        ),
+      );
+      originalBridge.dispose();
+
+      final restoredBridge = BridgeService();
+      final pending = await restoredBridge.pendingInputMessagesForSession('s1');
+
+      expect(pending, hasLength(1));
+      expect(
+        jsonDecode(pending.single.toJson())['clientMessageId'],
+        'cm-survives-dispose',
+      );
+
+      restoredBridge.dispose();
+    });
+
+    test('retains queued input across an intentional disconnect', () async {
+      final bridge = BridgeService();
+      await bridge.queueInput(
+        ClientMessage.input(
+          'keep this for reconnect',
+          sessionId: 's1',
+          clientMessageId: 'cm-survives-disconnect',
+        ),
+      );
+
+      bridge.disconnect();
+
+      final prefs = await SharedPreferences.getInstance();
+      final queued = prefs.getStringList('bridge_offline_pending_messages_v1');
+      expect(queued, hasLength(1));
+      expect(
+        (jsonDecode(queued!.single) as Map<String, dynamic>)['clientMessageId'],
+        'cm-survives-disconnect',
+      );
+
+      bridge.dispose();
+    });
+
+    test('sends input queued while disconnected after reconnect', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final socketReady = Completer<WebSocket>();
+      final receivedInput = Completer<Map<String, dynamic>>();
+      server.transform(WebSocketTransformer()).listen((socket) {
+        socketReady.complete(socket);
+        socket.listen((event) {
+          final json = jsonDecode(event as String) as Map<String, dynamic>;
+          if (json['type'] == 'input' &&
+              json['clientMessageId'] == 'cm-offline-reconnect') {
+            receivedInput.complete(json);
+          }
+        });
+      });
+
+      final bridge = BridgeService();
+      await bridge.queueInput(
+        ClientMessage.input(
+          'send this after reconnect',
+          sessionId: 's1',
+          clientMessageId: 'cm-offline-reconnect',
+        ),
+      );
+      bridge.connect('ws://127.0.0.1:${server.port}');
+
+      final socket = await socketReady.future.timeout(
+        const Duration(seconds: 2),
+      );
+      final sent = await receivedInput.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(sent['text'], 'send this after reconnect');
+      expect(sent['clientMessageId'], 'cm-offline-reconnect');
+
+      bridge.disconnect();
+      await socket.close();
+      await server.close(force: true);
+      bridge.dispose();
+    });
+
+    test('legacy Bridge without identity delivers queued input', () async {
+      _automaticallyAnnounceLegacyProtocol = false;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final inputReceived = Completer<Map<String, dynamic>>();
+      server.transform(WebSocketTransformer()).listen((socket) {
+        socket.add(jsonEncode({'type': 'session_list', 'sessions': []}));
+        socket.listen((event) {
+          final json = jsonDecode(event as String) as Map<String, dynamic>;
+          if (json['type'] == 'input' && !inputReceived.isCompleted) {
+            inputReceived.complete(json);
+          }
+        });
+      });
+      final bridge = BridgeService();
+      addTearDown(() async {
+        bridge.dispose();
+        await server.close(force: true);
+      });
+      await bridge.queueInput(
+        ClientMessage.input(
+          'legacy input',
+          sessionId: 's1',
+          clientMessageId: 'cm-legacy-no-id',
+        ),
+      );
+      bridge.connect('ws://127.0.0.1:${server.port}');
+      final received = await inputReceived.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(received['clientMessageId'], 'cm-legacy-no-id');
+    });
+
+    test(
+      'input queued during reconnect stays with its original Bridge',
+      () async {
+        _automaticallyAnnounceLegacyProtocol = false;
+        final serverA = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final serverB = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final reconnectSocketReady = Completer<void>();
+        final inputReceivedByA = Completer<void>();
+        final inputsReceivedByB = <Map<String, dynamic>>[];
+        var connectionCount = 0;
+        serverA.transform(WebSocketTransformer()).listen((socket) {
+          connectionCount++;
+          if (connectionCount == 2) {
+            reconnectSocketReady.complete();
+          } else {
+            socket.add(
+              jsonEncode({
+                'type': 'session_list',
+                'sessions': [],
+                'bridgeInstanceId': 'bridge-a',
+              }),
+            );
+          }
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' && !inputReceivedByA.isCompleted) {
+              inputReceivedByA.complete();
+            }
+          });
+        });
+        serverB.transform(WebSocketTransformer()).listen((socket) {
+          socket.add(
+            jsonEncode({
+              'type': 'session_list',
+              'sessions': [],
+              'bridgeInstanceId': 'bridge-b',
+            }),
+          );
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input') inputsReceivedByB.add(json);
+          });
+        });
+        final bridge = BridgeService();
+        addTearDown(() async {
+          bridge.dispose();
+          await serverA.close(force: true);
+          await serverB.close(force: true);
+        });
+        Future<void> waitForIdentity(String identity) async {
+          await bridge.sessionList
+              .firstWhere((_) => bridge.promptHistoryBridgeId == identity)
+              .timeout(const Duration(seconds: 2));
+        }
+
+        final aIdentity = waitForIdentity('bridge-a');
+        final urlA = 'ws://127.0.0.1:${serverA.port}';
+        bridge.connect(urlA);
+        await aIdentity;
+        bridge.connect(urlA);
+        await reconnectSocketReady.future.timeout(const Duration(seconds: 2));
+        await bridge.queueInput(
+          ClientMessage.input(
+            'belongs to A',
+            sessionId: 's1',
+            clientMessageId: 'cm-reconnecting-a',
+          ),
+        );
+        final bIdentity = waitForIdentity('bridge-b');
+        bridge.connect('ws://127.0.0.1:${serverB.port}');
+        await bIdentity;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(inputsReceivedByB, isEmpty);
+        expect(
+          (await bridge.pendingInputMessagesForSession('s1'))
+              .single
+              .originBridgeInstanceId,
+          'bridge-a',
+        );
+        bridge.connect(urlA);
+        await inputReceivedByA.future.timeout(const Duration(seconds: 2));
+      },
+    );
+
+    test(
+      'identity arriving before outbox restore still flushes restored input',
+      () async {
+        final store = _GatedReadSharedPreferencesStore({
+          'flutter.bridge_offline_pending_messages_v1': <String>[
+            jsonEncode({
+              'type': 'input',
+              'text': 'restored before binding',
+              'sessionId': 's1',
+              'clientMessageId': 'cm-late-restore',
+            }),
+          ],
+        });
+        SharedPreferencesStorePlatform.instance = store;
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final inputReceived = Completer<Map<String, dynamic>>();
+        server.transform(WebSocketTransformer()).listen((socket) {
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' && !inputReceived.isCompleted) {
+              inputReceived.complete(json);
+            }
+          });
+        });
+        final bridge = BridgeService();
+        addTearDown(() async {
+          if (!store.releaseRead.isCompleted) store.releaseRead.complete();
+          bridge.dispose();
+          await server.close(force: true);
+        });
+        await store.readStarted.future.timeout(const Duration(seconds: 2));
+        final announced = bridge.sessionList.first.timeout(
+          const Duration(seconds: 2),
+        );
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        await announced;
+        expect(bridge.promptHistoryBridgeId, 'bridge-test');
+        store.releaseRead.complete();
+        final received = await inputReceived.future.timeout(
+          const Duration(seconds: 2),
+        );
+        expect(received['clientMessageId'], 'cm-late-restore');
+      },
+    );
+
+    test(
+      'canonical identity during send persistence does not strand input',
+      () async {
+        _automaticallyAnnounceLegacyProtocol = false;
+        final store = _GatedSharedPreferencesStore();
+        SharedPreferencesStorePlatform.instance = store;
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final socketReady = Completer<WebSocket>();
+        final inputReceived = Completer<Map<String, dynamic>>();
+        server.transform(WebSocketTransformer()).listen((socket) {
+          socketReady.complete(socket);
+          socket.add(jsonEncode({'type': 'session_list', 'sessions': []}));
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' && !inputReceived.isCompleted) {
+              inputReceived.complete(json);
+            }
+          });
+        });
+        final bridge = BridgeService();
+        store.shouldBlockWrite = () => bridge.inputDeliveryWasAttempted(
+          sessionId: 's1',
+          clientMessageId: 'cm-history-race',
+        );
+        addTearDown(() async {
+          if (!store.releaseBlockedWrite.isCompleted) {
+            store.releaseBlockedWrite.complete();
+          }
+          bridge.dispose();
+          await server.close(force: true);
+        });
+        final announced = bridge.sessionList.first;
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        final socket = await socketReady.future;
+        await announced;
+        await bridge.queueInput(
+          ClientMessage.input(
+            'identity upgrade input',
+            sessionId: 's1',
+            clientMessageId: 'cm-history-race',
+          ),
+        );
+        await store.blockedWriteStarted.future.timeout(
+          const Duration(seconds: 2),
+        );
+        final statusReceived = bridge.promptHistoryStatus.first;
+        socket.add(
+          jsonEncode({
+            'type': 'prompt_history_status',
+            'bridgeInstanceId': 'bridge-canonical',
+            'revision': 1,
+            'entryCount': 0,
+          }),
+        );
+        await statusReceived.timeout(const Duration(seconds: 2));
+        store.releaseBlockedWrite.complete();
+        final received = await inputReceived.future.timeout(
+          const Duration(seconds: 2),
+        );
+        expect(received['clientMessageId'], 'cm-history-race');
+      },
+    );
+
+    test(
+      'retries input only through a connection with its Bridge identity',
+      () async {
+        final serverA = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final serverB = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final serverAAgain = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final socketAReady = Completer<WebSocket>();
+        final socketBReady = Completer<WebSocket>();
+        final socketAAgainReady = Completer<WebSocket>();
+        final receivedByA = Completer<void>();
+        final receivedByB = Completer<void>();
+        final receivedByAAgain = Completer<void>();
+        final receivedInputs = <Map<String, dynamic>>[];
+
+        void listenForInput(
+          WebSocket socket,
+          Completer<WebSocket> ready,
+          Completer<void> received,
+        ) {
+          ready.complete(socket);
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' &&
+                json['clientMessageId'] == 'cm-bound-bridge') {
+              receivedInputs.add(json);
+              if (!received.isCompleted) received.complete();
+            }
+          });
+        }
+
+        serverA.transform(WebSocketTransformer()).listen((socket) {
+          listenForInput(socket, socketAReady, receivedByA);
+        });
+        serverB.transform(WebSocketTransformer()).listen((socket) {
+          listenForInput(socket, socketBReady, receivedByB);
+        });
+        serverAAgain.transform(WebSocketTransformer()).listen((socket) {
+          listenForInput(socket, socketAAgainReady, receivedByAAgain);
+        });
+
+        final bridge = BridgeService();
+        Future<void> waitForIdentity(BridgeService target, String id) async {
+          final deadline = DateTime.now().add(const Duration(seconds: 2));
+          while (target.promptHistoryBridgeId != id &&
+              DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(target.promptHistoryBridgeId, id);
+        }
+
+        _announcedBridgeInstanceId = 'bridge-a';
+        bridge.connect('ws://127.0.0.1:${serverA.port}');
+        await socketAReady.future.timeout(const Duration(seconds: 2));
+        await waitForIdentity(bridge, 'bridge-a');
+        await bridge.queueInput(
+          ClientMessage.input(
+            'keep this on its originating Bridge',
+            sessionId: 's1',
+            clientMessageId: 'cm-bound-bridge',
+          ),
+        );
+        await receivedByA.future.timeout(const Duration(seconds: 2));
+        expect(
+          receivedInputs.single.containsKey('_ccpocketOriginBridgeInstanceId'),
+          isFalse,
+        );
+
+        _announcedBridgeInstanceId = 'bridge-b';
+        bridge.connect('ws://127.0.0.1:${serverB.port}');
+        await socketBReady.future.timeout(const Duration(seconds: 2));
+        await waitForIdentity(bridge, 'bridge-b');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(receivedByB.isCompleted, isFalse);
+        expect(
+          (await bridge.pendingInputMessagesForSession('s1'))
+              .single
+              .originBridgeInstanceId,
+          'bridge-a',
+        );
+
+        final prefs = await SharedPreferences.getInstance();
+        final saved = jsonDecode(
+          prefs.getStringList('bridge_offline_pending_messages_v1')!.single,
+        ) as Map<String, dynamic>;
+        expect(saved['_ccpocketOriginBridgeInstanceId'], 'bridge-a');
+
+        bridge.dispose();
+        final restoredBridge = BridgeService();
+        _announcedBridgeInstanceId = 'bridge-a';
+        restoredBridge.connect('ws://127.0.0.1:${serverAAgain.port}');
+        await socketAAgainReady.future.timeout(const Duration(seconds: 2));
+        await waitForIdentity(restoredBridge, 'bridge-a');
+        await receivedByAAgain.future.timeout(const Duration(seconds: 2));
+
+        restoredBridge.disconnect();
+        await serverA.close(force: true);
+        await serverB.close(force: true);
+        await serverAAgain.close(force: true);
+        restoredBridge.dispose();
+      },
+    );
+
+    test(
+      'keeps sent input persisted until the Bridge acknowledges it',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final socketReady = Completer<WebSocket>();
+        final inputReceived = Completer<void>();
+        server.transform(WebSocketTransformer()).listen((socket) {
+          socketReady.complete(socket);
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' &&
+                json['clientMessageId'] == 'cm-durable-inflight' &&
+                !inputReceived.isCompleted) {
+              inputReceived.complete();
+            }
+          });
+        });
+
+        final bridge = BridgeService();
+        final acknowledged = bridge.messages.firstWhere(
+          (message) =>
+              message is InputAckMessage &&
+              message.clientMessageId == 'cm-durable-inflight',
+        );
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        final socket = await socketReady.future;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await bridge.queueInput(
+          ClientMessage.input(
+            'keep this until acknowledged',
+            sessionId: 's1',
+            clientMessageId: 'cm-durable-inflight',
+          ),
+        );
+        await inputReceived.future.timeout(const Duration(seconds: 2));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        final pendingInputs = await bridge.pendingInputMessagesForSession('s1');
+        expect(pendingInputs, hasLength(1));
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getStringList('bridge_offline_pending_messages_v1'),
+          hasLength(1),
+        );
+
+        socket.add(
+          jsonEncode({
+            'type': 'input_ack',
+            'sessionId': 's1',
+            'clientMessageId': 'cm-durable-inflight',
+            'acceptedSeq': 1,
+            'queued': false,
+          }),
+        );
+        await acknowledged.timeout(const Duration(seconds: 2));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(
+          prefs.getStringList('bridge_offline_pending_messages_v1'),
+          isNull,
+        );
+
+        bridge.disconnect();
+        await socket.close();
+        await server.close(force: true);
+        bridge.dispose();
+      },
+    );
+
+    test(
+      'does not resend input confirmed by history during delivery persistence',
+      () async {
+        final store = _GatedSharedPreferencesStore();
+        SharedPreferencesStorePlatform.instance = store;
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final socketReady = Completer<WebSocket>();
+        final inputReceived = Completer<void>();
+        server.transform(WebSocketTransformer()).listen((socket) {
+          socketReady.complete(socket);
+          socket.listen((event) {
+            final json = jsonDecode(event as String) as Map<String, dynamic>;
+            if (json['type'] == 'input' && !inputReceived.isCompleted) {
+              inputReceived.complete();
+            }
+          });
+        });
+
+        final bridge = BridgeService();
+        store.shouldBlockWrite = () => bridge.inputDeliveryWasAttempted(
+          sessionId: 's1',
+          clientMessageId: 'cm-history-race',
+        );
+        final identityAnnounced = bridge.sessionList.firstWhere(
+          (_) => bridge.promptHistoryBridgeId == 'bridge-test',
+        );
+        bridge.connect('ws://127.0.0.1:${server.port}');
+        await identityAnnounced.timeout(const Duration(seconds: 2));
+        final socket = await socketReady.future;
+        expect(bridge.promptHistoryBridgeId, 'bridge-test');
+
+        await bridge.queueInput(
+          ClientMessage.input(
+            'this was accepted before the retry',
+            sessionId: 's1',
+            clientMessageId: 'cm-history-race',
+          ),
+        );
+        await store.blockedWriteStarted.future.timeout(
+          const Duration(seconds: 2),
+        );
+
+        socket.add(
+          jsonEncode({
+            'type': 'history_delta',
+            'sessionId': 's1',
+            'fromSeq': 0,
+            'toSeq': 1,
+            'messages': [
+              {
+                'seq': 1,
+                'message': {
+                  'type': 'user_input',
+                  'text': 'this was accepted before the retry',
+                  'clientMessageId': 'cm-history-race',
+                },
+              },
+            ],
+          }),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(
+          bridge.inputDeliveryWasAttempted(
+            sessionId: 's1',
+            clientMessageId: 'cm-history-race',
+          ),
+          isFalse,
+        );
+
+        store.releaseBlockedWrite.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(inputReceived.isCompleted, isFalse);
+        expect(await bridge.pendingInputMessagesForSession('s1'), isEmpty);
+
+        bridge.disconnect();
+        await server.close(force: true);
         bridge.dispose();
       },
     );
@@ -3556,7 +4404,11 @@ void main() {
         );
 
         socket.add(
-          jsonEncode({'type': 'session_list', 'sessions': <Object>[]}),
+          jsonEncode({
+            'type': 'session_list',
+            'sessions': <Object>[],
+            'bridgeInstanceId': _announcedBridgeInstanceId,
+          }),
         );
         await sawInput.future.timeout(const Duration(seconds: 1));
 
@@ -3575,7 +4427,7 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final socketReady = Completer<WebSocket>();
       final requests = <Map<String, dynamic>>[];
-      final twoRequestsReady = Completer<void>();
+      final latestRequestReady = Completer<Map<String, dynamic>>();
 
       server.transform(WebSocketTransformer()).listen((socket) {
         if (!socketReady.isCompleted) socketReady.complete(socket);
@@ -3583,8 +4435,9 @@ void main() {
           final json = jsonDecode(data as String) as Map<String, dynamic>;
           if (json['type'] != 'list_recent_sessions') return;
           requests.add(json);
-          if (requests.length == 2 && !twoRequestsReady.isCompleted) {
-            twoRequestsReady.complete();
+          if (json['searchQuery'] == 'second' &&
+              !latestRequestReady.isCompleted) {
+            latestRequestReady.complete(json);
           }
         });
       });
@@ -3600,7 +4453,15 @@ void main() {
 
       bridge.switchFilter(searchQuery: 'first');
       bridge.switchFilter(searchQuery: 'second');
-      await twoRequestsReady.future.timeout(const Duration(seconds: 1));
+      // The first request is only sent when the socket was ready for it; a
+      // request still queued when the second replaces it is dropped.
+      final latest = await latestRequestReady.future.timeout(
+        const Duration(seconds: 1),
+      );
+      final latestId = latest['requestId'] as String;
+      final olderId = requests.length == 2
+          ? requests[0]['requestId'] as String
+          : 'recent-${int.parse(latestId.split('-').last) - 1}';
 
       socket.add(
         jsonEncode({
@@ -3611,7 +4472,7 @@ void main() {
           'hasMore': false,
           'offset': 0,
           'requestScope': 'list',
-          'requestId': requests[1]['requestId'],
+          'requestId': latestId,
         }),
       );
       await bridge.recentSessionsStream.first;
@@ -3625,13 +4486,12 @@ void main() {
           'hasMore': false,
           'offset': 0,
           'requestScope': 'list',
-          'requestId': requests[0]['requestId'],
+          'requestId': olderId,
         }),
       );
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
-      expect(requests[0]['requestId'], isNotNull);
-      expect(requests[1]['requestId'], isNot(requests[0]['requestId']));
+      expect(olderId, isNot(latestId));
       expect(bridge.recentSessions.single.sessionId, 'fresh');
       expect(updates, hasLength(1));
 
@@ -3843,6 +4703,43 @@ void main() {
         bridge.dispose();
       },
     );
+
+    test('a queued list request replaced by a newer one is not sent', () async {
+      // The Bridge answers only the last list request it gets. An older
+      // request flushed after the newer one would win, and its answer is
+      // ignored as stale: the list stayed empty until the timeout.
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final requests = <Map<String, dynamic>>[];
+      final sockets = <WebSocket>[];
+      server.transform(WebSocketTransformer()).listen((socket) {
+        sockets.add(socket);
+        socket.listen((data) {
+          final json = jsonDecode(data as String) as Map<String, dynamic>;
+          if (json['type'] == 'list_recent_sessions') requests.add(json);
+        });
+      });
+
+      final bridge = BridgeService();
+      // Both are queued: there is no connection yet.
+      bridge.requestRecentSessions();
+      bridge.switchFilter(searchQuery: 'newer');
+      final connected = bridge.connectionStatus.firstWhere(
+        (state) => state == BridgeConnectionState.connected,
+      );
+      bridge.connect('ws://127.0.0.1:${server.port}');
+      await connected.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(requests, hasLength(1));
+      expect(requests.single['searchQuery'], 'newer');
+
+      bridge.disconnect();
+      for (final socket in sockets) {
+        unawaited(socket.close());
+      }
+      await server.close(force: true);
+      bridge.dispose();
+    });
 
     test(
       'scoped requests can retry after replacing a same-target socket',
@@ -4144,7 +5041,7 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final socketReady = Completer<WebSocket>();
         final requests = <Map<String, dynamic>>[];
-        final threeRequestsReady = Completer<void>();
+        final lastRequestReady = Completer<void>();
 
         server.transform(WebSocketTransformer()).listen((socket) {
           if (!socketReady.isCompleted) socketReady.complete(socket);
@@ -4152,8 +5049,10 @@ void main() {
             final json = jsonDecode(data as String) as Map<String, dynamic>;
             if (json['type'] != 'list_recent_sessions') return;
             requests.add(json);
-            if (requests.length == 3 && !threeRequestsReady.isCompleted) {
-              threeRequestsReady.complete();
+            // Requests still queued when a newer one replaces them are
+            // dropped, so only the last one is sure to arrive.
+            if (json['offset'] == 20 && !lastRequestReady.isCompleted) {
+              lastRequestReady.complete();
             }
           });
         });
@@ -4170,7 +5069,7 @@ void main() {
         bridge.switchProjectFilter('/tmp/old');
         bridge.switchProjectFilter('/tmp/current');
         bridge.loadMoreRecentSessions(projectPath: '/tmp/current', offset: 20);
-        await threeRequestsReady.future.timeout(const Duration(seconds: 1));
+        await lastRequestReady.future.timeout(const Duration(seconds: 1));
 
         void sendLegacyResponse({
           required String sessionId,

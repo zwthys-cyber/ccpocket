@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../constants/app_constants.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../models/machine.dart';
 import '../../../utils/network_endpoint.dart';
 import '../../../theme/app_theme.dart';
+import '../../../widgets/adaptive_context_menu.dart';
 
 /// Card widget for displaying a saved remote machine.
 /// Uses a clean 2-row layout:
@@ -56,83 +57,219 @@ class MachineCard extends StatelessWidget {
         ? latestBridgeVersion!
         : AppConstants.expectedBridgeVersion;
     final needsUpdate = machineWithStatus.needsUpdate(updateTargetVersion);
+    final canUpdateOverSsh = machineWithStatus.canUpdateOverSsh(
+      updateTargetVersion,
+    );
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      // Subtle highlight for favorites
-      color: machine.isFavorite
-          ? colorScheme.primaryContainer.withValues(alpha: 0.15)
-          : null,
-      child: InkWell(
-        onTap: status == MachineStatus.online ? onConnect : null,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Row 1: Status + Name + Action button
-              Row(
-                children: [
-                  _StatusDot(status: status),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      machine.displayName,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
+    return AdaptiveContextMenuRegion(
+      onOpen: (position) => _openContextMenu(
+        context,
+        position,
+        canUpdateOverSsh: canUpdateOverSsh,
+      ),
+      child: Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        // Subtle highlight for favorites
+        color: machine.isFavorite
+            ? colorScheme.primaryContainer.withValues(alpha: 0.15)
+            : null,
+        child: InkWell(
+          onTap: status == MachineStatus.online ? onConnect : null,
+          mouseCursor: status == MachineStatus.online
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Row 1: Status + Name + Action button
+                Row(
+                  children: [
+                    _StatusDot(status: status),
+                    const SizedBox(width: 12),
+                    Icon(
+                      key: const ValueKey('machine_device_icon'),
+                      machineDeviceKindIcon(machine.deviceKind),
+                      size: 20,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        machine.displayName,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  _ActionButton(
-                    status: status,
-                    canStartRemotely: machine.canStartRemotely,
-                    isStarting: isStarting,
-                    onConnect: onConnect,
-                    onStart: onStart,
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 6),
-
-              // Row 2: Metadata line + Menu
-              Row(
-                children: [
-                  // Align with name (status dot width + spacing)
-                  const SizedBox(width: 24),
-                  Expanded(
-                    child: _MetadataLine(
-                      machine: machine,
-                      versionInfo: machineWithStatus.versionInfo,
-                      needsUpdate: needsUpdate,
-                      lastError: machineWithStatus.lastError,
+                    const SizedBox(width: 12),
+                    _ActionButton(
                       status: status,
+                      canStartRemotely: machine.canStartRemotely,
+                      isStarting: isStarting,
+                      onConnect: onConnect,
+                      onStart: onStart,
                     ),
-                  ),
-                  // Menu button
-                  _MenuButton(
-                    machine: machine,
-                    status: status,
-                    needsUpdate: needsUpdate,
-                    colorScheme: colorScheme,
-                    onEdit: onEdit,
-                    onDelete: onDelete,
-                    onToggleFavorite: onToggleFavorite,
-                    onUpdate: onUpdate,
-                    onStop: onStop,
+                  ],
+                ),
+
+                const SizedBox(height: 6),
+
+                // Row 2: Metadata line + Menu
+                Row(
+                  children: [
+                    // Align with the platform icon (status dot width + spacing)
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: _MetadataLine(
+                        machine: machine,
+                        versionInfo: machineWithStatus.versionInfo,
+                        needsUpdate: needsUpdate,
+                        lastError: machineWithStatus.lastError,
+                        status: status,
+                      ),
+                    ),
+                    // Menu button
+                    _MenuButton(
+                      machine: machine,
+                      status: status,
+                      canUpdateOverSsh: canUpdateOverSsh,
+                      canStopOverSsh: machineWithStatus.canStopOverSsh,
+                      colorScheme: colorScheme,
+                      onEdit: onEdit,
+                      onDelete: onDelete,
+                      onToggleFavorite: onToggleFavorite,
+                      onUpdate: onUpdate,
+                      onStop: onStop,
+                    ),
+                  ],
+                ),
+                if (machineWithStatus.needsApiKey) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    key: const ValueKey('machine_api_key_required'),
+                    children: [
+                      const SizedBox(width: 24),
+                      Icon(Icons.key, size: 14, color: colorScheme.error),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          AppLocalizations.of(context).machineApiKeyRequired,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Future<void> _openContextMenu(
+    BuildContext context,
+    Offset? position, {
+    required bool canUpdateOverSsh,
+  }) async {
+    final l = AppLocalizations.of(context);
+    final canStart =
+        (status == MachineStatus.offline ||
+            status == MachineStatus.unreachable) &&
+        machine.canStartRemotely &&
+        !isStarting;
+    final canUpdate = canUpdateOverSsh && onUpdate != null;
+    final canStop = machineWithStatus.canStopOverSsh && onStop != null;
+
+    final action = await showAdaptiveActionMenu<String>(
+      context: context,
+      position: position,
+      items: [
+        if (status == MachineStatus.online)
+          AdaptiveActionMenuItem(
+            key: const ValueKey('machine_context_connect'),
+            value: 'connect',
+            icon: Icons.link,
+            label: l.connect,
+          ),
+        if (canStart)
+          AdaptiveActionMenuItem(
+            key: const ValueKey('machine_context_start'),
+            value: 'start',
+            icon: Icons.play_arrow,
+            label: l.start,
+          ),
+        if (onToggleFavorite != null)
+          AdaptiveActionMenuItem(
+            key: const ValueKey('machine_context_favorite'),
+            value: 'favorite',
+            icon: machine.isFavorite ? Icons.star : Icons.star_border,
+            label: machine.isFavorite ? l.unfavorite : l.favorite,
+          ),
+        AdaptiveActionMenuItem(
+          key: const ValueKey('machine_context_edit'),
+          value: 'edit',
+          icon: Icons.edit_outlined,
+          label: l.edit,
+        ),
+        if (canUpdate)
+          AdaptiveActionMenuItem(
+            key: const ValueKey('machine_context_update'),
+            value: 'update',
+            icon: Icons.system_update,
+            label: l.updateBridge,
+          ),
+        if (canStop)
+          AdaptiveActionMenuItem(
+            key: const ValueKey('machine_context_stop'),
+            value: 'stop',
+            icon: Icons.stop_circle_outlined,
+            label: l.stopServer,
+            destructive: true,
+          ),
+        AdaptiveActionMenuItem(
+          key: const ValueKey('machine_context_delete'),
+          value: 'delete',
+          icon: Icons.delete_outline,
+          label: l.delete,
+          destructive: true,
+        ),
+      ],
+    );
+    if (action == null || !context.mounted) return;
+
+    switch (action) {
+      case 'connect':
+        onConnect();
+      case 'start':
+        onStart();
+      case 'favorite':
+        onToggleFavorite?.call();
+      case 'edit':
+        onEdit();
+      case 'update':
+        onUpdate?.call();
+      case 'stop':
+        onStop?.call();
+      case 'delete':
+        onDelete();
+    }
+  }
 }
+
+/// Icon of a saved Mac or PC. The glyphs are generic shapes, not OS logos.
+IconData machineDeviceKindIcon(MachineDeviceKind kind) => switch (kind) {
+  MachineDeviceKind.laptop => Icons.laptop,
+  MachineDeviceKind.desktop => Icons.desktop_windows_outlined,
+  MachineDeviceKind.server => Icons.dns_outlined,
+};
 
 /// Small status dot (12x12)
 class _StatusDot extends StatelessWidget {
@@ -151,21 +288,32 @@ class _StatusDot extends StatelessWidget {
       MachineStatus.unknown => appColors.statusIdle,
     };
 
-    return Container(
-      width: 12,
-      height: 12,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        boxShadow: status == MachineStatus.online
-            ? [
-                BoxShadow(
-                  color: color.withValues(alpha: 0.4),
-                  blurRadius: 4,
-                  spreadRadius: 1,
-                ),
-              ]
-            : null,
+    final l = AppLocalizations.of(context);
+    final tooltipMessage = switch (status) {
+      MachineStatus.online => l.settingsStatusOnline,
+      MachineStatus.offline => l.offline,
+      MachineStatus.unreachable => l.unreachable,
+      MachineStatus.unknown => l.checking,
+    };
+
+    return Tooltip(
+      message: tooltipMessage,
+      child: Container(
+        width: 12,
+        height: 12,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          boxShadow: status == MachineStatus.online
+              ? [
+                  BoxShadow(
+                    color: color.withValues(alpha: 0.4),
+                    blurRadius: 4,
+                    spreadRadius: 1,
+                  ),
+                ]
+              : null,
+        ),
       ),
     );
   }
@@ -308,7 +456,8 @@ class _MetadataLine extends StatelessWidget {
 class _MenuButton extends StatelessWidget {
   final Machine machine;
   final MachineStatus status;
-  final bool needsUpdate;
+  final bool canUpdateOverSsh;
+  final bool canStopOverSsh;
   final ColorScheme colorScheme;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -319,7 +468,8 @@ class _MenuButton extends StatelessWidget {
   const _MenuButton({
     required this.machine,
     required this.status,
-    required this.needsUpdate,
+    required this.canUpdateOverSsh,
+    required this.canStopOverSsh,
     required this.colorScheme,
     required this.onEdit,
     required this.onDelete,
@@ -372,9 +522,7 @@ class _MenuButton extends StatelessWidget {
               ],
             ),
           ),
-          if (status == MachineStatus.online &&
-              needsUpdate &&
-              machine.canStartRemotely)
+          if (canUpdateOverSsh)
             PopupMenuItem(
               value: 'update',
               child: Row(
@@ -385,7 +533,7 @@ class _MenuButton extends StatelessWidget {
                 ],
               ),
             ),
-          if (status == MachineStatus.online && machine.canStartRemotely)
+          if (canStopOverSsh)
             PopupMenuItem(
               value: 'stop',
               child: Row(

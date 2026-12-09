@@ -1,0 +1,237 @@
+{
+  "composition": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "durationInFrames": 1800
+  },
+  "background": "#fff3e8",
+  "scenes": {
+    "browser": "scene.tsx"
+  },
+  "layers": [
+    {
+      "type": "scene",
+      "id": "bg",
+      "scene": "bg",
+      "opaque": true
+    },
+    {
+      "type": "video",
+      "x": 804,
+      "y": 162,
+      "width": 960,
+      "height": 570,
+      "fit": "cover",
+      "radius": 14,
+      "clips": [
+        {
+          "src": "raw/desktop_hero_light.mp4",
+          "from": 0,
+          "trimBefore": 0,
+          "durationInFrames": 124,
+          "fadeOut": 8
+        }
+      ]
+    },
+    {
+      "type": "scene",
+      "id": "heroPhone",
+      "scene": "heroPhone"
+    },
+    {
+      "type": "video",
+      "x": 1536,
+      "y": 252,
+      "width": 294,
+      "height": 640,
+      "fit": "cover",
+      "radius": 34,
+      "clips": [
+        {
+          "src": "raw/mobile_acp.mp4",
+          "from": 0,
+          "trimBefore": 90,
+          "durationInFrames": 124,
+          "fadeOut": 8
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "x": 96,
+      "y": -104,
+      "width": 520,
+      "height": 1130,
+      "fit": "cover",
+      "radius": 38,
+      "clips": [
+        {
+          "src": "raw/mobile_acp.mp4",
+          "from": 118,
+          "trimBefore": 0,
+          "durationInFrames": 334,
+          "fadeIn": 8,
+          "fadeOut": 8
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "x": 700,
+      "y": -104,
+      "width": 520,
+      "height": 1130,
+      "fit": "cover",
+      "radius": 38,
+      "clips": [
+        {
+          "src": "raw/mobile_swarm.mp4",
+          "from": 448,
+          "trimBefore": 0,
+          "durationInFrames": 442,
+          "fadeIn": 8,
+          "fadeOut": 8
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "x": 190,
+      "y": 108,
+      "width": 1540,
+      "height": 914,
+      "fit": "cover",
+      "radius": 16,
+      "clips": [
+        {
+          "src": "raw/desktop_workspace.mp4",
+          "from": 883,
+          "trimBefore": 0,
+          "durationInFrames": 502,
+          "fadeIn": 8,
+          "fadeOut": 8
+        }
+      ]
+    },
+    {
+      "type": "video",
+      "x": 96,
+      "y": 44,
+      "width": 520,
+      "height": 1130,
+      "fit": "cover",
+      "radius": 38,
+      "clips": [
+        {
+          "src": "raw/mobile_home.mp4",
+          "from": 1378,
+          "trimBefore": 0,
+          "durationInFrames": 250,
+          "fadeIn": 8,
+          "fadeOut": 10
+        }
+      ]
+    },
+    {
+      "type": "scene",
+      "id": "overlay",
+      "scene": "overlay"
+    }
+  ],
+  "audio": [
+    {
+      "src": "audio/bgm_60s.wav",
+      "from": 0,
+      "durationInFrames": 1800,
+      "volume": 0.24,
+      "fadeIn": 18,
+      "fadeOut": 45,
+      "duck": {
+        "by": "narration",
+        "to": 0.36,
+        "attack": 6,
+        "release": 14,
+        "lead": 4,
+        "tail": 8,
+        "threshold": -35
+      }
+    },
+    {
+      "src": "audio/narration/01_hero.wav",
+      "from": 8,
+      "durationInFrames": 103,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    },
+    {
+      "src": "audio/narration/02_acp.wav",
+      "from": 132,
+      "durationInFrames": 245,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    },
+    {
+      "src": "audio/narration/03_swarm.wav",
+      "from": 468,
+      "durationInFrames": 238,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    },
+    {
+      "src": "audio/narration/04_desktop.wav",
+      "from": 900,
+      "durationInFrames": 279,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    },
+    {
+      "src": "audio/narration/05_selfhost.wav",
+      "from": 1396,
+      "durationInFrames": 161,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    },
+    {
+      "src": "audio/narration/06_outro.wav",
+      "from": 1644,
+      "durationInFrames": 131,
+      "group": "narration",
+      "volume": 1,
+      "fadeIn": 2,
+      "fadeOut": 3
+    }
+  ],
+  "master": {
+    "loudnorm": {
+      "i": -16,
+      "tp": -1.5,
+      "lra": 11
+    },
+    "limiter": 0.95
+  },
+  "props": {
+    "timeline": {
+      "fps": 30,
+      "durationInFrames": 1800,
+      "heroEnd": 120,
+      "acpStart": 120,
+      "swarmStart": 450,
+      "desktopStart": 885,
+      "selfHostStart": 1380,
+      "outroStart": 1626
+    },
+    "siteUrl": "sozoro.k9i.app",
+    "githubRepo": "github.com/K9i-0/sozoro"
+  }
+}

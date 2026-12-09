@@ -1,9 +1,10 @@
 import 'package:ccpocket/features/session_list/widgets/machine_edit_sheet.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/machine.dart';
 import 'package:ccpocket/services/ssh_startup_service.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _TestConnectionCall {
@@ -69,7 +70,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: locale,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         theme: AppTheme.lightTheme,
         home: Builder(
@@ -157,9 +158,7 @@ void main() {
       expect(dropdown.initialValue, BridgeConnectionMode.automatic);
     });
 
-    testWidgets('treats a discovered machine with an empty id as new', (
-      tester,
-    ) async {
+    testWidgets('treats a machine with an empty id as new', (tester) async {
       await pumpSheet(
         tester,
         machine: const Machine(id: '', host: 'bridge.local'),
@@ -174,7 +173,7 @@ void main() {
         }) async {},
       );
 
-      expect(find.text('Add Machine'), findsOneWidget);
+      expect(find.text('Add a Mac or PC'), findsOneWidget);
       expect(find.text('Add & Connect'), findsOneWidget);
     });
 
@@ -267,6 +266,35 @@ void main() {
             find.byKey(const ValueKey('connection_mode_dropdown')),
           );
       expect(dropdown.initialValue, BridgeConnectionMode.secureOnly);
+    });
+
+    testWidgets('saves the chosen device icon', (tester) async {
+      Machine? savedMachine;
+
+      await pumpSheet(
+        tester,
+        machine: const Machine(id: 'm2', host: 'bridge.example.com'),
+        onSave:
+            ({
+              required machine,
+              apiKey,
+              sshPassword,
+              sshPrivateKey,
+              sshJumpPassword,
+              sshJumpPrivateKey,
+            }) async {
+              savedMachine = machine;
+            },
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('machine_device_kind_desktop')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(savedMachine!.deviceKind, MachineDeviceKind.desktop);
     });
 
     testWidgets('saves WSS when secure-only is selected', (tester) async {
@@ -708,7 +736,7 @@ void main() {
         }) async {},
       );
 
-      expect(find.text('マシンを編集'), findsOneWidget);
+      expect(find.text('Mac / PC を編集'), findsOneWidget);
       expect(find.text('saved-private-key'), findsNothing);
       expect(find.text('saved-jump-private-key'), findsNothing);
       expect(find.text('Private Key は保存済みです。新しく入力すると置き換えます。'), findsOneWidget);

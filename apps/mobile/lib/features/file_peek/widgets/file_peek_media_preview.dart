@@ -1,13 +1,22 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../media_feedback/media_feedback_scope.dart';
+import '../../media_feedback/state/media_feedback_state.dart';
+import '../../media_feedback/widgets/media_feedback_editor.dart';
+import '../../media_feedback/widgets/video_feedback_layout.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';
 import 'file_peek_media_controls.dart';
+import 'file_peek_video_controls.dart';
+import '../playback/local_media_snapshot.dart';
+import '../playback/background_media_handler.dart';
 
 String? resolveFilePeekMediaUrl(String? httpBaseUrl, String? mediaUrl) {
   if (mediaUrl == null || mediaUrl.isEmpty) return null;
@@ -29,18 +38,147 @@ bool isFatalFilePeekMediaError(String error) {
   return !error.contains('Could not open/initialize audio device -> no sound.');
 }
 
-double filePeekVideoAspectRatio(VideoParams params) {
+const _squareAspectRatioTolerance = 0.01;
+
+bool _isQuarterTurnRotation(int? rotate) {
+  if (rotate == null) return false;
+  final normalized = ((rotate % 360) + 360) % 360;
+  return normalized == 90 || normalized == 270;
+}
+
+/// Natural display aspect ratio (width / height) after applying rotation
+/// metadata, or `null` when video dimensions are not known yet.
+double? filePeekVideoNaturalAspectRatio(
+  VideoParams params, {
+  int? width,
+  int? height,
+}) {
+  final quarterTurn = _isQuarterTurnRotation(params.rotate);
+
   final declaredAspect = params.aspect;
   if (declaredAspect != null && declaredAspect.isFinite && declaredAspect > 0) {
-    return declaredAspect;
+    return quarterTurn ? 1 / declaredAspect : declaredAspect;
   }
 
-  final width = params.dw ?? params.w;
-  final height = params.dh ?? params.h;
+  final paramWidth = params.dw ?? params.w;
+  final paramHeight = params.dh ?? params.h;
+  if (paramWidth != null &&
+      paramHeight != null &&
+      paramWidth > 0 &&
+      paramHeight > 0) {
+    return quarterTurn ? paramHeight / paramWidth : paramWidth / paramHeight;
+  }
+
+  // Fallback for platforms (e.g. web) where player.state.width/height are
+  // populated without videoParams. media_kit already swaps these on rotation.
   if (width != null && height != null && width > 0 && height > 0) {
     return width / height;
   }
-  return 16 / 9;
+  return null;
+}
+
+double filePeekVideoAspectRatio(
+  VideoParams params, {
+  int? width,
+  int? height,
+}) =>
+    filePeekVideoNaturalAspectRatio(params, width: width, height: height) ??
+    16 / 9;
+
+/// Preferred device orientations when entering fullscreen video on mobile.
+///
+/// - Landscape videos (`aspectRatio > 1`) prefer landscape.
+/// - Portrait videos (`aspectRatio < 1`) prefer portrait.
+/// - Square (`~1:1`) or unknown (`null`) videos remain unconstrained so the
+///   device does not rotate unnecessarily.
+List<DeviceOrientation> filePeekVideoFullscreenOrientations(
+  double? aspectRatio,
+) {
+  if (aspectRatio == null || !aspectRatio.isFinite || aspectRatio <= 0) {
+    return const [];
+  }
+  if ((aspectRatio - 1.0).abs() <= _squareAspectRatioTolerance) {
+    return const [];
+  }
+  if (aspectRatio < 1.0) {
+    return const [DeviceOrientation.portraitUp];
+  }
+  return const [
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ];
+}
+
+bool _usesMobileVideoFullscreen(
+  TargetPlatform platform, {
+  required bool isWeb,
+}) =>
+    !isWeb &&
+    (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
+
+Future<void> applyFilePeekVideoFullscreenOrientation({
+  required double? aspectRatio,
+  TargetPlatform? platform,
+  bool isWeb = kIsWeb,
+}) async {
+  final targetPlatform = platform ?? defaultTargetPlatform;
+  if (!_usesMobileVideoFullscreen(targetPlatform, isWeb: isWeb)) return;
+  try {
+    await SystemChrome.setPreferredOrientations(
+      filePeekVideoFullscreenOrientations(aspectRatio),
+    );
+  } catch (exception, stacktrace) {
+    debugPrint(exception.toString());
+    debugPrint(stacktrace.toString());
+  }
+}
+
+Future<void> enterFilePeekVideoFullscreen({
+  required double? aspectRatio,
+  TargetPlatform? platform,
+  bool isWeb = kIsWeb,
+  Future<void> Function()? fallback,
+}) async {
+  final targetPlatform = platform ?? defaultTargetPlatform;
+  if (_usesMobileVideoFullscreen(targetPlatform, isWeb: isWeb)) {
+    try {
+      await Future.wait([
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.immersiveSticky,
+          overlays: const [],
+        ),
+        SystemChrome.setPreferredOrientations(
+          filePeekVideoFullscreenOrientations(aspectRatio),
+        ),
+      ]);
+    } catch (exception, stacktrace) {
+      debugPrint(exception.toString());
+      debugPrint(stacktrace.toString());
+    }
+    return;
+  }
+  await (fallback ?? defaultEnterNativeFullscreen)();
+}
+
+Future<void> exitFilePeekVideoFullscreen({
+  TargetPlatform? platform,
+  bool isWeb = kIsWeb,
+  Future<void> Function()? fallback,
+}) async {
+  final targetPlatform = platform ?? defaultTargetPlatform;
+  if (_usesMobileVideoFullscreen(targetPlatform, isWeb: isWeb)) {
+    try {
+      await Future.wait([
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
+        SystemChrome.setPreferredOrientations(const []),
+      ]);
+    } catch (exception, stacktrace) {
+      debugPrint(exception.toString());
+      debugPrint(stacktrace.toString());
+    }
+    return;
+  }
+  await (fallback ?? defaultExitNativeFullscreen)();
 }
 
 const filePeekVideoMinimumViewportHeight = 224.0;
@@ -64,33 +202,53 @@ class FilePeekMediaPreview extends StatefulWidget {
   final String? mediaUrl;
   final bool isVideo;
   final String? formatLabel;
+  final MediaFeedbackBinding? feedback;
+  final FeedbackMedia? feedbackMedia;
+
+  @visibleForTesting
+  final Player Function()? playerFactory;
+
+  @visibleForTesting
+  final VideoController Function(Player player)? videoControllerFactory;
 
   const FilePeekMediaPreview({
     super.key,
     required this.mediaUrl,
     required this.isVideo,
     this.formatLabel,
+    this.feedback,
+    this.feedbackMedia,
+    @visibleForTesting this.playerFactory,
+    @visibleForTesting this.videoControllerFactory,
   });
 
   @override
   State<FilePeekMediaPreview> createState() => _FilePeekMediaPreviewState();
 }
 
-class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
-    with WidgetsBindingObserver {
+class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview> {
   late final Player _player;
   VideoController? _videoController;
   StreamSubscription<String>? _errorSubscription;
   bool _loading = false;
   bool _failed = false;
   int _openGeneration = 0;
+  LocalMediaSnapshot? _snapshot;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _player = Player();
-    if (widget.isVideo) _videoController = VideoController(_player);
+    if (widget.playerFactory == null) {
+      // Initialize media_kit lazily on first media preview so cold startup does
+      // not load libmpv.so when the user never previews media.
+      MediaKit.ensureInitialized();
+    }
+    _player = widget.playerFactory?.call() ?? SessionMediaPlayer();
+    if (widget.isVideo) {
+      _videoController =
+          widget.videoControllerFactory?.call(_player) ??
+          VideoController(_player);
+    }
     _errorSubscription = _player.stream.error.listen((error) {
       if (isFatalFilePeekMediaError(error)) _markFailed();
     });
@@ -101,7 +259,9 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
   void didUpdateWidget(FilePeekMediaPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isVideo && _videoController == null) {
-      _videoController = VideoController(_player);
+      _videoController =
+          widget.videoControllerFactory?.call(_player) ??
+          VideoController(_player);
     }
     if (oldWidget.mediaUrl != widget.mediaUrl ||
         oldWidget.isVideo != widget.isVideo) {
@@ -109,31 +269,47 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
     }
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) unawaited(_player.pause());
-  }
-
   Future<void> _open() async {
     final generation = ++_openGeneration;
     final url = widget.mediaUrl;
-    if (url == null) {
-      await _player.stop();
-      if (mounted && generation == _openGeneration) {
-        setState(() {
-          _loading = false;
-          _failed = false;
-        });
-      }
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
+    final previous = _snapshot;
+    final snapshot = widget.isVideo ? LocalMediaSnapshot() : null;
+    _snapshot = snapshot;
     try {
-      await _player.open(Media(url), play: false);
+      // Stop playback before removing the file it may still be reading.
+      BackgroundMediaHandler.instance?.detach(_player);
+      await _player.stop();
+      await previous?.dispose();
+      if (!mounted || generation != _openGeneration) {
+        await snapshot?.dispose();
+        return;
+      }
+      if (url == null) {
+        if (mounted && generation == _openGeneration) {
+          setState(() {
+            _loading = false;
+            _failed = false;
+          });
+        }
+        return;
+      }
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+      try {
+        await BackgroundMediaHandler.ensureInitialized();
+      } catch (_) {
+        // OS media controls are optional; preview playback should still work.
+      }
+      final source = await snapshot?.prepare(url) ?? url;
+      if (!mounted || generation != _openGeneration) {
+        await snapshot?.dispose();
+        return;
+      }
+      await _player.open(Media(source), play: false);
       if (mounted && generation == _openGeneration) {
+        BackgroundMediaHandler.instance?.attach(_player, 'preview-$generation');
         setState(() {
           _loading = false;
           _failed = false;
@@ -141,6 +317,8 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
       }
     } catch (_) {
       if (generation == _openGeneration) _markFailed();
+    } finally {
+      await previous?.dispose();
     }
   }
 
@@ -154,9 +332,11 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    ++_openGeneration;
+    BackgroundMediaHandler.instance?.detach(_player);
     unawaited(_errorSubscription?.cancel());
-    unawaited(_player.dispose());
+    final snapshot = _snapshot;
+    unawaited(_player.dispose().whenComplete(() => snapshot?.dispose()));
     super.dispose();
   }
 
@@ -169,7 +349,24 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
       return _MediaLoadError(onRetry: _open);
     }
     if (widget.isVideo) {
-      return _VideoPreview(controller: _videoController!, loading: _loading);
+      final video = _VideoPreview(
+        controller: _videoController!,
+        loading: _loading,
+      );
+      if (_loading || widget.feedback == null || widget.feedbackMedia == null) {
+        return video;
+      }
+      return VideoFeedbackLayout(
+        video: video,
+        feedback: MediaFeedbackEditor(
+          key: ValueKey(widget.feedbackMedia!.key),
+          binding: widget.feedback!,
+          media: widget.feedbackMedia!,
+          position: () => _player.state.position,
+          onPause: () => unawaited(_player.pause()),
+          onSeek: (position) => unawaited(_player.seek(position)),
+        ),
+      );
     }
     return _AudioPreview(
       player: _player,
@@ -179,60 +376,173 @@ class _FilePeekMediaPreviewState extends State<FilePeekMediaPreview>
   }
 }
 
-class _VideoPreview extends StatelessWidget {
+class _VideoPreview extends StatefulWidget {
   final VideoController controller;
   final bool loading;
 
   const _VideoPreview({required this.controller, required this.loading});
 
   @override
+  State<_VideoPreview> createState() => _VideoPreviewState();
+}
+
+class _VideoPreviewState extends State<_VideoPreview> {
+  final _subscriptions = <StreamSubscription<Object?>>[];
+  late VideoParams _videoParams;
+  int? _width;
+  int? _height;
+  double? _naturalAspectRatio;
+  bool _inFullscreen = false;
+  bool _awaitingFullscreenOrientation = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resetVideoMetadata();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(_VideoPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _unsubscribe();
+      _resetVideoMetadata();
+      _subscribe();
+    }
+  }
+
+  void _resetVideoMetadata() {
+    final state = widget.controller.player.state;
+    _videoParams = state.videoParams;
+    _width = state.width;
+    _height = state.height;
+    _naturalAspectRatio = filePeekVideoNaturalAspectRatio(
+      _videoParams,
+      width: _width,
+      height: _height,
+    );
+  }
+
+  void _subscribe() {
+    final stream = widget.controller.player.stream;
+    _subscriptions.addAll([
+      stream.videoParams.listen((params) {
+        _videoParams = params;
+        _updateNaturalAspectRatio();
+      }),
+      stream.width.listen((width) {
+        _width = width;
+        _updateNaturalAspectRatio();
+      }),
+      stream.height.listen((height) {
+        _height = height;
+        _updateNaturalAspectRatio();
+      }),
+    ]);
+  }
+
+  void _unsubscribe() {
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+  }
+
+  double? _resolveCurrentNaturalAspectRatio() {
+    final state = widget.controller.player.state;
+    return filePeekVideoNaturalAspectRatio(
+          state.videoParams,
+          width: state.width,
+          height: state.height,
+        ) ??
+        filePeekVideoNaturalAspectRatio(
+          _videoParams,
+          width: _width,
+          height: _height,
+        );
+  }
+
+  void _updateNaturalAspectRatio() {
+    final next = filePeekVideoNaturalAspectRatio(
+      _videoParams,
+      width: _width,
+      height: _height,
+    );
+    if (_inFullscreen && _awaitingFullscreenOrientation && next != null) {
+      _awaitingFullscreenOrientation = false;
+      unawaited(applyFilePeekVideoFullscreenOrientation(aspectRatio: next));
+    }
+    if (next == _naturalAspectRatio || !mounted) return;
+    setState(() => _naturalAspectRatio = next);
+  }
+
+  Future<void> _handleEnterFullscreen() {
+    final aspectRatio = _resolveCurrentNaturalAspectRatio();
+    _inFullscreen = true;
+    _awaitingFullscreenOrientation = aspectRatio == null;
+    return enterFilePeekVideoFullscreen(aspectRatio: aspectRatio);
+  }
+
+  Future<void> _handleExitFullscreen() {
+    _inFullscreen = false;
+    _awaitingFullscreenOrientation = false;
+    return exitFilePeekVideoFullscreen();
+  }
+
+  @override
+  void dispose() {
+    _unsubscribe();
+    if (_inFullscreen) {
+      _inFullscreen = false;
+      _awaitingFullscreenOrientation = false;
+      unawaited(exitFilePeekVideoFullscreen());
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return FilePeekVideoControlsTheme(
-      player: controller.player,
-      child: ColoredBox(
-        key: const ValueKey('file_peek_video_player'),
-        color: Colors.black,
-        child: SafeArea(
-          top: false,
-          left: false,
-          right: false,
-          minimum: const EdgeInsets.only(bottom: 12),
-          child: Center(
-            child: StreamBuilder<VideoParams>(
-              stream: controller.player.stream.videoParams,
-              initialData: controller.player.state.videoParams,
-              builder: (context, snapshot) {
-                final aspectRatio = filePeekVideoAspectRatio(
-                  snapshot.data ?? const VideoParams(),
-                );
-                return LayoutBuilder(
-                  key: const ValueKey('file_peek_video_viewport'),
-                  builder: (context, constraints) {
-                    final height = filePeekVideoViewportHeight(
-                      width: constraints.maxWidth,
-                      aspectRatio: aspectRatio,
-                      maxHeight: constraints.maxHeight,
-                    );
-                    return SizedBox(
-                      width: constraints.maxWidth,
-                      height: height,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Video(
-                            controller: controller,
-                            fit: BoxFit.contain,
-                            aspectRatio: aspectRatio,
-                          ),
-                          if (loading)
-                            const CircularProgressIndicator.adaptive(),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
+    final naturalAspectRatio = _naturalAspectRatio;
+    final layoutAspectRatio = naturalAspectRatio ?? 16 / 9;
+    return ColoredBox(
+      key: const ValueKey('file_peek_video_player'),
+      color: Colors.black,
+      child: SafeArea(
+        top: false,
+        left: false,
+        right: false,
+        minimum: const EdgeInsets.only(bottom: 12),
+        child: Center(
+          child: LayoutBuilder(
+            key: const ValueKey('file_peek_video_viewport'),
+            builder: (context, constraints) {
+              final height = filePeekVideoViewportHeight(
+                width: constraints.maxWidth,
+                aspectRatio: layoutAspectRatio,
+                maxHeight: constraints.maxHeight,
+              );
+              return SizedBox(
+                width: constraints.maxWidth,
+                height: height,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Video(
+                      controller: widget.controller,
+                      pauseUponEnteringBackgroundMode: false,
+                      fit: BoxFit.contain,
+                      aspectRatio: naturalAspectRatio,
+                      controls: filePeekVideoControlsBuilder,
+                      onEnterFullscreen: _handleEnterFullscreen,
+                      onExitFullscreen: _handleExitFullscreen,
+                    ),
+                    if (widget.loading)
+                      const CircularProgressIndicator.adaptive(),
+                  ],
+                ),
+              );
+            },
           ),
         ),
       ),

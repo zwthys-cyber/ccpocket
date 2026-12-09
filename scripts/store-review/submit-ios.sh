@@ -93,8 +93,8 @@ version_detail=$(asc versions view \
   --include-build \
   --include-submission \
   --output json)
-version_state=$(jq -r '.state // "UNKNOWN"' <<< "$version_detail")
-attached_build_id=$(jq -r '.buildId // empty' <<< "$version_detail")
+version_state=$(jq -r '.state // .data.attributes.appVersionState // .data.attributes.appStoreState // "UNKNOWN"' <<< "$version_detail")
+attached_build_id=$(jq -r '.buildId // .data.relationships.build.data.id // empty' <<< "$version_detail")
 
 if [[ -n "$attached_build_id" && "$attached_build_id" != "$build_id" ]]; then
   fail "App Store version ${version} already has a different build attached (${attached_build_id}); refusing to replace it with ${build_id}"
@@ -121,6 +121,10 @@ if [[ ("$review_state" == "WAITING_FOR_REVIEW" || "$review_state" == "IN_REVIEW"
 fi
 if [[ ("$review_state" == "WAITING_FOR_REVIEW" || "$review_state" == "IN_REVIEW") && "$review_blocker_count" != "0" ]]; then
   fail "App Review is already active but asc reports ${review_blocker_count} blocker(s); refusing a duplicate submission"
+fi
+
+if [[ -n "${STORE_IOS_NOTES:-}" ]]; then
+  python3 "$(dirname "$0")/apps/update-ios-notes.py" "$version_id" "$version_state"
 fi
 
 if [[ "$release_type" != "KEEP" ]]; then
@@ -201,7 +205,7 @@ else
   submission_json=$(asc review submit \
     --app "$app_id" \
     --version-id "$version_id" \
-    --build "$build_id" \
+    "${ASC_REVIEW_BUILD_FLAG:---build-id}" "$build_id" \
     --platform IOS \
     --confirm \
     --output json)

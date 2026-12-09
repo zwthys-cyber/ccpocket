@@ -1,15 +1,18 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown_kit/markdown_kit.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/assistant_bubble.dart';
+import 'package:ccpocket/widgets/markdown/ccpocket_markdown.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -94,8 +97,35 @@ void main() {
         find.byKey(const ValueKey('code_block_language_dart')),
         findsOneWidget,
       );
-      expect(find.textContaining('final value = 42;'), findsOneWidget);
-      expect(find.byType(SelectableText), findsWidgets);
+      expect(
+        find.textContaining('final value = 42;', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.byType(MarkdownSelectionScope), findsOneWidget);
+      expect(find.byType(SelectableText), findsNothing);
+    });
+
+    testWidgets('applies syntax highlight colors to the rendered code', (
+      tester,
+    ) async {
+      const markdown = '```typescript\n// note\nconst n: number = 28;\n```';
+
+      await tester.pumpWidget(
+        _wrap(AssistantBubble(message: _messageWithText(markdown))),
+      );
+      await tester.pumpAndSettle();
+
+      final paragraph = tester
+          .widgetList<SelectableParagraph>(find.byType(SelectableParagraph))
+          .firstWhere((p) => p.text.toPlainText().contains('const n'));
+      final colors = <Color?>{};
+      paragraph.text.visitChildren((span) {
+        if (span is TextSpan && (span.text?.isNotEmpty ?? false)) {
+          colors.add(span.style?.color);
+        }
+        return true;
+      });
+      expect(colors.length, greaterThan(2));
     });
 
     testWidgets('normalizes sh language label to bash', (tester) async {
@@ -108,7 +138,10 @@ void main() {
         find.byKey(const ValueKey('code_block_language_bash')),
         findsOneWidget,
       );
-      expect(find.textContaining('echo hello'), findsOneWidget);
+      expect(
+        find.textContaining('echo hello', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('normalizes js language label to javascript', (tester) async {
@@ -121,7 +154,10 @@ void main() {
         find.byKey(const ValueKey('code_block_language_javascript')),
         findsOneWidget,
       );
-      expect(find.textContaining('const value = 1;'), findsOneWidget);
+      expect(
+        find.textContaining('const value = 1;', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('normalizes py language label to python', (tester) async {
@@ -134,7 +170,10 @@ void main() {
         find.byKey(const ValueKey('code_block_language_python')),
         findsOneWidget,
       );
-      expect(find.textContaining('print("hello")'), findsOneWidget);
+      expect(
+        find.textContaining('print("hello")', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('normalizes yml language label to yaml', (tester) async {
@@ -147,7 +186,10 @@ void main() {
         find.byKey(const ValueKey('code_block_language_yaml')),
         findsOneWidget,
       );
-      expect(find.textContaining('name: ccpocket'), findsOneWidget);
+      expect(
+        find.textContaining('name: ccpocket', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('hides language label when fence has no language', (
@@ -162,8 +204,35 @@ void main() {
         find.byKey(const ValueKey('code_block_language_text')),
         findsNothing,
       );
-      expect(find.textContaining('just plain block'), findsOneWidget);
+      expect(
+        find.textContaining('just plain block', findRichText: true),
+        findsOneWidget,
+      );
     });
+
+    testWidgets(
+      'renders compact header bar with language on left and copy button on right',
+      (tester) async {
+        const markdown = '```dart\nfinal value = 42;\n```';
+        await tester.pumpWidget(
+          _wrap(AssistantBubble(message: _messageWithText(markdown))),
+        );
+
+        final languageRect = tester.getRect(
+          find.byKey(const ValueKey('code_block_language_dart')),
+        );
+        final copyRect = tester.getRect(
+          find.byKey(const ValueKey('code_block_copy_button_dart')),
+        );
+        final codeRect = tester.getRect(
+          find.textContaining('final value = 42;', findRichText: true),
+        );
+
+        expect(languageRect.left, lessThan(copyRect.left));
+        expect(copyRect.height, lessThanOrEqualTo(34));
+        expect(copyRect.bottom, lessThan(codeRect.top));
+      },
+    );
   });
 
   group('AssistantBubble copy behavior with code blocks', () {
@@ -242,9 +311,19 @@ void main() {
       );
       final selectable = find.descendant(
         of: codeBlock,
-        matching: find.byType(SelectableText),
+        matching: find.textContaining(
+          'echo selectable text',
+          findRichText: true,
+        ),
       );
       expect(selectable, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: selectable,
+          matching: find.byType(MarkdownSelectionScope),
+        ),
+        findsOneWidget,
+      );
       final longPressAncestors = tester
           .widgetList<GestureDetector>(
             find.ancestor(
@@ -283,5 +362,57 @@ void main() {
       expect(clipboardContent, equals(markdown));
       expect(find.text('Copied'), findsOneWidget);
     });
+
+    testWidgets(
+      'keeps code block container key and toolbar state stable while streaming without Clip.antiAlias',
+      (tester) async {
+        Future<void> pumpStreaming(String code) async {
+          await tester.pumpWidget(
+            _wrap(CcpocketMarkdown(data: '```dart\n$code', isStreaming: true)),
+          );
+          await tester.pump();
+        }
+
+        await pumpStreaming('final a = 1;');
+        final firstContainer = tester.widget<Container>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget.key is ValueKey<String> &&
+                (widget.key! as ValueKey<String>).value.startsWith(
+                  'code_block_container_dart_',
+                ),
+          ),
+        );
+        expect(firstContainer.clipBehavior, Clip.none);
+
+        // Tap copy so toolbar state enters `_copied = true`.
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (_) async => null,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('code_block_copy_button_dart')),
+        );
+        await tester.pump();
+        expect(find.byIcon(Icons.check), findsOneWidget);
+
+        // Stream additional tokens into the same unclosed code block.
+        await pumpStreaming('final a = 1;\nfinal b = 2;');
+        final secondContainer = tester.widget<Container>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget.key is ValueKey<String> &&
+                (widget.key! as ValueKey<String>).value.startsWith(
+                  'code_block_container_dart_',
+                ),
+          ),
+        );
+
+        expect(secondContainer.key, equals(firstContainer.key));
+        // Toolbar state was preserved instead of torn down and recreated.
+        expect(find.byIcon(Icons.check), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1600));
+      },
+    );
   });
 }

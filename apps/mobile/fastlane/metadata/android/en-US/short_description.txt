@@ -1,1 +1,1 @@
-Chat with Codex and Claude. Approve, review, and continue across devices.
+Self-hosted, mobile-first ADE for Codex, Claude & Antigravity on your Mac or PC

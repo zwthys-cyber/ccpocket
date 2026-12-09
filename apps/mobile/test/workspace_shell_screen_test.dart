@@ -1,14 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:ccpocket/features/session_list/widgets/machine_edit_sheet.dart';
 import 'package:ccpocket/features/session_list/state/session_list_cubit.dart';
 import 'package:ccpocket/features/codex_session/codex_session_screen.dart';
 import 'package:ccpocket/features/chat_session/state/chat_session_cubit.dart';
 import 'package:ccpocket/features/chat_session/widgets/chat_message_list.dart';
 import 'package:ccpocket/features/session_list/session_list_screen.dart';
+import 'package:ccpocket/features/session_list/widgets/connect_form.dart';
+import 'package:ccpocket/features/session_list/widgets/home_content.dart';
 import 'package:ccpocket/features/session_list/workspace_shell_screen.dart';
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
+import 'package:ccpocket/features/workspace/workspace_layout_metrics.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/machine.dart';
 import 'package:ccpocket/router/app_router.dart';
 import 'package:ccpocket/router/session_stack_navigation.dart';
@@ -16,9 +22,11 @@ import 'package:ccpocket/router/session_route_observer.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/providers/bridge_cubits.dart';
 import 'package:ccpocket/providers/machine_manager_cubit.dart';
-import 'package:ccpocket/providers/server_discovery_cubit.dart';
+import 'package:ccpocket/providers/unseen_sessions_cubit.dart';
 import 'package:ccpocket/services/app_icon_service.dart';
 import 'package:ccpocket/services/bridge_service.dart';
+import 'package:ccpocket/services/connect_deep_link_scope.dart';
+import 'package:ccpocket/services/connection_url_parser.dart';
 import 'package:ccpocket/services/draft_service.dart';
 import 'package:ccpocket/services/in_app_review_service.dart';
 import 'package:ccpocket/services/machine_manager_service.dart';
@@ -30,10 +38,9 @@ import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/session_card.dart';
 import 'package:ccpocket/widgets/chat_input_bar.dart';
 import 'package:ccpocket/features/git/git_screen.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart' hide Provider;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/bridge_version_test_values.dart';
@@ -57,12 +64,12 @@ class _MockBridgeService extends BridgeService {
   final String? _lastUrl;
   final sentMessages = <ClientMessage>[];
   bool disconnectCalled = false;
+  int sessionListRequests = 0;
 
   _MockBridgeService({
     BridgeConnectionState initialState = BridgeConnectionState.connected,
-    String? lastUrl,
-  }) : _state = initialState,
-       _lastUrl = lastUrl;
+    this._lastUrl,
+  }) : _state = initialState;
 
   @override
   Stream<BridgeConnectionState> get connectionStatus =>
@@ -143,7 +150,9 @@ class _MockBridgeService extends BridgeService {
   }
 
   @override
-  void requestSessionList() {}
+  void requestSessionList() {
+    sessionListRequests++;
+  }
 
   @override
   void requestProjectHistory() {}
@@ -158,6 +167,7 @@ class _MockBridgeService extends BridgeService {
     bool? namedOnly,
     String? searchQuery,
     int pageSize = 20,
+    RecentSessionsExtraFilters extraFilters = RecentSessionsExtraFilters.none,
   }) {}
 
   @override
@@ -173,8 +183,11 @@ class _MockBridgeService extends BridgeService {
     _galleryController.add(_images);
   }
 
+  final List<String> stoppedSessionIds = [];
+
   @override
   void stopSession(String sessionId) {
+    stoppedSessionIds.add(sessionId);
     emitStopped(sessionId);
   }
 
@@ -185,7 +198,7 @@ class _MockBridgeService extends BridgeService {
   void requestFileList(String projectPath) {}
 
   @override
-  void interrupt(String sessionId) {}
+  void interrupt(String sessionId, {bool retract = false}) {}
 
   @override
   void send(ClientMessage message) {
@@ -244,6 +257,7 @@ class _StaticMachineManagerService implements MachineManagerService {
   final _controller = StreamController<List<MachineWithStatus>>.broadcast();
   List<MachineWithStatus> statuses;
   final String? sshPassword;
+  final markedConnected = <String>[];
 
   _StaticMachineManagerService({this.statuses = const [], this.sshPassword});
 
@@ -288,6 +302,7 @@ class _StaticMachineManagerService implements MachineManagerService {
     String? name,
     bool? useSsl,
     BridgeConnectionMode? connectionMode,
+    bool markFavorite = false,
   }) async => Machine(
     id: 'recorded',
     host: host,
@@ -363,6 +378,7 @@ class _StaticMachineManagerService implements MachineManagerService {
   void configureBridgeTunnelResolvers({
     BridgeWsUrlResolver? wsUrlResolver,
     BridgeHttpBaseUrlResolver? httpBaseUrlResolver,
+    BridgeTunnelMachineIdResolver? machineIdForLocalPort,
   }) {}
 
   @override
@@ -372,6 +388,15 @@ class _StaticMachineManagerService implements MachineManagerService {
     int port = 8765,
     bool useSsl = false,
   }) => Machine(id: 'new', host: host, port: port, name: name, useSsl: useSsl);
+
+  @override
+  void markConnected(String host, int port) {
+    markedConnected.add('$host:$port');
+  }
+
+  @override
+  Machine? findByBridgeEndpoint(String host, int port) =>
+      findByHostPort(host, port);
 
   @override
   Machine? findByHostPort(String host, int port) {
@@ -414,6 +439,7 @@ Widget _buildWorkspaceApp({
   AppRouter? router,
   MachineManagerCubit? machineManagerCubit,
   ValueChanged<WorkspaceSessionSelection>? onSelectWorkspaceSession,
+  ValueNotifier<ConnectionParams?>? connectDeepLinkNotifier,
 }) {
   final sessionListCubit = SessionListCubit(bridge: bridge);
   final connectionCubit = ConnectionCubit(
@@ -442,7 +468,7 @@ Widget _buildWorkspaceApp({
       RepositoryProvider<BridgeService>.value(value: bridge),
       RepositoryProvider<DraftService>.value(value: draftService),
       RepositoryProvider<RevenueCatService>.value(value: revenueCatService),
-      ChangeNotifierProvider<SupportBannerService>.value(
+      RepositoryProvider<SupportBannerService>.value(
         value: supportBannerService,
       ),
     ],
@@ -461,48 +487,56 @@ Widget _buildWorkspaceApp({
           value: resolvedMachineManagerCubit,
         ),
         BlocProvider<SettingsCubit>.value(value: settingsCubit),
-        BlocProvider<ServerDiscoveryCubit>(
-          create: (_) => ServerDiscoveryCubit(),
-        ),
       ],
-      child: router != null
-          ? MaterialApp.router(
-              routerConfig: router.config(
-                navigatorObservers: () => [SessionRouteObserver()],
-              ),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              locale: locale,
-              theme: AppTheme.darkTheme.copyWith(platform: platform),
-            )
-          : MaterialApp(
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              locale: locale,
-              theme: AppTheme.darkTheme.copyWith(platform: platform),
-              home: Scaffold(
-                body: SizedBox(
-                  width: 1400,
-                  height: 900,
-                  child: adaptiveHome
-                      ? AdaptiveHomeScreen(
-                          debugRecentSessions: debugRecentSessions,
-                        )
-                      : sessionListOnly
-                      ? SessionListScreen(
-                          debugRecentSessions: debugRecentSessions,
-                          embedded: onSelectWorkspaceSession != null,
-                          onSelectWorkspaceSession: onSelectWorkspaceSession,
-                        )
-                      : WorkspaceShellScreen(
-                          key: shellKey,
-                          debugRecentSessions: debugRecentSessions,
-                        ),
+      child: _wrapConnectDeepLinkScope(
+        connectDeepLinkNotifier,
+        router != null
+            ? MaterialApp.router(
+                routerConfig: router.config(
+                  navigatorObservers: () => [SessionRouteObserver()],
+                ),
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: locale,
+                theme: AppTheme.darkTheme.copyWith(platform: platform),
+              )
+            : MaterialApp(
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: locale,
+                theme: AppTheme.darkTheme.copyWith(platform: platform),
+                home: Scaffold(
+                  body: SizedBox(
+                    width: 1400,
+                    height: 900,
+                    child: adaptiveHome
+                        ? AdaptiveHomeScreen(
+                            debugRecentSessions: debugRecentSessions,
+                          )
+                        : sessionListOnly
+                        ? SessionListScreen(
+                            debugRecentSessions: debugRecentSessions,
+                            embedded: onSelectWorkspaceSession != null,
+                            onSelectWorkspaceSession: onSelectWorkspaceSession,
+                          )
+                        : WorkspaceShellScreen(
+                            key: shellKey,
+                            debugRecentSessions: debugRecentSessions,
+                          ),
+                  ),
                 ),
               ),
-            ),
+      ),
     ),
   );
+}
+
+Widget _wrapConnectDeepLinkScope(
+  ValueNotifier<ConnectionParams?>? notifier,
+  Widget child,
+) {
+  if (notifier == null) return child;
+  return ConnectDeepLinkScope(notifier: notifier, child: child);
 }
 
 RecentSession _recentSession(String id) => RecentSession(
@@ -637,10 +671,7 @@ void main() {
       findsOneWidget,
     );
 
-    final messenger = tester.state<ScaffoldMessengerState>(
-      find.byType(ScaffoldMessenger),
-    );
-    messenger.hideCurrentSnackBar();
+    await tester.tap(find.byKey(const ValueKey('app_toast')));
     await tester.pumpAndSettle();
     bridge.emitMessage(
       ErrorMessage(
@@ -690,6 +721,115 @@ void main() {
       find.text('Codex Desktop または Codex App を閉じてから、もう一度お試しください。'),
       findsNothing,
     );
+  });
+
+  testWidgets('rejected resume explains why the tap did nothing', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final bridge = _MockBridgeService();
+    final settingsCubit = await _createSettingsCubit(bridge);
+    final draftService = DraftService(await SharedPreferences.getInstance());
+    final revenueCatService = _FakeRevenueCatService();
+    final supportBannerService = await _createSupportBannerService();
+
+    await tester.pumpWidget(
+      _buildWorkspaceApp(
+        bridge: bridge,
+        settingsCubit: settingsCubit,
+        draftService: draftService,
+        revenueCatService: revenueCatService,
+        supportBannerService: supportBannerService,
+        debugRecentSessions: [_recentSession('one')],
+        sessionListOnly: true,
+      ),
+    );
+    bridge.emitRecentSessions([_recentSession('one')]);
+    await _pumpUi(tester);
+
+    Future<String> tapAndFail() async {
+      final recentSession = find.byKey(const ValueKey('recent_session_one'));
+      await tester.scrollUntilVisible(
+        recentSession,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(recentSession);
+      await _pumpUi(tester);
+      final resumeRequestId =
+          (jsonDecode(bridge.sentMessages.last.toJson())
+                  as Map<String, dynamic>)['resumeRequestId']
+              as String;
+      bridge.emitMessage(
+        SystemMessage(
+          subtype: 'session_resume_failed',
+          sourceSessionId: 'one',
+          resumeRequestId: resumeRequestId,
+        ),
+      );
+      return resumeRequestId;
+    }
+
+    const pathNotAllowed =
+        '"D:\\Projects\\my-app" is outside the folders this Bridge allows. '
+        'Add it to BRIDGE_ALLOWED_DIRS (comma-separated) and restart the '
+        'Bridge.';
+
+    // Bridge 1.106.0 and older: the error carries no sessionId/requestId.
+    await tapAndFail();
+    bridge.emitMessage(
+      const ErrorMessage(
+        message: 'Project path not allowed',
+        errorCode: 'path_not_allowed',
+        path: r'D:\Projects\my-app',
+      ),
+    );
+    await tester.pump();
+    expect(find.text(pathNotAllowed), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('app_toast')));
+    await tester.pumpAndSettle();
+
+    // An unrelated path error with no failed resume pending stays silent.
+    bridge.emitMessage(
+      const ErrorMessage(
+        message: 'Project path not allowed',
+        errorCode: 'path_not_allowed',
+        path: r'D:\Projects\my-app',
+      ),
+    );
+    await tester.pump();
+    expect(find.text(pathNotAllowed), findsNothing);
+
+    // Newer Bridges correlate the error with the resume request.
+    final correlatedRequestId = await tapAndFail();
+    bridge.emitMessage(
+      ErrorMessage(
+        message: 'Project path not allowed',
+        errorCode: 'path_not_allowed',
+        path: r'D:\Projects\my-app',
+        sessionId: 'one',
+        requestId: correlatedRequestId,
+      ),
+    );
+    await tester.pump();
+    expect(find.text(pathNotAllowed), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('app_toast')));
+    await tester.pumpAndSettle();
+
+    // Other resume failures show the Bridge's own message.
+    final otherRequestId = await tapAndFail();
+    bridge.emitMessage(
+      ErrorMessage(
+        message: 'Project not found: p1',
+        errorCode: 'project_not_found',
+        sessionId: 'one',
+        requestId: otherRequestId,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Project not found: p1'), findsOneWidget);
   });
 
   testWidgets(
@@ -1187,7 +1327,7 @@ void main() {
 
     expect(
       find.text(
-        'Bridge is not connected. Connect from the left pane, or open Setup Guide to configure a machine.',
+        'Not connected to a Mac or PC. Connect from the left pane, or open the setup guide to set one up.',
       ),
       findsOneWidget,
     );
@@ -1236,7 +1376,7 @@ void main() {
 
       expect(bridge.disconnectCalled, isTrue);
       expect(find.byKey(const ValueKey('session_list_loading')), findsNothing);
-      expect(find.text('Machines'), findsOneWidget);
+      expect(find.byType(ConnectForm), findsOneWidget);
     },
   );
 
@@ -1280,7 +1420,184 @@ void main() {
     );
     expect(
       find.text(
-        'Bridge is not connected. Connect from the left pane, or open Setup Guide to configure a machine.',
+        'Not connected to a Mac or PC. Connect from the left pane, or open the setup guide to set one up.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  for (final sameTarget in [true, false]) {
+    testWidgets(
+      sameTarget
+          ? 'same Bridge target preserves chat when reconnecting with a new token'
+          : 'switching Bridge target disposes the old chat before reconnecting',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1400, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final bridge = _MockBridgeService(
+          lastUrl: 'ws://machine-a:8765?token=old',
+        );
+        final settingsCubit = await _createSettingsCubit(bridge);
+        final shellKey = GlobalKey<WorkspaceShellScreenState>();
+        await tester.pumpWidget(
+          _buildWorkspaceApp(
+            bridge: bridge,
+            settingsCubit: settingsCubit,
+            draftService: DraftService(await SharedPreferences.getInstance()),
+            revenueCatService: _FakeRevenueCatService(),
+            supportBannerService: await _createSupportBannerService(),
+            shellKey: shellKey,
+          ),
+        );
+        await _pumpUi(tester);
+        const selection = WorkspaceSessionSelection(
+          sessionId: 'old-machine-chat',
+          projectPath: '/workspace/old-machine',
+          provider: Provider.codex,
+        );
+        shellKey.currentState!.selectSession(selection);
+        await _pumpUi(tester);
+        expect(find.byType(CodexSessionScreen), findsOneWidget);
+        bridge.emitConnection(BridgeConnectionState.disconnected);
+        await _pumpUi(tester);
+
+        final preparation = shellKey.currentState!.prepareForBridgeConnection(
+          sameTarget
+              ? 'ws://machine-a:8765/?token=new'
+              : 'ws://machine-b:8765?token=new',
+        );
+        await _pumpUi(tester);
+        await preparation;
+
+        expect(
+          shellKey.currentState!.selectedSession?.sessionId,
+          sameTarget ? selection.sessionId : null,
+        );
+        expect(
+          find.byType(CodexSessionScreen),
+          sameTarget ? findsOneWidget : findsNothing,
+        );
+        bridge.sentMessages.clear();
+        bridge.emitConnection(BridgeConnectionState.connected);
+        await _pumpUi(tester);
+        if (!sameTarget) {
+          expect(
+            bridge.sentMessages.where(
+              (message) =>
+                  jsonDecode(message.toJson())['sessionId'] ==
+                  selection.sessionId,
+            ),
+            isEmpty,
+          );
+        }
+      },
+    );
+  }
+
+  testWidgets('keeps selected chat open through a long disconnect', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final bridge = _MockBridgeService();
+    final settingsCubit = await _createSettingsCubit(bridge);
+    final draftService = DraftService(await SharedPreferences.getInstance());
+    final revenueCatService = _FakeRevenueCatService();
+    final supportBannerService = await _createSupportBannerService();
+    final shellKey = GlobalKey<WorkspaceShellScreenState>();
+    const session = SessionInfo(
+      id: 'reconnect-chat',
+      provider: 'codex',
+      projectPath: '/workspace/project-reconnect-chat',
+      status: 'idle',
+      createdAt: '2025-01-01T00:00:00Z',
+      lastActivityAt: '2025-01-01T00:00:00Z',
+      gitBranch: 'main',
+      lastMessage: 'Waiting',
+    );
+    const selection = WorkspaceSessionSelection(
+      sessionId: 'reconnect-chat',
+      projectPath: '/workspace/project-reconnect-chat',
+      provider: Provider.codex,
+    );
+
+    await tester.pumpWidget(
+      _buildWorkspaceApp(
+        bridge: bridge,
+        settingsCubit: settingsCubit,
+        draftService: draftService,
+        revenueCatService: revenueCatService,
+        supportBannerService: supportBannerService,
+        shellKey: shellKey,
+      ),
+    );
+    await _pumpUi(tester);
+
+    bridge.emitSessions([session]);
+    await _pumpUi(tester);
+    shellKey.currentState!.selectSession(selection);
+    await _pumpUi(tester);
+    bridge.emitMessage(
+      const HistoryMessage(
+        messages: [
+          UserInputMessage(text: 'Keep this conversation open on reconnect.'),
+          AssistantServerMessage(
+            message: AssistantMessage(
+              id: 'reconnect-answer',
+              role: 'assistant',
+              model: 'gpt-5.5',
+              content: [
+                TextContent(
+                  text:
+                      'I will keep this chat open while the bridge reconnects.',
+                ),
+              ],
+            ),
+          ),
+          StatusMessage(status: ProcessStatus.idle),
+        ],
+      ),
+    );
+    await _pumpUi(tester);
+    expect(
+      find.text(
+        'I will keep this chat open while the bridge reconnects.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+
+    bridge.emitConnection(BridgeConnectionState.disconnected);
+    await _pumpUi(tester);
+    await tester.pump(const Duration(hours: 1));
+    await _pumpUi(tester);
+
+    expect(
+      shellKey.currentState!.selectedSession?.sessionId,
+      selection.sessionId,
+    );
+    expect(
+      find.text(
+        'I will keep this chat open while the bridge reconnects.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+
+    bridge.emitConnection(BridgeConnectionState.connected);
+    await _pumpUi(tester);
+    await tester.tap(find.byKey(const ValueKey('disconnect_button')));
+    await _pumpUi(tester);
+
+    expect(bridge.disconnectCalled, isTrue);
+    expect(
+      shellKey.currentState!.selectedSession?.sessionId,
+      selection.sessionId,
+    );
+    expect(
+      find.text(
+        'I will keep this chat open while the bridge reconnects.',
+        findRichText: true,
       ),
       findsOneWidget,
     );
@@ -1360,7 +1677,7 @@ void main() {
         find.byKey(const ValueKey('embedded_settings_back_button')),
         findsNothing,
       );
-      expect(find.text('Machines'), findsOneWidget);
+      expect(find.text('Macs & PCs'), findsOneWidget);
 
       machineManagerService.replaceStatuses([
         MachineWithStatus(
@@ -1501,10 +1818,10 @@ void main() {
       await tester.pump();
       // The closing route remains painted while its native pop completes.
       final toolSlot = find.byKey(const ValueKey('workspace_tool_slot'));
-      final toolOpacity = find
-          .descendant(of: toolSlot, matching: find.byType(Opacity))
+      final toolOffstage = find
+          .descendant(of: toolSlot, matching: find.byType(Offstage))
           .first;
-      expect(tester.widget<Opacity>(toolOpacity).opacity, 1);
+      expect(tester.widget<Offstage>(toolOffstage).offstage, isFalse);
       await tester.pump(const Duration(milliseconds: 100));
       final paneStack = tester.widget<Stack>(
         find.ancestor(of: toolSlot, matching: find.byType(Stack)).first,
@@ -1937,6 +2254,80 @@ void main() {
     expect(find.byType(RecentSessionCard), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'lowered split threshold splits 773px and lets tools cover list',
+    (tester) async {
+      // iPad mini (A20 Pro) landscape Split View leaves 773pt for the app.
+      await tester.binding.setSurfaceSize(const Size(773, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService();
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+      final shellKey = GlobalKey<WorkspaceShellScreenState>();
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          debugRecentSessions: [_recentSession('one')],
+          shellKey: shellKey,
+          platform: TargetPlatform.macOS,
+        ),
+      );
+      await _pumpUi(tester);
+      final shell = shellKey.currentState!;
+      final list = find.byType(SessionListScreen);
+      final center = find.byKey(const ValueKey('workspace_center_slot'));
+      final tool = find.byKey(const ValueKey('workspace_tool_slot'));
+      expect(shell.isSinglePane, isTrue);
+      expect(tester.getSize(list).width, 773);
+
+      settingsCubit.setMultiPaneBreakpoint(768);
+      await _pumpUi(tester);
+      expect(shell.isSinglePane, isFalse);
+      expect(shell.isLeftPaneVisible, isTrue);
+      expect(tester.getSize(list).width, 260);
+      expect(tester.getRect(center).left, 261);
+
+      shell.openGitPane(projectPath: '/tmp/project');
+      await _pumpUi(tester);
+      expect(shell.isLeftPaneVisible, isFalse);
+      expect(tester.getRect(center), const Rect.fromLTRB(0, 0, 532, 900));
+      expect(tester.getSize(tool).width, 240);
+      expect(
+        tester
+            .widgetList<IgnorePointer>(
+              find.ancestor(of: list, matching: find.byType(IgnorePointer)),
+            )
+            .any((widget) => widget.ignoring),
+        isTrue,
+      );
+
+      // Without the list, the tool can grow until the center reaches 360.
+      shell.resizeRightPane(600, 773);
+      await _pumpUi(tester);
+      expect(tester.getSize(tool).width, 412);
+      expect(tester.getSize(center).width, 360);
+
+      shell.closeToolPane();
+      await _pumpUi(tester);
+      expect(shell.isLeftPaneVisible, isTrue);
+      expect(tester.getRect(center).left, 261);
+      expect(find.byType(RecentSessionCard), findsWidgets);
+
+      settingsCubit.setMultiPaneBreakpoint(
+        kWorkspaceDefaultMultiPaneBreakpoint,
+      );
+      await _pumpUi(tester);
+      expect(shell.isSinglePane, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('opens session gallery in right pane', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));
@@ -2544,6 +2935,200 @@ void main() {
     },
   );
 
+  testWidgets(
+    'stopping an actively working session asks for confirmation before stopping',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService();
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+      final shellKey = GlobalKey<WorkspaceShellScreenState>();
+      final session = SessionInfo(
+        id: 'working-1',
+        provider: Provider.claude.value,
+        projectPath: '/Users/demo/project-working-1',
+        status: 'running',
+        createdAt: '2025-01-01T00:00:00Z',
+        lastActivityAt: '2025-01-01T00:00:00Z',
+        gitBranch: 'main',
+        lastMessage: 'Working on task',
+      );
+
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          shellKey: shellKey,
+        ),
+      );
+      await _pumpUi(tester);
+
+      bridge.emitSessions([session]);
+      await _pumpUi(tester);
+
+      await tester.tap(
+        find.byKey(const ValueKey('running_session_stop_button')),
+      );
+      await _pumpUi(tester);
+
+      expect(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+        findsOneWidget,
+      );
+      expect(bridge.stoppedSessionIds, isEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('cancel_stop_session_button')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+        findsNothing,
+      );
+      expect(bridge.stoppedSessionIds, isEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('running_session_stop_button')),
+      );
+      await _pumpUi(tester);
+
+      await tester.tap(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+      );
+      await _pumpUi(tester);
+
+      expect(bridge.stoppedSessionIds, ['working-1']);
+    },
+  );
+
+  testWidgets(
+    'stopping an idle session with running background tasks asks for confirmation',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService();
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+      final shellKey = GlobalKey<WorkspaceShellScreenState>();
+      final session = SessionInfo(
+        id: 'bg-1',
+        provider: Provider.claude.value,
+        projectPath: '/Users/demo/project-bg-1',
+        status: 'idle',
+        backgroundTaskCount: 2,
+        createdAt: '2025-01-01T00:00:00Z',
+        lastActivityAt: '2025-01-01T00:00:00Z',
+        gitBranch: 'main',
+        lastMessage: 'Background task running',
+      );
+
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          shellKey: shellKey,
+        ),
+      );
+      await _pumpUi(tester);
+
+      bridge.emitSessions([session]);
+      await _pumpUi(tester);
+
+      await tester.tap(
+        find.byKey(const ValueKey('running_session_stop_button')),
+      );
+      await _pumpUi(tester);
+
+      expect(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('background tasks'), findsOneWidget);
+      expect(bridge.stoppedSessionIds, isEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+      );
+      await _pumpUi(tester);
+
+      expect(bridge.stoppedSessionIds, ['bg-1']);
+    },
+  );
+
+  testWidgets(
+    'swiping a working session stops it immediately without a confirmation dialog',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService();
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+      final shellKey = GlobalKey<WorkspaceShellScreenState>();
+      final session = SessionInfo(
+        id: 'swipe-working-1',
+        provider: Provider.claude.value,
+        projectPath: '/Users/demo/project-swipe-working-1',
+        status: 'running',
+        backgroundTaskCount: 1,
+        createdAt: '2025-01-01T00:00:00Z',
+        lastActivityAt: '2025-01-01T00:00:00Z',
+        gitBranch: 'main',
+        lastMessage: 'Working on task',
+      );
+
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          shellKey: shellKey,
+        ),
+      );
+      await _pumpUi(tester);
+
+      bridge.emitSessions([session]);
+      await _pumpUi(tester);
+
+      await tester.drag(
+        find.byKey(const ValueKey('running_session_swipe-working-1')),
+        const Offset(-200, 0),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final swipeStop = find.byKey(
+        const ValueKey('running_session_swipe_stop_swipe-working-1'),
+      );
+      expect(swipeStop, findsOneWidget);
+
+      await tester.tap(swipeStop);
+      await _pumpUi(tester);
+
+      expect(
+        find.byKey(const ValueKey('confirm_stop_session_button')),
+        findsNothing,
+      );
+      expect(bridge.stoppedSessionIds, ['swipe-working-1']);
+    },
+  );
+
   testWidgets('remote stopped notification clears selected workspace session', (
     tester,
   ) async {
@@ -2678,7 +3263,7 @@ void main() {
       await _pumpUi(tester);
       expect(
         find.text(
-          'Bridge is not connected. Connect from the left pane, or open Setup Guide to configure a machine.',
+          'Not connected to a Mac or PC. Connect from the left pane, or open the setup guide to set one up.',
         ),
         findsOneWidget,
       );
@@ -2715,11 +3300,383 @@ void main() {
       find.byKey(const ValueKey('workspace_setup_guide_button')),
     );
     await tester.pumpAndSettle();
-    for (var i = 0; i < 5; i++) {
+    // The guide is one page shorter on macOS, where the app runs the Bridge.
+    while (find
+        .byKey(const ValueKey('guide_next_button'))
+        .evaluate()
+        .isNotEmpty) {
       await tester.tap(find.byKey(const ValueKey('guide_next_button')));
       await tester.pumpAndSettle();
     }
     await tester.tap(find.byKey(const ValueKey('guide_done_button')));
     await expectOfflineRoot();
+  });
+
+  group('compact list pane covered by a chat', () {
+    Future<
+      ({
+        _MockBridgeService bridge,
+        GlobalKey<WorkspaceShellScreenState> shellKey,
+        _StaticMachineManagerService machines,
+      })
+    >
+    pumpShell(WidgetTester tester, Size size) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService(lastUrl: 'ws://192.168.1.20:8765');
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+      final shellKey = GlobalKey<WorkspaceShellScreenState>();
+      final machines = _StaticMachineManagerService();
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          shellKey: shellKey,
+          machineManagerCubit: MachineManagerCubit(machines, null),
+        ),
+      );
+      await _pumpUi(tester);
+      return (bridge: bridge, shellKey: shellKey, machines: machines);
+    }
+
+    const selection = WorkspaceSessionSelection(
+      sessionId: 'covering-chat',
+      projectPath: '/Users/demo/project-covering-chat',
+      provider: Provider.codex,
+      isPending: true,
+    );
+
+    testWidgets(
+      'skips list rebuilds while covered and shows current data after back',
+      (tester) async {
+        final (:bridge, :shellKey, :machines) = await pumpShell(
+          tester,
+          const Size(390, 844),
+        );
+        shellKey.currentState!.selectSession(selection);
+        await _pumpUi(tester);
+
+        final homeFinder = find.byType(HomeContent);
+        final homeBefore = tester.widget<HomeContent>(homeFinder);
+        final homeElement = tester.element(homeFinder);
+        expect(find.byType(RunningSessionCard), findsNothing);
+
+        bridge.emitSessions([_runningSession(id: 'background')]);
+        await _pumpUi(tester);
+
+        // The covered list was not rebuilt: same HomeContent instance and no
+        // card for the new running session yet.
+        expect(
+          identical(tester.widget<HomeContent>(homeFinder), homeBefore),
+          isTrue,
+        );
+        expect(find.byType(RunningSessionCard), findsNothing);
+        // Unseen tracking still follows active sessions while covered.
+        expect(
+          homeElement.read<UnseenSessionsCubit>().state,
+          contains('background'),
+        );
+
+        // The connection listener still runs while covered.
+        final requestsBefore = bridge.sessionListRequests;
+        bridge.emitConnection(BridgeConnectionState.reconnecting);
+        await _pumpUi(tester);
+        bridge.emitConnection(BridgeConnectionState.connected);
+        await _pumpUi(tester);
+        expect(bridge.sessionListRequests, greaterThan(requestsBefore));
+        expect(machines.markedConnected, contains('192.168.1.20:8765'));
+        expect(
+          identical(tester.widget<HomeContent>(homeFinder), homeBefore),
+          isTrue,
+        );
+
+        await tester.binding.handlePopRoute();
+        await tester.pump(const Duration(milliseconds: 400));
+        await _pumpUi(tester);
+
+        expect(shellKey.currentState!.selectedSession, isNull);
+        expect(find.byType(RunningSessionCard), findsOneWidget);
+        expect(
+          tester
+              .widget<RunningSessionCard>(find.byType(RunningSessionCard))
+              .isUnseen,
+          isTrue,
+        );
+        // Same element: the list was updated in place, not remounted, so
+        // scroll offset and HomeContent state survive.
+        expect(identical(tester.element(homeFinder), homeElement), isTrue);
+
+        // Updates keep flowing normally once visible again.
+        bridge.emitSessions([
+          _runningSession(id: 'background'),
+          _runningSession(id: 'second'),
+        ]);
+        await _pumpUi(tester);
+        expect(find.byType(RunningSessionCard), findsNWidgets(2));
+      },
+    );
+
+    testWidgets('hides a keyboard left up when the chat closes', (
+      tester,
+    ) async {
+      final (bridge: _, :shellKey, machines: _) = await pumpShell(
+        tester,
+        const Size(390, 844),
+      );
+      shellKey.currentState!.selectSession(selection);
+      await _pumpUi(tester);
+
+      // The chat's text field is gone, but the on-screen keyboard stays up.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      tester.testTextInput.log.clear();
+
+      shellKey.currentState!.clearSelectedSession();
+      await _pumpUi(tester);
+
+      expect(
+        tester.testTextInput.log.any((call) => call.method == 'TextInput.hide'),
+        isTrue,
+      );
+    });
+
+    testWidgets('wide list scroll keeps the center pane keyboard', (
+      tester,
+    ) async {
+      final (:bridge, :shellKey, machines: _) = await pumpShell(
+        tester,
+        const Size(1200, 900),
+      );
+      bridge.emitRecentSessions([
+        for (var i = 0; i < 30; i++) _recentSession('recent-$i'),
+      ]);
+      shellKey.currentState!.openSettingsCenter();
+      await _pumpUi(tester);
+
+      await tester.tap(find.byKey(const ValueKey('settings_search_field')));
+      await tester.pump();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
+      final field = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(const ValueKey('settings_search_field')),
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(field.focusNode.hasFocus, isTrue);
+      tester.testTextInput.log.clear();
+
+      await tester.drag(
+        find.byKey(const ValueKey('session_list')),
+        const Offset(0, -200),
+      );
+      await _pumpUi(tester);
+
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(
+        tester.testTextInput.log.any((call) => call.method == 'TextInput.hide'),
+        isFalse,
+      );
+    });
+
+    testWidgets('keeps the list live while a back swipe reveals it', (
+      tester,
+    ) async {
+      final (:bridge, :shellKey, machines: _) = await pumpShell(
+        tester,
+        const Size(390, 844),
+      );
+      shellKey.currentState!.selectSession(selection);
+      await _pumpUi(tester);
+
+      final homeFinder = find.byType(HomeContent);
+      final homeElement = tester.element(homeFinder);
+      final centerNavigator = tester.state<NavigatorState>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('workspace_center_slot')),
+              matching: find.byType(Navigator),
+            )
+            .first,
+      );
+      bool listTickersEnabled() => TickerMode.valuesOf(homeElement).enabled;
+
+      bridge.emitSessions([_runningSession(id: 'background')]);
+      await _pumpUi(tester);
+      expect(find.byType(RunningSessionCard), findsNothing);
+      expect(listTickersEnabled(), isFalse);
+
+      // Start an interactive back swipe (as the Cupertino back gesture does).
+      centerNavigator.didStartUserGesture();
+      await _pumpUi(tester);
+
+      expect(
+        shellKey.currentState!.selectedSession?.sessionId,
+        selection.sessionId,
+      );
+      expect(find.byType(RunningSessionCard), findsOneWidget);
+      expect(listTickersEnabled(), isTrue);
+
+      // Updates during the drag are shown live.
+      bridge.emitSessions([
+        _runningSession(id: 'background'),
+        _runningSession(id: 'second'),
+      ]);
+      await _pumpUi(tester);
+      expect(find.byType(RunningSessionCard), findsNWidgets(2));
+
+      // A cancelled swipe re-applies the gate.
+      centerNavigator.didStopUserGesture();
+      await _pumpUi(tester);
+      expect(listTickersEnabled(), isFalse);
+      final homeAfterCancel = tester.widget<HomeContent>(homeFinder);
+      bridge.emitSessions([_runningSession(id: 'background')]);
+      await _pumpUi(tester);
+      expect(
+        identical(tester.widget<HomeContent>(homeFinder), homeAfterCancel),
+        isTrue,
+      );
+      expect(find.byType(RunningSessionCard), findsNWidgets(2));
+      expect(identical(tester.element(homeFinder), homeElement), isTrue);
+    });
+
+    testWidgets('wide layout keeps updating the list while a chat is open', (
+      tester,
+    ) async {
+      final (:bridge, :shellKey, machines: _) = await pumpShell(
+        tester,
+        const Size(1400, 900),
+      );
+      shellKey.currentState!.selectSession(selection);
+      await _pumpUi(tester);
+
+      bridge.emitSessions([_runningSession(id: 'background')]);
+      await _pumpUi(tester);
+
+      expect(find.byType(RunningSessionCard), findsOneWidget);
+    });
+  });
+
+  group('connect deep links', () {
+    Future<void> pumpRouterApp(
+      WidgetTester tester,
+      ValueNotifier<ConnectionParams?> notifier,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final bridge = _MockBridgeService(
+        initialState: BridgeConnectionState.disconnected,
+      );
+      final settingsCubit = await _createSettingsCubit(bridge);
+      final draftService = DraftService(await SharedPreferences.getInstance());
+      final revenueCatService = _FakeRevenueCatService();
+      final supportBannerService = await _createSupportBannerService();
+
+      await tester.pumpWidget(
+        _buildWorkspaceApp(
+          bridge: bridge,
+          settingsCubit: settingsCubit,
+          draftService: draftService,
+          revenueCatService: revenueCatService,
+          supportBannerService: supportBannerService,
+          router: AppRouter(),
+          connectDeepLinkNotifier: notifier,
+        ),
+      );
+      await _pumpUi(tester);
+    }
+
+    Future<void> expectConnectAttempted(
+      WidgetTester tester,
+      ValueNotifier<ConnectionParams?> notifier,
+    ) async {
+      // The fake health check fails in tests, so a connection attempt
+      // surfaces the "Server Unreachable" setup guide dialog.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Server Unreachable'), findsOneWidget);
+      expect(notifier.value, isNull);
+    }
+
+    testWidgets('desktop add-machine opens the one-field sheet, which checks '
+        'the target and offers the full form', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final notifier = ValueNotifier<ConnectionParams?>(null);
+      addTearDown(notifier.dispose);
+      await pumpRouterApp(tester, notifier);
+
+      Future<void> openAddMachine() async {
+        final add = find.byKey(
+          const ValueKey('onboarding_manual_add_machine_button'),
+        );
+        await tester.ensureVisible(add);
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+      }
+
+      await openAddMachine();
+      expect(find.byKey(const ValueKey('quick_connect_sheet')), findsOneWidget);
+      expect(find.byType(MachineEditSheet), findsNothing);
+
+      // The health check fails in tests, so the sheet stays open with an
+      // error instead of connecting.
+      await tester.enterText(
+        find.byKey(const ValueKey('quick_connect_input')),
+        '127.0.0.1:9',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('quick_connect_submit_button')),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('quick_connect_error')), findsOneWidget);
+      expect(find.text('Server Unreachable'), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey('quick_connect_advanced_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('quick_connect_sheet')), findsNothing);
+      expect(find.byType(MachineEditSheet), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('link received while the session list is mounted connects', (
+      tester,
+    ) async {
+      final notifier = ValueNotifier<ConnectionParams?>(null);
+      addTearDown(notifier.dispose);
+      await pumpRouterApp(tester, notifier);
+      expect(find.text('Server Unreachable'), findsNothing);
+
+      notifier.value = ConnectionParams(serverUrl: 'ws://127.0.0.1:9');
+      await _pumpUi(tester);
+
+      await expectConnectAttempted(tester, notifier);
+    });
+
+    testWidgets('link received before the session list mounted connects', (
+      tester,
+    ) async {
+      final notifier = ValueNotifier<ConnectionParams?>(
+        ConnectionParams(serverUrl: 'ws://127.0.0.1:9'),
+      );
+      addTearDown(notifier.dispose);
+      await pumpRouterApp(tester, notifier);
+
+      await expectConnectAttempted(tester, notifier);
+    });
   });
 }

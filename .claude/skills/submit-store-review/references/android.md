@@ -57,3 +57,15 @@ fastlane/metadata/android/zh-CN/changelogs/<N>.txt
 - versionCodeが内部トラックにない: release workflowの成功とGoogle Play側の処理状況を確認する。新しいAABをこのスキルで作らない。
 - ポリシー申告や契約の未完了: APIで扱えない項目を報告し、提出を止める。
 - commit成功: editは審査へ送られている。Managed publishingに応じて承認後の公開操作が別途必要か報告する。
+
+## ストア画像・説明文も更新する場合
+
+提出workflowへ `android_upload_metadata=true` を渡す。候補ビルドの本番昇格、
+リリースノート、説明文、スクリーンショットを同じeditで審査へ送る。
+別の `upload-metadata.yml` のAndroid jobを先行させない。先行する素材審査と
+ビルド提出が競合することを避け、`ERROR_IF_IN_REVIEW` による既存審査の保護を維持する。
+アイコン・feature graphicはこのオプションでは変更しない。
+
+## 掲載情報（タイトル・説明文・画像）を同時に変えるとき
+
+`upload-metadata.yml` の Android アップロードは、その場で掲載情報の変更を審査へ送る（`changes_not_sent_for_review` を付けても、2026-12-02 の Sozoro 改名時は審査中になった）。審査中の変更があると `submit-store-review.yml` の Android job は `ERROR_IF_IN_REVIEW` で止まる。掲載情報の審査が終わってから Android の審査提出を再実行する（失敗した job の `gh run rerun --failed` でよい）。既存の審査を取り消して一緒に送り直すことはしない。

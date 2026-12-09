@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../constants/app_constants.dart';
@@ -53,7 +53,7 @@ class MacOSNativeAppBanner extends StatelessWidget {
                   onPressed:
                       onOpen ??
                       () => launchUrl(
-                        Uri.parse(AppConstants.macOSReleasesUrl),
+                        Uri.parse(AppConstants.macOSDownloadUrl),
                         mode: LaunchMode.externalApplication,
                       ),
                   style: TextButton.styleFrom(
@@ -63,7 +63,7 @@ class MacOSNativeAppBanner extends StatelessWidget {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   icon: const Icon(Icons.open_in_new, size: 15),
-                  label: Text(l.openGitHubReleases),
+                  label: Text(l.openMacDownloadPage),
                 ),
               ],
             ),

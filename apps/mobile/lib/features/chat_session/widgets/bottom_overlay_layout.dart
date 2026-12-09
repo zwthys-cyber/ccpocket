@@ -1,4 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'chat_message_list.dart' show isEditableTextFocused;
+import 'floating_composer_layout.dart';
 
 class BottomOverlayLayout extends StatefulWidget {
   final Widget content;
@@ -72,7 +75,10 @@ class _BottomOverlayLayoutState extends State<BottomOverlayLayout> {
             ),
             if (widget.topOverlay != null) widget.topOverlay!,
             if (widget.floatingButtonBuilder != null)
-              widget.floatingButtonBuilder!(bottomObstruction),
+              widget.floatingButtonBuilder!(
+                bottomObstruction +
+                    FloatingComposerStatus.obscuredBottomOf(context),
+              ),
             if (widget.overlay != null)
               Align(
                 alignment: Alignment.bottomCenter,
@@ -85,8 +91,11 @@ class _BottomOverlayLayoutState extends State<BottomOverlayLayout> {
                       alignment: Alignment.bottomCenter,
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
-                        onVerticalDragStart: (_) =>
-                            FocusScope.of(context).unfocus(),
+                        onVerticalDragStart: (_) {
+                          if (isEditableTextFocused()) {
+                            FocusScope.of(context).unfocus();
+                          }
+                        },
                         child:
                             NotificationListener<SizeChangedLayoutNotification>(
                               onNotification: (_) {

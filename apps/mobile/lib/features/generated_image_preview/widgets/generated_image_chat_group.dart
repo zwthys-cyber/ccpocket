@@ -1,11 +1,15 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:extended_image/extended_image.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../media_feedback/media_feedback_scope.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../services/bridge_service.dart';
+import '../../../services/cached_network_image_provider.dart';
 import '../../../theme/app_spacing.dart';
+import '../../../widgets/cached_network_image.dart';
 import '../generated_image_preview_item.dart';
 import '../generated_image_preview_screen.dart';
 
@@ -20,10 +24,16 @@ class GeneratedImageChatGroup extends StatelessWidget {
     : assert(items.length > 0);
 
   void _openPreview(BuildContext context, int index) {
+    final feedback = MediaFeedbackBinding.maybeOf(context);
+    final bridge = context.read<BridgeService?>();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            GeneratedImagePreviewScreen(items: items, initialIndex: index),
+        builder: (_) => GeneratedImagePreviewScreen(
+          items: items,
+          initialIndex: index,
+          feedback: feedback,
+          bridge: bridge,
+        ),
       ),
     );
   }
@@ -117,11 +127,19 @@ class _GeneratedImageChatTile extends StatelessWidget {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: preserveAspectRatio
-                ? _IntrinsicAspectRatioImage(item: item)
+                ? Stack(
+                    children: [
+                      _IntrinsicAspectRatioImage(item: item),
+                      if (item.caption case final caption?)
+                        _GeneratedImageCaption(index: index, caption: caption),
+                    ],
+                  )
                 : Stack(
                     fit: StackFit.expand,
                     children: [
                       _GeneratedImageThumbnail(item: item, fit: BoxFit.cover),
+                      if (item.caption case final caption?)
+                        _GeneratedImageCaption(index: index, caption: caption),
                       if (remainingCount > 0)
                         ColoredBox(
                           color: Colors.black54,
@@ -138,6 +156,47 @@ class _GeneratedImageChatTile extends StatelessWidget {
                         ),
                     ],
                   ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Label pinned to the bottom-left of a thumbnail.
+class _GeneratedImageCaption extends StatelessWidget {
+  final int index;
+  final String caption;
+
+  const _GeneratedImageCaption({required this.index, required this.caption});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 6,
+      right: 6,
+      bottom: 6,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.62),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(
+              caption,
+              key: ValueKey('generated_image_chat_caption_$index'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+              ),
+            ),
           ),
         ),
       ),
@@ -185,9 +244,8 @@ class _IntrinsicAspectRatioImageState
   ImageProvider<Object> _providerFor(GeneratedImagePreviewItem item) {
     final bytes = item.bytes;
     if (bytes != null) return MemoryImage(bytes);
-    return ExtendedNetworkImageProvider(
+    return CachedNetworkImageProvider(
       item.chatImageUrl!,
-      cache: true,
       cacheKey: item.thumbnailCacheKey,
       cacheMaxAge: _cacheMaxAge,
     );
@@ -266,22 +324,20 @@ class _GeneratedImageThumbnail extends StatelessWidget {
       );
     }
 
-    return ExtendedImage.network(
-      item.chatImageUrl!,
+    return CachedNetworkImage(
+      url: item.chatImageUrl!,
       fit: fit,
-      cache: true,
       cacheKey: item.thumbnailCacheKey,
       cacheMaxAge: _cacheMaxAge,
-      loadStateChanged: (state) {
-        return switch (state.extendedImageLoadState) {
-          LoadState.loading => const ColoredBox(
-            color: Color(0x14000000),
-            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          ),
-          LoadState.completed => state.completedWidget,
-          LoadState.failed => const _ThumbnailLoadFailure(),
-        };
+      gaplessPlayback: true,
+      loadingBuilder: (context, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        return const ColoredBox(
+          color: Color(0x14000000),
+          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        );
       },
+      errorBuilder: (_, _, _) => const _ThumbnailLoadFailure(),
     );
   }
 }

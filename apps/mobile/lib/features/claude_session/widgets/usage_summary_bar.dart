@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Compact single-line usage summary shown above the chat.
 ///
@@ -9,8 +9,14 @@ class UsageSummaryBar extends StatelessWidget {
   final int inputTokens;
   final int cachedInputTokens;
   final int outputTokens;
+  final int thoughtTokens;
   final int toolCalls;
   final int fileEdits;
+
+  /// Tokens in the context window and its size, where the agent reports them
+  /// (Antigravity).
+  final int? contextUsed;
+  final int? contextSize;
 
   const UsageSummaryBar({
     super.key,
@@ -19,20 +25,30 @@ class UsageSummaryBar extends StatelessWidget {
     required this.inputTokens,
     required this.cachedInputTokens,
     required this.outputTokens,
+    this.thoughtTokens = 0,
     required this.toolCalls,
     required this.fileEdits,
+    this.contextUsed,
+    this.contextSize,
   });
+
+  // Nothing is in the window before the first turn; `0%` says nothing.
+  bool get _hasContext =>
+      (contextUsed ?? 0) > 0 && contextSize != null && contextSize! > 0;
 
   bool get _hasCost => totalCost > 0;
   bool get _hasDuration =>
       totalDuration != null && totalDuration! > Duration.zero;
   bool get _hasTokenUsage =>
-      inputTokens > 0 || cachedInputTokens > 0 || outputTokens > 0;
+      inputTokens > 0 ||
+      cachedInputTokens > 0 ||
+      outputTokens > 0 ||
+      thoughtTokens > 0;
   bool get _hasToolUsage => toolCalls > 0 || fileEdits > 0;
 
   @override
   Widget build(BuildContext context) {
-    if (!_hasCost && !_hasDuration && !_hasTokenUsage) {
+    if (!_hasCost && !_hasDuration && !_hasTokenUsage && !_hasContext) {
       return const SizedBox.shrink();
     }
 
@@ -64,7 +80,17 @@ class UsageSummaryBar extends StatelessWidget {
             inputTokens: inputTokens,
             cachedInputTokens: cachedInputTokens,
             outputTokens: outputTokens,
+            thoughtTokens: thoughtTokens,
           ),
+        ),
+      );
+    }
+    if (_hasContext) {
+      items.add(
+        _UsageStat(
+          key: const ValueKey('usage_summary_context'),
+          icon: Icons.donut_large_outlined,
+          text: formatContextUsage(contextUsed!, contextSize!),
         ),
       );
     }
@@ -100,12 +126,20 @@ class UsageSummaryBar extends StatelessWidget {
     return SizedBox(
       key: const ValueKey('usage_summary_bar'),
       height: 22,
+      width: double.infinity,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
       ),
     );
+  }
+
+  /// `ctx 12% (126k / 1.0M)`: share of the context window in use.
+  static String formatContextUsage(int used, int size) {
+    final percent = used <= 0 ? 0 : (used / size * 100).round().clamp(1, 100);
+    return 'ctx $percent% (${_formatCompactNumber(used)} / '
+        '${_formatCompactNumber(size)})';
   }
 
   static String _formatDuration(Duration duration) {
@@ -121,15 +155,18 @@ class UsageSummaryBar extends StatelessWidget {
     required int inputTokens,
     required int cachedInputTokens,
     required int outputTokens,
+    int thoughtTokens = 0,
   }) {
     final effectiveInput = inputTokens + cachedInputTokens;
     final inText = _formatCompactNumber(effectiveInput);
     final outText = _formatCompactNumber(outputTokens);
-    if (cachedInputTokens > 0) {
-      final cacheText = _formatCompactNumber(cachedInputTokens);
-      return 'in $inText($cacheText) / out $outText';
-    }
-    return 'in $inText / out $outText';
+    final inPart = cachedInputTokens > 0
+        ? 'in $inText(${_formatCompactNumber(cachedInputTokens)})'
+        : 'in $inText';
+    final thoughtPart = thoughtTokens > 0
+        ? ' / thought ${_formatCompactNumber(thoughtTokens)}'
+        : '';
+    return '$inPart / out $outText$thoughtPart';
   }
 
   static String _formatToolSummary({
@@ -160,7 +197,7 @@ class _UsageStat extends StatelessWidget {
   final IconData icon;
   final String text;
 
-  const _UsageStat({required this.icon, required this.text});
+  const _UsageStat({super.key, required this.icon, required this.text});
 
   @override
   Widget build(BuildContext context) {

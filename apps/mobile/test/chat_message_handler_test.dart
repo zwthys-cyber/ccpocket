@@ -237,6 +237,30 @@ void main() {
       expect(handler.currentThinkingText, isEmpty);
     });
 
+    test('does not duplicate streamed narration delivered as text', () {
+      handler.handle(
+        const ThinkingDeltaMessage(text: 'Running checks now.\n\n'),
+        isBackground: false,
+      );
+
+      final update = handler.handle(
+        AssistantServerMessage(
+          message: AssistantMessage(
+            id: 'msg-narration',
+            role: 'assistant',
+            content: [const TextContent(text: 'Running checks now.')],
+            model: 'test',
+          ),
+        ),
+        isBackground: false,
+      );
+
+      final entry = update.entriesToAdd.single as ServerChatEntry;
+      final assistant = entry.message as AssistantServerMessage;
+      expect(assistant.message.content.whereType<ThinkingContent>(), isEmpty);
+      expect(handler.currentThinkingText, isEmpty);
+    });
+
     test('detects AskUserQuestion tool use', () {
       final update = handler.handle(
         AssistantServerMessage(
@@ -550,6 +574,43 @@ void main() {
     });
   });
 
+  group('AssistantServerMessage image preservation', () {
+    test('retains embedded images when injecting streamed thinking or stripping blank thinking', () {
+      const embedded = ImageRef(
+        id: 'embed-1',
+        url: '/images/embed-1',
+        mimeType: 'image/png',
+      );
+      handler.handle(
+        const ThinkingDeltaMessage(text: 'considering layout'),
+        isBackground: false,
+      );
+      final withInjectedThinking = handler.handle(
+        const AssistantServerMessage(
+          messageUuid: 'a-1',
+          images: [embedded],
+          message: AssistantMessage(
+            id: 'a-1',
+            role: 'assistant',
+            model: 'antigravity',
+            content: [
+              ThinkingContent(thinking: '   '),
+              TextContent(text: '![preview](preview.png)'),
+            ],
+          ),
+        ),
+        isBackground: false,
+      );
+      final entry = withInjectedThinking.entriesToAdd.single as ServerChatEntry;
+      final message = entry.message as AssistantServerMessage;
+      expect(message.images, const [embedded]);
+      expect(
+        message.message.content.whereType<ThinkingContent>().single.thinking,
+        'considering layout',
+      );
+    });
+  });
+
   group('ResultMessage handling', () {
     test('stopped resets all state', () {
       final update = handler.handle(
@@ -595,7 +656,7 @@ void main() {
   });
 
   group('History handling — pending state restoration', () {
-    test('hides Claude init but keeps Codex init visible in history', () {
+    test('keeps init out of the chat for every provider in history', () {
       final update = handler.handle(
         const HistoryMessage(
           messages: [
@@ -611,9 +672,7 @@ void main() {
       );
 
       expect(update.claudeSessionId, 'claude-session');
-      expect(update.entriesToAdd, hasLength(1));
-      final entry = update.entriesToAdd.single as ServerChatEntry;
-      expect((entry.message as SystemMessage).provider, 'codex');
+      expect(update.entriesToAdd, isEmpty);
     });
 
     test('restores project path from session metadata in history', () {
@@ -675,6 +734,40 @@ void main() {
       expect(update.codexModel, 'gpt-5.6-terra');
       expect(update.codexModelReasoningEffort, ReasoningEffort.xhigh);
       expect(update.codexSpeed, CodexSpeed.standard);
+      expect(update.entriesToAdd, isEmpty);
+    });
+
+    test('repeated Codex effort changes stay hidden live and in history', () {
+      final messages = [
+        for (final effort in ['low', 'medium', 'high', 'xhigh', 'high'])
+          SystemMessage(
+            subtype: 'set_codex_model',
+            provider: 'codex',
+            model: 'gpt-5.6-terra',
+            modelReasoningEffort: effort,
+          ),
+      ];
+      for (final message in messages) {
+        final update = handler.handle(
+          message,
+          isBackground: false,
+          isCodex: true,
+        );
+        expect(update.entriesToAdd, isEmpty);
+        expect(
+          update.codexModelReasoningEffort?.value,
+          message.modelReasoningEffort,
+        );
+      }
+
+      final update = handler.handle(
+        HistoryMessage(messages: messages),
+        isBackground: false,
+        isCodex: true,
+      );
+      expect(update.entriesToAdd, isEmpty);
+      expect(update.codexModel, 'gpt-5.6-terra');
+      expect(update.codexModelReasoningEffort, ReasoningEffort.high);
     });
 
     test('restores codex settings metadata without adding a chat entry', () {
@@ -698,6 +791,35 @@ void main() {
       expect(update.codexModel, 'gpt-5.6-terra');
       expect(update.codexModelReasoningEffort, ReasoningEffort.xhigh);
       expect(update.codexSpeed, CodexSpeed.fast);
+    });
+
+    test('applies claude_settings live and from history without entries', () {
+      const message = SystemMessage(
+        subtype: 'claude_settings',
+        provider: 'claude',
+        model: 'opus',
+        effort: 'xhigh',
+        fastMode: true,
+        ultracode: true,
+      );
+      final live = handler.handle(message, isBackground: false);
+      expect(live.claudeUltracode, isTrue);
+      expect(live.entriesToAdd, isEmpty);
+      expect(live.claudeModel, 'opus');
+      expect(live.claudeEffort, ClaudeEffort.xhigh);
+      expect(live.claudeFastMode, isTrue);
+      expect(live.codexModel, isNull);
+      expect(live.replaceClaudeSettings, isTrue);
+      expect(live.claudeSessionId, isNull);
+
+      final restored = handler.handle(
+        const HistoryMessage(messages: [message]),
+        isBackground: false,
+      );
+      expect(restored.entriesToAdd, isEmpty);
+      expect(restored.claudeModel, 'opus');
+      expect(restored.claudeEffort, ClaudeEffort.xhigh);
+      expect(restored.claudeFastMode, isTrue);
     });
 
     test('restores pending permission when status is waitingApproval', () {
@@ -1107,7 +1229,8 @@ void main() {
   });
 
   group('SystemMessage slash command handling', () {
-    test('Codex init with slashCommands populates commands and adds entry', () {
+    test('Codex init with slashCommands populates commands and adds no '
+        'entry', () {
       final update = handler.handle(
         const SystemMessage(
           subtype: 'init',
@@ -1119,7 +1242,7 @@ void main() {
       );
       expect(update.slashCommands, isNotNull);
       expect(update.slashCommands!.length, 3);
-      expect(update.entriesToAdd, hasLength(1));
+      expect(update.entriesToAdd, isEmpty);
     });
 
     test('session_created with cached slashCommands populates commands', () {
@@ -1617,7 +1740,7 @@ void main() {
         l: AppLocalizationsJa(),
       );
 
-      expect(notificationCopy.title, '承認待ち - ccpocket');
+      expect(notificationCopy.title, '承認待ち - Sozoro');
       expect(
         notificationCopy.body,
         'Verify whether Flutter 3.41.6 finished installing',
@@ -1647,7 +1770,7 @@ void main() {
         l: AppLocalizationsJa(),
       );
 
-      expect(notificationCopy.title, '承認待ち - ccpocket');
+      expect(notificationCopy.title, '承認待ち - Sozoro');
       expect(notificationCopy.body, 'Allow this request?');
     });
   });
@@ -2008,6 +2131,21 @@ void main() {
       final message = entry.message as ErrorMessage;
       expect(message.errorCode, 'bridge_update_required');
       expect(message.message, contains('newer Bridge server'));
+    });
+
+    test('set_claude_settings shows bridge update hint', () {
+      final update = handler.handle(
+        const ErrorMessage(
+          message: 'set_claude_settings',
+          errorCode: 'unsupported_message',
+        ),
+        isBackground: false,
+      );
+      final entry = update.entriesToAdd.single as ServerChatEntry;
+      expect(
+        (entry.message as ErrorMessage).errorCode,
+        'bridge_update_required',
+      );
     });
 
     test('set_codex_speed shows bridge update hint', () {

@@ -1,15 +1,16 @@
 import 'package:ccpocket/features/session_list/widgets/machine_card.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/machine.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers/bridge_version_test_values.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.lightTheme,
@@ -32,6 +33,7 @@ Future<void> _pumpCard(
   WidgetTester tester, {
   required MachineStatus status,
   String? version,
+  String? managedBy,
   String? latestBridgeVersion,
   String? lastError,
   bool sshEnabled = true,
@@ -49,7 +51,7 @@ Future<void> _pumpCard(
           lastError: lastError,
           versionInfo: version == null
               ? null
-              : BridgeVersionInfo(version: version),
+              : BridgeVersionInfo(version: version, managedBy: managedBy),
         ),
         onConnect: onConnect ?? () {},
         onStart: () {},
@@ -65,6 +67,35 @@ Future<void> _pumpCard(
 }
 
 void main() {
+  testWidgets('shows the icon of the chosen device kind', (tester) async {
+    Future<IconData?> iconFor(MachineDeviceKind? kind) async {
+      await tester.pumpWidget(
+        _wrap(
+          MachineCard(
+            machineWithStatus: MachineWithStatus(
+              machine: kind == null
+                  ? _machine()
+                  : _machine().copyWith(deviceKind: kind),
+              status: MachineStatus.offline,
+            ),
+            onConnect: () {},
+            onStart: () {},
+            onEdit: () {},
+            onDelete: () {},
+            onUpdate: () {},
+          ),
+        ),
+      );
+      return tester
+          .widget<Icon>(find.byKey(const ValueKey('machine_device_icon')))
+          .icon;
+    }
+
+    expect(await iconFor(null), Icons.laptop);
+    expect(await iconFor(MachineDeviceKind.desktop), isNot(Icons.laptop));
+    expect(await iconFor(MachineDeviceKind.server), Icons.dns_outlined);
+  });
+
   testWidgets('shows friendly text for connection mode errors', (tester) async {
     await _pumpCard(
       tester,
@@ -138,6 +169,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Stop Server'), findsOneWidget);
+    });
+
+    testWidgets('offers no SSH stop or update for a desktop app Bridge', (
+      tester,
+    ) async {
+      await _pumpCard(
+        tester,
+        status: MachineStatus.online,
+        version: olderThanRecommendedBridgeVersion,
+        managedBy: 'desktop-app',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('machine_menu_m1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stop Server'), findsNothing);
+      expect(find.text('Update Bridge'), findsNothing);
     });
 
     testWidgets('shows update menu only for online old bridge with SSH', (

@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../services/connection_url_parser.dart';
 import '../utils/platform_helper.dart';
+import '../widgets/app_toast.dart';
 
 @RoutePage()
 class QrScanScreen extends StatefulWidget {
@@ -14,22 +17,54 @@ class QrScanScreen extends StatefulWidget {
   State<QrScanScreen> createState() => _QrScanScreenState();
 }
 
-class _QrScanScreenState extends State<QrScanScreen> {
+class _QrScanScreenState extends State<QrScanScreen>
+    with WidgetsBindingObserver {
   MobileScannerController? _controller;
   bool _hasPopped = false;
+  bool _cameraPausedForLifecycle = false;
 
   bool get _isSupported => !kIsWeb && isMobilePlatform;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_isSupported) {
       _controller = MobileScannerController();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final controller = _controller;
+    if (controller == null ||
+        _hasPopped ||
+        !controller.value.hasCameraPermission) {
+      return;
+    }
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        if (!_cameraPausedForLifecycle) {
+          _cameraPausedForLifecycle = true;
+          unawaited(controller.stop().catchError((Object _) {}));
+        }
+      case AppLifecycleState.resumed:
+        if (_cameraPausedForLifecycle) {
+          _cameraPausedForLifecycle = false;
+          if (!controller.value.isStarting && !controller.value.isRunning) {
+            unawaited(controller.start().catchError((Object _) {}));
+          }
+        }
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller?.dispose();
     super.dispose();
   }
@@ -50,11 +85,9 @@ class _QrScanScreenState extends State<QrScanScreen> {
     }
 
     // Invalid QR — show error but keep scanning
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Not a valid CC Pocket connection QR code'),
-        duration: Duration(seconds: 2),
-      ),
+    AppToast.of(context).show(
+      'Not a valid Sozoro connection QR code',
+      duration: Duration(seconds: 2),
     );
   }
 

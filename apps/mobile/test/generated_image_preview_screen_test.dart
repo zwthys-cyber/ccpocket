@@ -1,13 +1,126 @@
+import 'package:ccpocket/features/media_feedback/media_feedback_scope.dart';
+import 'package:ccpocket/features/media_feedback/state/media_feedback_cubit.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
+import 'package:ccpocket/features/file_peek/widgets/finder_reveal_button.dart';
 import 'package:ccpocket/features/generated_image_preview/generated_image_preview_item.dart';
+import 'package:ccpocket/services/bridge_service.dart';
 import 'package:ccpocket/features/generated_image_preview/generated_image_preview_screen.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus/share_plus.dart';
 
 void main() {
   group('GeneratedImagePreviewScreen', () {
+    testWidgets(
+      'keeps image instructions separate across pages with keyboard visible',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final cubit = MediaFeedbackCubit(await SharedPreferences.getInstance());
+        addTearDown(cubit.close);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpWidget(
+          _wrapItems(_items, feedback: MediaFeedbackBinding(cubit, 'session')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('media_feedback_input')),
+          'Blue background',
+        );
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 3'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(
+          find.byKey(const ValueKey('generated_image_next_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 3'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          isEmpty,
+        );
+        await tester.enterText(find.byType(TextField), 'Warm lighting');
+        await tester.tap(
+          find.byKey(const ValueKey('generated_image_previous_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'Blue background',
+        );
+        expect(cubit.items('session').length, 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('macOS reveals images that have a path on the Bridge host', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final bridge = BridgeService();
+      addTearDown(bridge.dispose);
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            home: GeneratedImagePreviewScreen(
+              bridge: bridge,
+              items: [
+                GeneratedImagePreviewItem(
+                  id: 'with-path',
+                  bytes: _transparentPng,
+                  mimeType: 'image/png',
+                  prompt: 'A',
+                  savedPath: '/Users/me/project/out/title_a.png',
+                ),
+                GeneratedImagePreviewItem(
+                  id: 'bytes-only',
+                  bytes: _transparentPng,
+                  mimeType: 'image/png',
+                  prompt: 'B',
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final button = tester.widget<FinderRevealButton>(
+          find.byType(FinderRevealButton),
+        );
+        expect(button.projectPath, '/Users/me/project/out');
+        expect(button.filePath, 'title_a.png');
+        expect(
+          find.byKey(const ValueKey('media_save_to_file_button')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('generated_image_next_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(FinderRevealButton), findsNothing);
+        expect(
+          find.byKey(const ValueKey('media_save_to_file_button')),
+          findsOneWidget,
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('shows the selected image prompt and page counter', (
       tester,
     ) async {
@@ -143,7 +256,7 @@ void main() {
       late StateSetter rebuild;
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('en'),
           home: StatefulBuilder(
@@ -187,15 +300,17 @@ Widget _wrapItems(
   List<GeneratedImagePreviewItem> items, {
   int initialIndex = 0,
   Future<void> Function(ShareParams params)? shareImage,
+  MediaFeedbackBinding? feedback,
 }) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     home: GeneratedImagePreviewScreen(
       items: items,
       initialIndex: initialIndex,
       shareImage: shareImage,
+      feedback: feedback,
     ),
   );
 }

@@ -2,23 +2,57 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../models/machine.dart';
 import 'machine_manager_service.dart';
 
+typedef _StartingTunnel = ({String signature, Future<_BridgeTunnel> tunnel});
+
+/// Connects an [SSHClient] to a jump host. Exposed for testing.
+typedef SshJumpClientConnector = Future<SSHClient> Function({
+  required String host,
+  required int port,
+  required String username,
+  required SshAuthType authType,
+  required String? password,
+  required String? privateKey,
+  required Duration timeout,
+  required void Function(String?)? debugLog,
+});
+
 /// Maintains local TCP forwards for Bridge HTTP/WebSocket traffic that must
 /// traverse an SSH jump host.
 class SshBridgeTunnelService {
+  /// Default foreground keepalive interval for SSH jump connections.
+  ///
+  /// `dartssh2`'s built-in 10s keepalive is disabled (`keepAliveInterval: null`)
+  /// so only this single health check timer runs while foregrounded.
+  static const defaultHealthCheckInterval = Duration(seconds: 45);
+
   final MachineManagerService _machineManager;
   final Duration connectionTimeout;
+  final Duration healthCheckInterval;
   final void Function(String?)? debugLog;
+  final SshJumpClientConnector _connectJumpClient;
   final Map<String, _BridgeTunnel> _tunnels = {};
+  final Map<String, _StartingTunnel> _startingTunnels = {};
+  bool _suspendedForBackground = false;
 
   SshBridgeTunnelService(
     this._machineManager, {
     this.connectionTimeout = const Duration(seconds: 10),
+    this.healthCheckInterval = defaultHealthCheckInterval,
     this.debugLog,
-  });
+    @visibleForTesting SshJumpClientConnector? connectJumpClient,
+  }) : _connectJumpClient =
+           connectJumpClient ?? _BridgeTunnel._defaultConnectJumpClient;
+
+  /// Whether tunnels are currently suspended because the app is backgrounded.
+  bool get isSuspendedForBackground => _suspendedForBackground;
+
+  /// Whether a tunnel entry currently exists for [machineId].
+  bool hasTunnel(String machineId) => _tunnels.containsKey(machineId);
 
   Future<String> buildWsUrl(
     Machine machine, {
@@ -48,6 +82,14 @@ class SshBridgeTunnelService {
     return '${machine.useSsl ? 'https' : 'http'}://127.0.0.1:${tunnel.localPort}';
   }
 
+  /// The ID of the machine whose open tunnel listens on [localPort], if any.
+  String? machineIdForLocalPort(int localPort) {
+    for (final entry in _tunnels.entries) {
+      if (entry.value.localPort == localPort) return entry.key;
+    }
+    return null;
+  }
+
   Future<void> closeForMachine(String machineId) async {
     final tunnel = _tunnels.remove(machineId);
     await tunnel?.close();
@@ -68,6 +110,65 @@ class SshBridgeTunnelService {
     }
   }
 
+  /// Suspends all active SSH jump tunnels while the app is in the background.
+  ///
+  /// Cancels periodic health checks, tears down forwarded sockets, and closes
+  /// each remote jump SSH connection while preserving the local loopback port
+  /// mapping so `BridgeService.resumeFromBackground()` can transparently
+  /// re-dial the jump host on demand when returning to foreground.
+  void suspendAllForBackground() {
+    _suspendedForBackground = true;
+    for (final tunnel in _tunnels.values.toList()) {
+      tunnel.suspend();
+    }
+  }
+
+  /// Resumes tunnel forwarding after returning to the foreground.
+  ///
+  /// Jump connections are re-established lazily on the next forwarded
+  /// connection or URL request.
+  void resumeFromBackground() {
+    if (!_suspendedForBackground) return;
+    _suspendedForBackground = false;
+    for (final tunnel in _tunnels.values.toList()) {
+      tunnel.resume();
+    }
+  }
+
+  /// Drops every jump connection but keeps the local ports, as a network
+  /// change would.
+  @visibleForTesting
+  void dropJumpConnectionsForTesting() {
+    for (final tunnel in _tunnels.values) {
+      tunnel.dropJumpConnectionForTesting();
+    }
+  }
+
+  @visibleForTesting
+  bool hasActiveHealthTimerForTesting(String machineId) =>
+      _tunnels[machineId]?.hasActiveHealthTimer ?? false;
+
+  @visibleForTesting
+  bool isJumpClosedForTesting(String machineId) =>
+      _tunnels[machineId]?.isJumpClosed ?? true;
+
+  @visibleForTesting
+  static SSHClient createClientForTesting(
+    SSHSocket socket, {
+    required String username,
+    required SshAuthType authType,
+    String? password,
+    String? privateKey,
+    void Function(String?)? debugLog,
+  }) => _BridgeTunnel._createClient(
+    socket,
+    username: username,
+    authType: authType,
+    password: password,
+    privateKey: privateKey,
+    debugLog: debugLog,
+  );
+
   Future<_BridgeTunnel?> _ensureTunnel(
     Machine machine, {
     String? password,
@@ -85,11 +186,61 @@ class SshBridgeTunnelService {
     }
 
     final signature = _tunnelSignature(machine);
-    final existing = _tunnels[machine.id];
-    if (existing != null && existing.signature == signature) {
-      return existing;
+    final hasOwnCredentials = password != null || promptForPassword != null;
+    Future<_BridgeTunnel>? failedStart;
+    while (true) {
+      final existing = _tunnels[machine.id];
+      if (existing != null && existing.signature == signature) {
+        if (!_suspendedForBackground) {
+          existing.resume();
+        }
+        return existing;
+      }
+
+      // Concurrent callers (for example a connect and a health check) share
+      // one start, so a second tunnel never replaces the one a connection is
+      // using.
+      final starting = _startingTunnels[machine.id];
+      if (starting == null ||
+          starting.signature != signature ||
+          identical(starting.tunnel, failedStart)) {
+        break;
+      }
+      try {
+        return await starting.tunnel;
+      } on SSHAuthError {
+        // The shared start only had the credentials of the caller that began
+        // it (a health check has no password prompt). A caller that brought
+        // its own gets one attempt with them instead of inheriting the error.
+        if (!hasOwnCredentials) rethrow;
+        failedStart = starting.tunnel;
+      }
     }
 
+    final tunnel = _startTunnel(
+      machine,
+      signature: signature,
+      jumpHost: jumpHost,
+      password: password,
+      promptForPassword: promptForPassword,
+    );
+    _startingTunnels[machine.id] = (signature: signature, tunnel: tunnel);
+    try {
+      return await tunnel;
+    } finally {
+      if (identical(_startingTunnels[machine.id]?.tunnel, tunnel)) {
+        _startingTunnels.remove(machine.id);
+      }
+    }
+  }
+
+  Future<_BridgeTunnel> _startTunnel(
+    Machine machine, {
+    required String signature,
+    required String jumpHost,
+    String? password,
+    Future<String?> Function()? promptForPassword,
+  }) async {
     await closeForMachine(machine.id);
 
     final credentials = await _resolveJumpCredentials(
@@ -111,9 +262,18 @@ class SshBridgeTunnelService {
       targetHost: machine.host,
       targetPort: machine.port,
       connectionTimeout: connectionTimeout,
+      healthCheckInterval: healthCheckInterval,
       debugLog: debugLog,
+      connectJumpClient: _connectJumpClient,
     );
+    if (_suspendedForBackground) {
+      tunnel.suspend();
+    }
+    // A start for other settings may have finished meanwhile; close it rather
+    // than leave its local port and health check running unreachable.
+    final replaced = _tunnels[machine.id];
     _tunnels[machine.id] = tunnel;
+    if (replaced != null) unawaited(replaced.close());
     return tunnel;
   }
 
@@ -213,23 +373,56 @@ class _JumpCredentials {
 class _BridgeTunnel {
   final String machineId;
   final String signature;
-  final SSHClient _jumpClient;
-  final ServerSocket _server;
-  final StreamSubscription<Socket> _serverSubscription;
+  final String _jumpHost;
+  final int _jumpPort;
+  final String _jumpUsername;
+  final SshAuthType _authType;
+  final String? _password;
+  final String? _privateKey;
+  final String _targetHost;
+  final int _targetPort;
+  final Duration _connectionTimeout;
+  final Duration _healthCheckInterval;
+  final void Function(String?)? _debugLog;
+  final SshJumpClientConnector _connectJumpClient;
+  SSHClient _jumpClient;
+  Future<SSHClient>? _redial;
+  late final ServerSocket _server;
+  late final StreamSubscription<Socket> _serverSubscription;
   final Set<Socket> _localSockets = {};
   final Set<SSHSocket> _remoteSockets = {};
+  Timer? _healthTimer;
+  bool _checkingHealth = false;
+  bool _suspended = false;
+  bool _closed = false;
+
+  /// How long a quick liveness probe waits before treating the jump
+  /// connection as dead.
+  static const _probeTimeout = Duration(seconds: 5);
 
   _BridgeTunnel._({
     required this.machineId,
     required this.signature,
-    required SSHClient jumpClient,
-    required ServerSocket server,
-    required StreamSubscription<Socket> serverSubscription,
-  }) : _jumpClient = jumpClient,
-       _server = server,
-       _serverSubscription = serverSubscription;
+    required this._jumpHost,
+    required this._jumpPort,
+    required this._jumpUsername,
+    required this._authType,
+    required this._password,
+    required this._privateKey,
+    required this._targetHost,
+    required this._targetPort,
+    required this._connectionTimeout,
+    required this._healthCheckInterval,
+    required this._debugLog,
+    required this._connectJumpClient,
+    required this._jumpClient,
+  });
 
   int get localPort => _server.port;
+
+  bool get hasActiveHealthTimer => _healthTimer?.isActive ?? false;
+
+  bool get isJumpClosed => _jumpClient.isClosed;
 
   static Future<_BridgeTunnel> start({
     required String machineId,
@@ -243,45 +436,138 @@ class _BridgeTunnel {
     required String targetHost,
     required int targetPort,
     required Duration connectionTimeout,
+    required Duration healthCheckInterval,
+    required void Function(String?)? debugLog,
+    required SshJumpClientConnector connectJumpClient,
+  }) async {
+    final jumpClient = await connectJumpClient(
+      host: jumpHost,
+      port: jumpPort,
+      username: jumpUsername,
+      authType: authType,
+      password: password,
+      privateKey: privateKey,
+      timeout: connectionTimeout,
+      debugLog: debugLog,
+    );
+    final tunnel = _BridgeTunnel._(
+      machineId: machineId,
+      signature: signature,
+      jumpHost: jumpHost,
+      jumpPort: jumpPort,
+      jumpUsername: jumpUsername,
+      authType: authType,
+      password: password,
+      privateKey: privateKey,
+      targetHost: targetHost,
+      targetPort: targetPort,
+      connectionTimeout: connectionTimeout,
+      healthCheckInterval: healthCheckInterval,
+      debugLog: debugLog,
+      connectJumpClient: connectJumpClient,
+      jumpClient: jumpClient,
+    );
+    try {
+      tunnel._server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      tunnel._serverSubscription = tunnel._server.listen(
+        tunnel._handleLocalSocket,
+      );
+      tunnel._startHealthTimer();
+      return tunnel;
+    } catch (_) {
+      _closeQuietly(jumpClient);
+      rethrow;
+    }
+  }
+
+  void _startHealthTimer() {
+    if (_closed || _suspended) return;
+    _healthTimer?.cancel();
+    _healthTimer = Timer.periodic(
+      _healthCheckInterval,
+      (_) => unawaited(_checkJumpHealth()),
+    );
+  }
+
+  void suspend() {
+    if (_closed || _suspended) return;
+    _suspended = true;
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    for (final socket in _localSockets.toList()) {
+      socket.destroy();
+    }
+    _localSockets.clear();
+    for (final socket in _remoteSockets.toList()) {
+      socket.destroy();
+    }
+    _remoteSockets.clear();
+    _closeQuietly(_jumpClient);
+  }
+
+  void resume() {
+    if (_closed || !_suspended) return;
+    _suspended = false;
+    if (!_jumpClient.isClosed) {
+      _startHealthTimer();
+    }
+  }
+
+  static Future<SSHClient> _defaultConnectJumpClient({
+    required String host,
+    required int port,
+    required String username,
+    required SshAuthType authType,
+    required String? password,
+    required String? privateKey,
+    required Duration timeout,
     required void Function(String?)? debugLog,
   }) async {
-    final jumpSocket = await SSHSocket.connect(
-      jumpHost,
-      jumpPort,
-      timeout: connectionTimeout,
-    );
-    final jumpClient = _createClient(
-      jumpSocket,
-      username: jumpUsername,
+    final socket = await SSHSocket.connect(host, port, timeout: timeout);
+    final client = _createClient(
+      socket,
+      username: username,
       authType: authType,
       password: password,
       privateKey: privateKey,
       debugLog: debugLog,
     );
-
     try {
-      await jumpClient.ping().timeout(connectionTimeout);
-      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-      late final _BridgeTunnel tunnel;
-      final subscription = server.listen((localSocket) async {
-        tunnel._handleLocalSocket(
-          localSocket,
-          targetHost: targetHost,
-          targetPort: targetPort,
-          connectionTimeout: connectionTimeout,
-        );
-      });
-      tunnel = _BridgeTunnel._(
-        machineId: machineId,
-        signature: signature,
-        jumpClient: jumpClient,
-        server: server,
-        serverSubscription: subscription,
-      );
-      return tunnel;
+      await client.ping().timeout(timeout);
+      return client;
     } catch (_) {
-      jumpClient.close();
+      _closeQuietly(client);
       rethrow;
+    }
+  }
+
+  /// Closes [client] without waiting; a dead connection may fail to close
+  /// cleanly, which is not an error here.
+  static void _closeQuietly(SSHClient client) {
+    unawaited(client.close().catchError((Object _) {}));
+  }
+
+  static Future<bool> _responds(SSHClient client, Duration timeout) async {
+    try {
+      await client.ping().timeout(timeout);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _checkJumpHealth() async {
+    if (_closed || _suspended || _checkingHealth || _redial != null) return;
+    _checkingHealth = true;
+    try {
+      final client = _jumpClient;
+      if (client.isClosed) return;
+      if (await _responds(client, _connectionTimeout)) return;
+      if (_closed || _suspended || !identical(client, _jumpClient)) return;
+      _debugLog?.call('Bridge tunnel: jump host stopped answering');
+      _closeQuietly(client);
+    } finally {
+      _checkingHealth = false;
     }
   }
 
@@ -301,6 +587,7 @@ class _BridgeTunnel {
         socket,
         username: username,
         onPasswordRequest: () => password,
+        keepAliveInterval: null,
         printDebug: debugLog,
       );
     }
@@ -312,22 +599,24 @@ class _BridgeTunnel {
       socket,
       username: username,
       identities: SSHKeyPair.fromPem(privateKey),
+      keepAliveInterval: null,
       printDebug: debugLog,
     );
   }
 
-  Future<void> _handleLocalSocket(
-    Socket localSocket, {
-    required String targetHost,
-    required int targetPort,
-    required Duration connectionTimeout,
-  }) async {
+  Future<void> _handleLocalSocket(Socket localSocket) async {
+    if (_closed || _suspended) {
+      localSocket.destroy();
+      return;
+    }
     _localSockets.add(localSocket);
 
     try {
-      final remoteSocket = await _jumpClient
-          .forwardLocal(targetHost, targetPort)
-          .timeout(connectionTimeout);
+      final remoteSocket = await _openForward();
+      if (_closed || _suspended) {
+        remoteSocket.destroy();
+        throw StateError('Bridge tunnel unavailable');
+      }
       _remoteSockets.add(remoteSocket);
 
       localSocket.listen(
@@ -356,7 +645,77 @@ class _BridgeTunnel {
     }
   }
 
+  /// Opens a channel to the Bridge through the jump host.
+  ///
+  /// The jump connection can die without notice when the device changes
+  /// networks or sleeps: the local port stays open, but nothing behind it
+  /// answers, so every automatic Bridge reconnect to the same local URL would
+  /// fail. When the connection is closed, or opening the channel times out
+  /// and the jump host no longer answers, reconnect to the jump host once and
+  /// retry. Errors from a jump host that still answers (for example while the
+  /// Bridge restarts, or on a slow network) are passed through as is.
+  Future<SSHSocket> _openForward() async {
+    final client = _jumpClient;
+    if (!client.isClosed) {
+      try {
+        return await client
+            .forwardLocal(_targetHost, _targetPort)
+            .timeout(_connectionTimeout);
+      } on TimeoutException {
+        if (await _responds(client, _probeTimeout)) rethrow;
+        _debugLog?.call('Bridge tunnel: jump host did not answer');
+      } catch (_) {
+        if (!client.isClosed) rethrow;
+      }
+    }
+    final fresh = await _replaceJumpClient(client);
+    return fresh
+        .forwardLocal(_targetHost, _targetPort)
+        .timeout(_connectionTimeout);
+  }
+
+  /// Replaces [stale] with a new jump connection. Local sockets that fail at
+  /// the same time share one reconnect.
+  Future<SSHClient> _replaceJumpClient(SSHClient stale) {
+    if (_closed || _suspended) {
+      return Future.error(StateError('Bridge tunnel unavailable'));
+    }
+    if (!identical(_jumpClient, stale)) return Future.value(_jumpClient);
+    return _redial ??= () async {
+      try {
+        _closeQuietly(stale);
+        final next = await _connectJumpClient(
+          host: _jumpHost,
+          port: _jumpPort,
+          username: _jumpUsername,
+          authType: _authType,
+          password: _password,
+          privateKey: _privateKey,
+          timeout: _connectionTimeout,
+          debugLog: _debugLog,
+        );
+        if (_closed || _suspended) {
+          _closeQuietly(next);
+          throw StateError('Bridge tunnel unavailable');
+        }
+        _jumpClient = next;
+        _startHealthTimer();
+        _debugLog?.call('Bridge tunnel: reconnected to the jump host');
+        return next;
+      } finally {
+        _redial = null;
+      }
+    }();
+  }
+
+  /// Closes the jump connection but keeps the local port, as when the
+  /// network drops.
+  void dropJumpConnectionForTesting() => _closeQuietly(_jumpClient);
+
   Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _healthTimer?.cancel();
     await _serverSubscription.cancel();
     await _server.close();
     for (final socket in _localSockets.toList()) {
@@ -365,6 +724,6 @@ class _BridgeTunnel {
     for (final socket in _remoteSockets.toList()) {
       socket.destroy();
     }
-    _jumpClient.close();
+    _closeQuietly(_jumpClient);
   }
 }

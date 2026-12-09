@@ -1,18 +1,22 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
+import 'package:ccpocket/theme/provider_style.dart';
 import 'package:ccpocket/widgets/session_card.dart';
+import 'package:ccpocket/widgets/session_card/settings_summary.dart';
+import 'package:ccpocket/widgets/session_card/status_accent.dart';
 import 'package:ccpocket/widgets/session_visual_status.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -76,6 +80,35 @@ void main() {
       }
     });
   }
+
+  testWidgets('recent card shows the date unless timeOnly is set', (
+    tester,
+  ) async {
+    // Local time in a past year, so the default label is always y/M/d.
+    final modified = DateTime(2020, 3, 4, 9, 5);
+    final session = RecentSession.fromJson({
+      'sessionId': 'old-session',
+      'provider': 'claude',
+      'projectPath': '/tmp/project',
+      'firstPrompt': 'Old session',
+      'created': modified.toIso8601String(),
+      'modified': modified.toIso8601String(),
+      'gitBranch': 'main',
+      'isSidechain': false,
+    });
+
+    await tester.pumpWidget(
+      _wrap(RecentSessionCard(session: session, onTap: () {})),
+    );
+    expect(find.text('2020/3/4'), findsOneWidget);
+    expect(find.text('09:05'), findsNothing);
+
+    await tester.pumpWidget(
+      _wrap(RecentSessionCard(session: session, timeOnly: true, onTap: () {})),
+    );
+    expect(find.text('09:05'), findsOneWidget);
+    expect(find.text('2020/3/4'), findsNothing);
+  });
 
   group('SessionInfo.fromJson', () {
     test('parses gitBranch, lastMessage', () {
@@ -188,9 +221,7 @@ void main() {
   });
 
   group('RunningSessionCard', () {
-    testWidgets('shows the ccpocket Project name while running', (
-      tester,
-    ) async {
+    testWidgets('shows the Sozoro Project name while running', (tester) async {
       final session = SessionInfo(
         id: 'workspace-session',
         provider: 'codex',
@@ -306,7 +337,73 @@ void main() {
         ),
       );
 
-      expect(cardRect.right - pinRect.right, 12);
+      expect(cardRect.right - pinRect.right, 10);
+    });
+
+    testWidgets('extends pin and stop taps to the header edges', (
+      tester,
+    ) async {
+      final session = SessionInfo(
+        id: 'hit-area',
+        projectPath: '/home/user/my-app',
+        status: 'running',
+        createdAt: DateTime.now().toIso8601String(),
+        lastActivityAt: DateTime.now().toIso8601String(),
+      );
+      var toggles = 0;
+      var stops = 0;
+      var opens = 0;
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session,
+            onTap: () => opens++,
+            onStop: () => stops++,
+            onTogglePinned: () => toggles++,
+          ),
+        ),
+      );
+
+      final cardRect = tester.getRect(find.byType(Card));
+      final pinRect = tester.getRect(
+        find.byKey(const ValueKey('running_session_pin_hit-area_button')),
+      );
+      final stopRect = tester.getRect(
+        find.byKey(const ValueKey('running_session_stop_button')),
+      );
+      // The visible buttons keep their size and spacing.
+      expect(pinRect.size, const Size(28, 18));
+      expect(stopRect.left - pinRect.right, 6);
+      expect(cardRect.right - stopRect.right, 10);
+
+      final pinHit = tester.getRect(
+        find.byKey(const ValueKey('running_session_pin_hit-area_hit')),
+      );
+      final stopHit = tester.getRect(
+        find.byKey(const ValueKey('running_session_stop_hit')),
+      );
+      // The card has a 3px vertical margin outside its surface.
+      expect(pinHit.top, cardRect.top + 3);
+      expect(stopHit.right, cardRect.right);
+      expect(pinHit.right, stopHit.left);
+      expect(pinHit.bottom, stopHit.bottom);
+
+      // Taps just outside the visible buttons and at the header edges.
+      await tester.tapAt(pinRect.topLeft + const Offset(-4, -4));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tapAt(pinRect.bottomRight + const Offset(2, 2));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(toggles, 2);
+      // The card clips its rounded corner, so probe the right and top edges
+      // instead of the exact corner.
+      await tester.tapAt(Offset(stopHit.right - 2, stopHit.center.dy));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tapAt(Offset(stopHit.center.dx, stopHit.top + 2));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tapAt(stopRect.bottomLeft + const Offset(-2, 1));
+      expect(stops, 3);
+      expect(opens, 0);
     });
 
     test('maps visual status for running plan session', () {
@@ -336,34 +433,39 @@ void main() {
       expect(visual.showPlanBadge, isTrue);
     });
 
-    testWidgets('displays gitBranch and lastMessage', (tester) async {
-      final session = SessionInfo(
-        id: 'test-id',
-        projectPath: '/home/user/my-app',
-        status: 'running',
-        createdAt: DateTime.now().toIso8601String(),
-        lastActivityAt: DateTime.now().toIso8601String(),
-        gitBranch: 'feat/auth',
-        lastMessage: 'Implemented login flow',
-      );
+    testWidgets(
+      'omits gitBranch text and renders unnamed lastMessage on 1 line',
+      (tester) async {
+        final session = SessionInfo(
+          id: 'test-id',
+          projectPath: '/home/user/my-app',
+          status: 'running',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          gitBranch: 'feat/auth',
+          lastMessage: 'Implemented login flow',
+        );
 
-      await tester.pumpWidget(
-        _wrap(
-          RunningSessionCard(
-            session: session,
-            onTap: () {},
-            onApproveAlways: (_) {},
+        await tester.pumpWidget(
+          _wrap(
+            RunningSessionCard(
+              session: session,
+              onTap: () {},
+              onApproveAlways: (_) {},
+            ),
           ),
-        ),
-      );
+        );
 
-      // Git branch text
-      expect(find.text('feat/auth'), findsOneWidget);
-      // Last message text
-      expect(find.text('Implemented login flow'), findsOneWidget);
-      // Fork icon
-      expect(find.byIcon(Icons.fork_right), findsOneWidget);
-    });
+        // Branch names are omitted from session cards.
+        expect(find.text('feat/auth'), findsNothing);
+        expect(find.byIcon(Icons.fork_right), findsNothing);
+        // Last message is shown on a single header line when unnamed.
+        final messageText = tester.widget<Text>(
+          find.text('Implemented login flow'),
+        );
+        expect(messageText.maxLines, 1);
+      },
+    );
 
     testWidgets('hides info row when gitBranch empty', (tester) async {
       final session = SessionInfo(
@@ -407,12 +509,269 @@ void main() {
         ),
       );
 
-      // Status label in bar
-      expect(find.text('Working'), findsOneWidget);
+      // Status conveyed by dot tooltip; unnamed header shows muted placeholder
+      expect(find.byTooltip('Working'), findsOneWidget);
+      expect(find.text('Working'), findsNothing);
+      expect(find.text('No Name'), findsOneWidget);
       // Project name as badge
       expect(find.text('my-app'), findsOneWidget);
       // Stop button removed (swipe-to-stop only)
       expect(find.byIcon(Icons.stop_circle_outlined), findsNothing);
+    });
+
+    SessionInfo backgroundSession({
+      required String provider,
+      String status = 'idle',
+      int tasks = 0,
+      int agents = 0,
+    }) => SessionInfo(
+      id: 'bg-$provider-$status',
+      provider: provider,
+      projectPath: '/home/user/my-app',
+      status: status,
+      createdAt: DateTime.now().toIso8601String(),
+      lastActivityAt: DateTime.now().toIso8601String(),
+      backgroundTaskCount: tasks,
+      backgroundAgentCount: agents,
+    );
+
+    testWidgets('shows an idle Claude session as Ready with an agent count', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: backgroundSession(provider: 'claude', tasks: 2, agents: 2),
+            onTap: () {},
+          ),
+        ),
+      );
+
+      expect(find.byTooltip('Ready'), findsOneWidget);
+      expect(find.byTooltip('Working'), findsNothing);
+      expect(find.text('Working'), findsNothing);
+      final agents = find.byKey(const ValueKey('session_card_subagent_badge'));
+      final running = Theme.of(tester.element(agents))
+          .extension<AppColors>()!
+          .statusRunning;
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(
+                of: agents,
+                matching: find.byIcon(Icons.hub_outlined),
+              ),
+            )
+            .color,
+        running,
+      );
+      expect(
+        find.descendant(of: agents, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: agents, matching: find.byIcon(Icons.hub_outlined)),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('2 agents'), findsOneWidget);
+      expect(find.text('2 agents'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('session_card_background_badge')),
+        findsNothing,
+      );
+    });
+
+    testWidgets(
+      'shows Antigravity swarm agent count badge like Claude subagents',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            RunningSessionCard(
+              session: backgroundSession(
+                provider: 'antigravity',
+                status: 'running',
+                tasks: 3,
+                agents: 3,
+              ),
+              onTap: () {},
+            ),
+          ),
+        );
+
+        expect(find.byTooltip('Working'), findsOneWidget);
+        final agents = find.byKey(
+          const ValueKey('session_card_subagent_badge'),
+        );
+        expect(agents, findsOneWidget);
+        expect(
+          find.descendant(of: agents, matching: find.text('3')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: agents,
+            matching: find.byIcon(Icons.hub_outlined),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('3 agents'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('session_card_background_badge')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets('shows counts for background shells and monitors', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: backgroundSession(provider: 'claude', tasks: 3, agents: 1),
+            onTap: () {},
+          ),
+        ),
+      );
+
+      expect(find.byTooltip('Ready'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('session_card_subagent_badge')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+      final badge = find.byKey(const ValueKey('session_card_background_badge'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(find.text('Background 2'), findsNothing);
+      final running = Theme.of(tester.element(badge))
+          .extension<AppColors>()!
+          .statusRunning;
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(
+                of: badge,
+                matching: find.byIcon(Icons.layers_outlined),
+              ),
+            )
+            .color,
+        running,
+      );
+    });
+
+    testWidgets('marks a session whose directory has a terminal running', (
+      tester,
+    ) async {
+      SessionInfo session(Map<String, dynamic> extra) => SessionInfo.fromJson({
+        'id': 's1',
+        'provider': 'claude',
+        'projectPath': '/home/user/my-app',
+        'status': 'idle',
+        'createdAt': DateTime.now().toIso8601String(),
+        'lastActivityAt': DateTime.now().toIso8601String(),
+        ...extra,
+      });
+      final badge = find.byKey(const ValueKey('session_card_terminal_badge'));
+
+      // A Bridge without terminals does not send the count.
+      await tester.pumpWidget(
+        _wrap(RunningSessionCard(session: session({}), onTap: () {})),
+      );
+      expect(badge, findsNothing);
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session({'terminalCount': 1}),
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(badge, findsOneWidget);
+      expect(find.byTooltip('Terminal running'), findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.byType(Text)),
+        findsNothing,
+      );
+      // A shell left open is not work in progress: the status stays Ready.
+      expect(find.byTooltip('Ready'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session({'terminalCount': 3}),
+            onTap: () {},
+          ),
+        ),
+      );
+      expect(
+        find.descendant(of: badge, matching: find.text('3')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('3 terminals running'), findsOneWidget);
+    });
+
+    testWidgets('places the background badge in the footer row, not header', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: backgroundSession(
+              provider: 'claude',
+              status: 'running',
+              tasks: 2,
+            ),
+            onTap: () {},
+            onStop: () {},
+            onTogglePinned: () {},
+          ),
+        ),
+      );
+
+      final badgeRect = tester.getRect(
+        find.byKey(const ValueKey('session_card_background_badge')),
+      );
+      final projectRect = tester.getRect(find.text('my-app'));
+      final pinRect = tester.getRect(
+        find.byKey(
+          const ValueKey('running_session_pin_bg-claude-running_button'),
+        ),
+      );
+      // The background count sits on the footer row alongside the project
+      // badge rather than crowding the header row.
+      expect((badgeRect.center.dy - projectRect.center.dy).abs(), lessThan(4));
+      expect(badgeRect.top, greaterThan(pinRect.bottom));
+    });
+
+    testWidgets('a Codex session with leftover terminals stays Ready', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: backgroundSession(provider: 'codex', tasks: 2, agents: 1),
+            onTap: () {},
+          ),
+        ),
+      );
+
+      expect(find.byTooltip('Ready'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('session_card_subagent_badge')),
+        findsNothing,
+      );
+      final badge = find.byKey(const ValueKey('session_card_background_badge'));
+      expect(
+        find.descendant(of: badge, matching: find.text('2')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows compact queue badge when queued input exists', (
@@ -437,9 +796,15 @@ void main() {
       );
 
       expect(find.byKey(const ValueKey('session_card_queue_badge')), findsOne);
-      expect(find.text('Queued'), findsOneWidget);
-      expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+      expect(find.text('Queued'), findsNothing);
+      expect(find.byIcon(Icons.schedule_send_outlined), findsOneWidget);
       expect(find.text('Follow up after this finishes'), findsNothing);
+      // Queue icon lives on the meta row alongside the project badge.
+      final queueRect = tester.getRect(
+        find.byKey(const ValueKey('session_card_queue_badge')),
+      );
+      final projectRect = tester.getRect(find.text('my-app'));
+      expect((queueRect.center.dy - projectRect.center.dy).abs(), lessThan(4));
     });
 
     testWidgets('hides queue badge when queued input is absent', (
@@ -492,7 +857,8 @@ void main() {
         ),
       );
 
-      expect(find.text('Needs You'), findsOneWidget);
+      expect(find.byTooltip('Needs You: Approve Bash'), findsOneWidget);
+      expect(find.text('Needs You'), findsNothing);
       expect(find.byKey(const ValueKey('session_card_queue_badge')), findsOne);
       expect(find.byIcon(Icons.stop_circle_outlined), findsOneWidget);
     });
@@ -515,10 +881,11 @@ void main() {
 
       // Plan text badge was removed; plan mode is now indicated by
       // an orbiting light on the status dot (visual only, no key).
-      expect(find.text('Working'), findsOneWidget);
+      expect(find.byTooltip('Working'), findsOneWidget);
+      expect(find.text('No Name'), findsOneWidget);
     });
 
-    testWidgets('shows codex settings summary for codex provider', (
+    testWidgets('shows compact codex settings summary for codex provider', (
       tester,
     ) async {
       final session = SessionInfo(
@@ -537,12 +904,45 @@ void main() {
         _wrap(RunningSessionCard(session: session, onTap: () {})),
       );
 
-      expect(find.text('gpt-5.3-codex Default'), findsOneWidget);
-      expect(find.text('On Request'), findsOneWidget);
-      expect(find.text('Sandbox'), findsOneWidget);
-      expect(find.byIcon(Icons.tune), findsOneWidget);
-      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(find.text('GPT-5.3'), findsOneWidget);
+      // Default reasoning, standard approval policy, and sandbox-on are omitted
+      // in the compact card footer to save horizontal and vertical space.
+      expect(find.text('gpt-5.3-codex Default'), findsNothing);
+      expect(find.text('On Request'), findsNothing);
+      expect(find.text('Sandbox'), findsNothing);
+      expect(find.byIcon(Icons.tune), findsNothing);
+      expect(find.byIcon(Icons.shield_outlined), findsNothing);
+      expect(find.byType(ProviderIcon), findsOneWidget);
     });
+
+    testWidgets(
+      'shows sandbox-off warning and hides approval mode on compact codex card',
+      (tester) async {
+        final session = SessionInfo(
+          id: 'codex-danger',
+          provider: 'codex',
+          projectPath: '/home/user/my-app',
+          status: 'running',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          codexModel: 'gpt-5.3-codex',
+          codexModelReasoningEffort: 'high',
+          codexSandboxMode: 'danger-full-access',
+          codexApprovalPolicy: 'never',
+        );
+
+        await tester.pumpWidget(
+          _wrap(RunningSessionCard(session: session, onTap: () {})),
+        );
+
+        expect(find.text('GPT-5.3 H'), findsOneWidget);
+        expect(find.byIcon(Icons.flash_on), findsNothing);
+        expect(find.byIcon(Icons.warning_amber), findsOneWidget);
+        expect(find.byTooltip('Sandbox Off'), findsOneWidget);
+        expect(find.text('Never Ask'), findsNothing);
+        expect(find.text('Sandbox Off'), findsNothing);
+      },
+    );
 
     testWidgets(
       'selected running session uses border emphasis without selection fill',
@@ -579,6 +979,114 @@ void main() {
       },
     );
 
+    testWidgets(
+      'left-edge status accent renders for working, approval, and unseen ready, but hides for seen ready',
+      (tester) async {
+        final now = DateTime.now().toIso8601String();
+
+        // Working session: visible, pulsing, statusRunning color.
+        await tester.pumpWidget(
+          _wrap(
+            RunningSessionCard(
+              session: SessionInfo(
+                id: 'accent-working',
+                projectPath: '/home/user/my-app',
+                status: 'running',
+                createdAt: now,
+                lastActivityAt: now,
+              ),
+              onTap: () {},
+            ),
+          ),
+        );
+        var theme = Theme.of(
+          tester.element(find.byType(SessionCardStatusAccentLayer)),
+        );
+        var appColors = theme.extension<AppColors>()!;
+        var layer = tester.widget<SessionCardStatusAccentLayer>(
+          find.byType(SessionCardStatusAccentLayer),
+        );
+        expect(layer.visible, isTrue);
+        expect(layer.animate, isTrue);
+        expect(layer.color, appColors.statusRunning);
+        expect(
+          find.descendant(
+            of: find.byType(SessionCardStatusAccentLayer),
+            matching: find.byType(CustomPaint),
+          ),
+          findsOneWidget,
+        );
+
+        // Seen Ready session: hidden, no CustomPaint rendered.
+        await tester.pumpWidget(
+          _wrap(
+            RunningSessionCard(
+              session: SessionInfo(
+                id: 'accent-seen-ready',
+                projectPath: '/home/user/my-app',
+                status: 'idle',
+                createdAt: now,
+                lastActivityAt: now,
+              ),
+              isUnseen: false,
+              onTap: () {},
+            ),
+          ),
+        );
+        layer = tester.widget<SessionCardStatusAccentLayer>(
+          find.byType(SessionCardStatusAccentLayer),
+        );
+        expect(layer.visible, isFalse);
+        expect(layer.animate, isFalse);
+        expect(
+          find.descendant(
+            of: find.byType(SessionCardStatusAccentLayer),
+            matching: find.byType(CustomPaint),
+          ),
+          findsNothing,
+        );
+
+        // Unseen Ready session in light theme: visible, static, onSurface color.
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: RunningSessionCard(
+                session: SessionInfo(
+                  id: 'accent-unseen-ready',
+                  projectPath: '/home/user/my-app',
+                  status: 'idle',
+                  createdAt: now,
+                  lastActivityAt: now,
+                ),
+                isUnseen: true,
+                onTap: () {},
+              ),
+            ),
+          ),
+        );
+        theme = Theme.of(
+          tester.element(find.byType(SessionCardStatusAccentLayer)),
+        );
+        layer = tester.widget<SessionCardStatusAccentLayer>(
+          find.byType(SessionCardStatusAccentLayer),
+        );
+        expect(layer.visible, isTrue);
+        expect(layer.animate, isFalse);
+        expect(layer.color, theme.colorScheme.onSurface);
+        expect(
+          find.descendant(
+            of: find.byType(SessionCardStatusAccentLayer),
+            matching: find.byType(CustomPaint),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
     testWidgets('shows Planning label for running codex plan session', (
       tester,
     ) async {
@@ -599,7 +1107,7 @@ void main() {
       );
 
       expect(find.text('Planning'), findsOneWidget);
-      expect(find.text('gpt-5.4 Default'), findsOneWidget);
+      expect(find.text('GPT-5.4'), findsOneWidget);
     });
 
     testWidgets('shows agent metadata for codex sub-agent sessions', (
@@ -624,31 +1132,63 @@ void main() {
       expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
     });
 
-    testWidgets('shows settings summary for claude provider with model', (
+    testWidgets(
+      'shows shortened model name without redundant footer plan icon',
+      (tester) async {
+        final session = SessionInfo(
+          id: 'claude-running',
+          provider: 'claude',
+          projectPath: '/home/user/my-app',
+          status: 'running',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          permissionMode: 'plan',
+          model: 'claude-sonnet-4-20250514',
+        );
+
+        await tester.pumpWidget(
+          _wrap(RunningSessionCard(session: session, onTap: () {})),
+        );
+
+        expect(find.text('Sonnet 4'), findsOneWidget);
+        expect(find.byTooltip('claude-sonnet-4-20250514'), findsOneWidget);
+        expect(find.byIcon(Icons.map_outlined), findsNothing);
+        expect(find.textContaining('default'), findsNothing);
+      },
+    );
+
+    testWidgets('shows claude effort and fast mode icon in the summary', (
       tester,
     ) async {
-      final session = SessionInfo(
-        id: 'claude-running',
-        provider: 'claude',
-        projectPath: '/home/user/my-app',
-        status: 'running',
-        createdAt: DateTime.now().toIso8601String(),
-        lastActivityAt: DateTime.now().toIso8601String(),
-        permissionMode: 'plan',
-        model: 'claude-sonnet-4-20250514',
-      );
+      final session = SessionInfo.fromJson({
+        'id': 'claude-fast',
+        'provider': 'claude',
+        'projectPath': '/home/user/my-app',
+        'status': 'running',
+        'createdAt': DateTime.now().toIso8601String(),
+        'lastActivityAt': DateTime.now().toIso8601String(),
+        'permissionMode': 'default',
+        'model': 'claude-opus-5-5',
+        'claudeSettings': {
+          'model': 'opus',
+          'effort': 'xhigh',
+          'fastMode': true,
+        },
+      });
 
       await tester.pumpWidget(
         _wrap(RunningSessionCard(session: session, onTap: () {})),
       );
 
+      expect(find.text('Opus 5.5 · XH'), findsOneWidget);
       expect(
-        find.text('claude-sonnet-4-20250514  default  plan-on'),
+        find.byKey(const ValueKey('session_card_fast_mode_icon')),
         findsOneWidget,
       );
+      expect(find.byTooltip('Fast'), findsOneWidget);
     });
 
-    testWidgets('shows bypass-all for claude bypassPermissions mode', (
+    testWidgets('omits permission mode icons on compact session card', (
       tester,
     ) async {
       final session = SessionInfo(
@@ -665,44 +1205,98 @@ void main() {
         _wrap(RunningSessionCard(session: session, onTap: () {})),
       );
 
-      expect(find.text('full-access'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_open_outlined), findsNothing);
+      expect(find.byIcon(Icons.auto_mode), findsNothing);
+      expect(find.text('full-access'), findsNothing);
     });
 
-    testWidgets('shows only mode when claude model is null', (tester) async {
-      final session = SessionInfo(
-        id: 'claude-no-model',
-        provider: 'claude',
-        projectPath: '/home/user/my-app',
-        status: 'running',
-        createdAt: DateTime.now().toIso8601String(),
-        lastActivityAt: DateTime.now().toIso8601String(),
-        permissionMode: 'plan',
+    test('formatCompactModelName compresses provider prefixes and dates', () {
+      expect(formatCompactModelName('claude-opus-5-5'), 'Opus 5.5');
+      expect(formatCompactModelName('claude-opus-4-6'), 'Opus 4.6');
+      expect(formatCompactModelName('claude-fable-5-2'), 'Fable 5.2');
+      expect(formatCompactModelName('claude-fable-5-2[1m]'), 'Fable 5.2 1M');
+      // Families this code has never heard of still compress.
+      expect(formatCompactModelName('claude-newfamily-6'), 'Newfamily 6');
+      expect(
+        formatCompactModelName('claude-newfamily-6-1-20270101'),
+        'Newfamily 6.1',
       );
-
-      await tester.pumpWidget(
-        _wrap(RunningSessionCard(session: session, onTap: () {})),
+      expect(formatCompactModelName('claude-opus-4-6[1m]'), 'Opus 4.6 1M');
+      expect(formatCompactModelName('claude-sonnet-4-20250514'), 'Sonnet 4');
+      expect(
+        formatCompactModelName('claude-3-5-sonnet-20241022'),
+        'Sonnet 3.5',
       );
-
-      expect(find.text('default  plan-on'), findsOneWidget);
+      expect(formatCompactModelName('Gemini 4 Neon · High'), '4 Neon · H');
+      expect(formatCompactModelName('Gemini 4 Neon · XHigh'), '4 Neon · XH');
+      expect(
+        formatCompactModelName('Gemini 3.8 Flash · Medium'),
+        '3.8 Flash · M',
+      );
+      expect(formatCompactModelName('Gemini 3.8 Flash'), '3.8 Flash');
+      expect(formatCompactModelName('gpt-5.4'), 'GPT-5.4');
+      expect(formatCompactModelName('gpt-5.3-codex'), 'GPT-5.3');
+      expect(formatCompactModelName('gpt-5.3-codex-spark'), '5.3 Spark');
+      expect(formatCompactModelName('gpt-5.4-mini'), '5.4 Mini');
+      expect(formatCompactEffortLabel('high'), 'H');
+      expect(formatCompactEffortLabel('xhigh'), 'XH');
+      expect(formatCompactEffortLabel('X High'), 'XH');
+      expect(formatCompactEffortLabel('medium'), 'M');
+      expect(formatCompactEffortLabel('low'), 'L');
+      expect(formatCompactEffortLabel('minimal'), 'Min');
+      expect(formatCompactEffortLabel('max'), 'Max');
     });
 
-    testWidgets('hides lastMessage row when empty', (tester) async {
+    testWidgets('omits default main branch and hides status label when named', (
+      tester,
+    ) async {
       final session = SessionInfo(
-        id: 'test-id',
+        id: 'named-main',
         projectPath: '/home/user/my-app',
+        name: 'App Release Process',
         status: 'running',
         createdAt: DateTime.now().toIso8601String(),
         lastActivityAt: DateTime.now().toIso8601String(),
         gitBranch: 'main',
+        lastMessage: 'Bridge tests passed.',
       );
 
       await tester.pumpWidget(
         _wrap(RunningSessionCard(session: session, onTap: () {})),
       );
 
-      // Git branch should show
-      expect(find.text('main'), findsOneWidget);
-      // No lastMessage text rendered (empty by default)
+      expect(find.text('App Release Process'), findsOneWidget);
+      expect(find.text('Bridge tests passed.'), findsOneWidget);
+      // Working label is conveyed by the animated status dot when named.
+      expect(find.text('Working'), findsNothing);
+      expect(find.byTooltip('Working'), findsOneWidget);
+      // Default branch is omitted when not in a worktree.
+      expect(find.text('main'), findsNothing);
+      expect(find.byIcon(Icons.fork_right), findsNothing);
+    });
+
+    testWidgets('shows worktree icon without branch text when in worktree', (
+      tester,
+    ) async {
+      final session = SessionInfo(
+        id: 'worktree-running',
+        projectPath: '/home/user/my-app',
+        name: 'Worktree task',
+        status: 'running',
+        createdAt: DateTime.now().toIso8601String(),
+        lastActivityAt: DateTime.now().toIso8601String(),
+        gitBranch: 'feat/wt-branch',
+        worktreePath: '/home/user/my-app/.worktrees/wt1',
+      );
+
+      await tester.pumpWidget(
+        _wrap(RunningSessionCard(session: session, onTap: () {})),
+      );
+
+      expect(find.byIcon(Icons.account_tree_outlined), findsOneWidget);
+      expect(find.byTooltip('Worktree: feat/wt-branch'), findsOneWidget);
+      expect(find.text('feat/wt-branch'), findsNothing);
+      expect(find.text('worktree'), findsNothing);
     });
 
     testWidgets('shows codex plan approval area for ExitPlanMode permission', (
@@ -726,8 +1320,9 @@ void main() {
         _wrap(RunningSessionCard(session: session, onTap: () {})),
       );
 
-      expect(find.text('Needs You'), findsOneWidget);
-      expect(find.text('Review plan'), findsOneWidget);
+      expect(find.byTooltip('Needs You: Review plan'), findsOneWidget);
+      expect(find.text('Needs You'), findsNothing);
+      expect(find.text('No Name'), findsOneWidget);
       expect(find.text('Plan'), findsNothing);
       expect(
         find.byKey(const ValueKey('codex_plan_approval_area')),
@@ -736,6 +1331,40 @@ void main() {
       expect(find.byKey(const ValueKey('approve_button')), findsOneWidget);
       expect(find.byKey(const ValueKey('reject_button')), findsOneWidget);
     });
+
+    testWidgets(
+      'omits Needs You text on named approval card and keeps tooltip',
+      (tester) async {
+        final session = SessionInfo(
+          id: 'named-approval',
+          provider: 'claude',
+          projectPath: '/home/user/ccpocket',
+          name: 'API Rate Limits',
+          status: 'waiting_approval',
+          lastMessage: 'Running the API test suite before merging.',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          pendingPermission: const PermissionRequestMessage(
+            toolUseId: 'tool-named-bash',
+            toolName: 'Bash',
+            input: {'command': 'flutter test'},
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrap(RunningSessionCard(session: session, onTap: () {})),
+        );
+
+        expect(find.text('API Rate Limits'), findsOneWidget);
+        expect(
+          find.text('Running the API test suite before merging.'),
+          findsOneWidget,
+        );
+        expect(find.text('Needs You'), findsNothing);
+        expect(find.text('Approve Bash'), findsNothing);
+        expect(find.byTooltip('Needs You: Approve Bash'), findsOneWidget);
+      },
+    );
 
     testWidgets('shows a compact open action for codex tool suggestions', (
       tester,
@@ -1068,6 +1697,47 @@ void main() {
       expect(input.textInputAction, TextInputAction.newline);
     });
 
+    testWidgets(
+      'shows a nonblocking Codex question while the session is idle',
+      (tester) async {
+        final session = SessionInfo(
+          id: 'codex-optional-question',
+          provider: 'codex',
+          projectPath: '/home/user/my-app',
+          status: 'idle',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          pendingPermission: const PermissionRequestMessage(
+            toolUseId: 'codex-optional-question-tool',
+            toolName: 'AskUserQuestion',
+            input: {
+              'isBlocking': false,
+              'questions': [
+                {
+                  'id': 'choice',
+                  'question': 'Choose a label?',
+                  'header': 'Label',
+                  'options': [
+                    {'label': 'First', 'description': ''},
+                    {'label': 'Second', 'description': ''},
+                  ],
+                  'multiSelect': false,
+                },
+              ],
+            },
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrap(RunningSessionCard(session: session, onTap: () {})),
+        );
+
+        expect(find.text('Choose a label?'), findsOneWidget);
+        expect(find.text('First'), findsOneWidget);
+        expect(find.text('Approve'), findsNothing);
+      },
+    );
+
     testWidgets('ask user send button is disabled until input exists', (
       tester,
     ) async {
@@ -1192,7 +1862,7 @@ void main() {
       expect(answered, isNull);
     });
 
-    testWidgets('submits multi-question answers as structured JSON', (
+    testWidgets('submits questions with multi-question answers', (
       tester,
     ) async {
       String? answered;
@@ -1261,9 +1931,227 @@ void main() {
           .onPressed!();
       await tester.pump();
 
-      expect(jsonDecode(answered!)['answers'], {
-        'foreground': 'A',
-        'background': 'B',
+      final result = jsonDecode(answered!) as Map<String, dynamic>;
+      expect(result['questions'], [
+        {
+          'id': 'foreground',
+          'question': 'Foreground?',
+          'header': 'Foreground',
+          'options': [
+            {'label': 'Choice A', 'value': 'A', 'description': ''},
+          ],
+          'multiSelect': false,
+        },
+        {
+          'id': 'background',
+          'question': 'Background?',
+          'header': 'Background',
+          'options': [
+            {'label': 'Choice B', 'value': 'B', 'description': ''},
+          ],
+          'multiSelect': false,
+        },
+      ]);
+      expect(result['answers'], {'Foreground?': 'A', 'Background?': 'B'});
+    });
+
+    testWidgets('Codex answers repeated question text by question ID', (
+      tester,
+    ) async {
+      String? answered;
+      final session = SessionInfo(
+        id: 'ask-codex-repeated-question',
+        provider: 'codex',
+        projectPath: '/home/user/my-app',
+        status: 'waiting_approval',
+        createdAt: DateTime.now().toIso8601String(),
+        lastActivityAt: DateTime.now().toIso8601String(),
+        pendingPermission: const PermissionRequestMessage(
+          toolUseId: 'ask-codex-repeated-question-tool',
+          toolName: 'AskUserQuestion',
+          input: {
+            'questions': [
+              {
+                'id': 'first-question',
+                'question': 'Which version?',
+                'header': 'First',
+                'options': [
+                  {'label': 'Stable', 'description': ''},
+                ],
+                'multiSelect': false,
+              },
+              {
+                'id': 'second-question',
+                'question': 'Which version?',
+                'header': 'Second',
+                'options': [
+                  {'label': 'Preview', 'description': ''},
+                ],
+                'multiSelect': false,
+              },
+            ],
+          },
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session,
+            onTap: () {},
+            onAnswer: (_, result) => answered = result,
+          ),
+        ),
+      );
+
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Stable'))
+          .onPressed!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Preview'),
+          )
+          .onPressed!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey('ask_submit_summary_button')),
+          )
+          .onPressed!();
+      await tester.pump();
+
+      final result = jsonDecode(answered!) as Map<String, dynamic>;
+      expect(result['answers'], {
+        'first-question': 'Stable',
+        'second-question': 'Preview',
+      });
+    });
+
+    testWidgets('submits question context with single-question multi-select', (
+      tester,
+    ) async {
+      String? answered;
+      final session = SessionInfo(
+        id: 'ask-single-multi-select',
+        projectPath: '/home/user/my-app',
+        status: 'waiting_approval',
+        createdAt: DateTime.now().toIso8601String(),
+        lastActivityAt: DateTime.now().toIso8601String(),
+        pendingPermission: const PermissionRequestMessage(
+          toolUseId: 'ask-single-multi-select-tool',
+          toolName: 'AskUserQuestion',
+          input: {
+            'questions': [
+              {
+                'id': 'channels',
+                'question': 'Which channels?',
+                'header': 'Channels',
+                'options': [
+                  {'label': 'Issues', 'value': 'issues', 'description': ''},
+                  {
+                    'label': 'Pull requests',
+                    'value': 'pulls',
+                    'description': '',
+                  },
+                ],
+                'multiSelect': true,
+              },
+            ],
+          },
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session,
+            onTap: () {},
+            onAnswer: (_, result) => answered = result,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Issues'));
+      await tester.tap(find.text('Pull requests'));
+      await tester.pump();
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Confirm (2)'),
+          )
+          .onPressed!();
+      await tester.pump();
+
+      final result = jsonDecode(answered!) as Map<String, dynamic>;
+      expect(result['questions'], [
+        {
+          'id': 'channels',
+          'question': 'Which channels?',
+          'header': 'Channels',
+          'options': [
+            {'label': 'Issues', 'value': 'issues', 'description': ''},
+            {'label': 'Pull requests', 'value': 'pulls', 'description': ''},
+          ],
+          'multiSelect': true,
+        },
+      ]);
+      expect(result['answers'], {
+        'Which channels?': ['issues', 'pulls'],
+      });
+    });
+
+    testWidgets('keys custom multi-select answers by question text', (
+      tester,
+    ) async {
+      String? answered;
+      final session = SessionInfo(
+        id: 'ask-single-multi-select-custom',
+        projectPath: '/home/user/my-app',
+        status: 'waiting_approval',
+        createdAt: DateTime.now().toIso8601String(),
+        lastActivityAt: DateTime.now().toIso8601String(),
+        pendingPermission: const PermissionRequestMessage(
+          toolUseId: 'ask-single-multi-select-custom-tool',
+          toolName: 'AskUserQuestion',
+          input: {
+            'questions': [
+              {
+                'id': 'channels',
+                'question': 'Which channels?',
+                'header': 'Channels',
+                'options': [
+                  {'label': 'Issues', 'value': 'issues', 'description': ''},
+                ],
+                'multiSelect': true,
+              },
+            ],
+          },
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          RunningSessionCard(
+            session: session,
+            onTap: () {},
+            onAnswer: (_, result) => answered = result,
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Issues'));
+      await tester.tap(find.widgetWithText(TextButton, 'Other answer...'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Discussions');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+
+      final result = jsonDecode(answered!) as Map<String, dynamic>;
+      expect(result['answers'], {
+        'Which channels?': ['issues', 'Discussions'],
       });
     });
 
@@ -1314,7 +2202,8 @@ void main() {
         ),
       );
 
-      expect(find.text('Approve tool call'), findsOneWidget);
+      expect(find.byTooltip('Needs You: Approve tool call'), findsOneWidget);
+      expect(find.text('No Name'), findsOneWidget);
       expect(
         find.text(
           'Allow the revenuecat MCP server to run tool '
@@ -1551,7 +2440,7 @@ void main() {
       expect(find.text('last prompt text'), findsNothing);
     });
 
-    testWidgets('shows codex settings summary for codex provider', (
+    testWidgets('shows compact codex settings summary for codex provider', (
       tester,
     ) async {
       final session = RecentSession(
@@ -1574,12 +2463,36 @@ void main() {
         _wrap(RecentSessionCard(session: session, onTap: () {})),
       );
 
-      expect(find.text('gpt-5-codex Default'), findsOneWidget);
+      expect(find.text('GPT-5'), findsOneWidget);
+      expect(find.byType(ProviderIcon), findsOneWidget);
       expect(find.byIcon(Icons.auto_mode_outlined), findsNothing);
       expect(find.text('Auto Review'), findsNothing);
       expect(find.text('On Request'), findsNothing);
-      expect(find.text('Sandbox Off'), findsOneWidget);
+      expect(find.text('Sandbox Off'), findsNothing);
       expect(find.byIcon(Icons.warning_amber), findsOneWidget);
+      expect(find.byTooltip('Sandbox Off'), findsOneWidget);
+    });
+
+    testWidgets('shows body preview even when session name matches prompt', (
+      tester,
+    ) async {
+      final session = RecentSession(
+        sessionId: 'recent-matching-name',
+        name: 'Ccpocket Rename Ideas',
+        firstPrompt: 'Ccpocket Rename Ideas',
+        created: DateTime.now().toIso8601String(),
+        modified: DateTime.now().toIso8601String(),
+        gitBranch: 'main',
+        projectPath: '/home/user/ccpocket',
+        isSidechain: false,
+      );
+
+      await tester.pumpWidget(
+        _wrap(RecentSessionCard(session: session, onTap: () {})),
+      );
+
+      expect(find.text('Ccpocket Rename Ideas'), findsNWidgets(2));
+      expect(find.text('main'), findsNothing);
     });
 
     testWidgets('calls onLongPress callback', (tester) async {
@@ -1648,5 +2561,166 @@ void main() {
 
       expect(menuPosition, isNotNull);
     });
+
+    testWidgets(
+      'unnamed recent session shows No Name and opens rename on label tap',
+      (tester) async {
+        var opened = 0;
+        var renamed = 0;
+        final session = RecentSession(
+          sessionId: 'recent-unnamed',
+          provider: 'claude',
+          firstPrompt: 'Line 1\nLine 2',
+          created: DateTime.now().toIso8601String(),
+          modified: DateTime.now().toIso8601String(),
+          gitBranch: '',
+          projectPath: '/home/user/ccpocket',
+          isSidechain: false,
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            RecentSessionCard(
+              session: session,
+              onTap: () => opened++,
+              onRename: () => renamed++,
+            ),
+          ),
+        );
+
+        expect(find.text('No Name'), findsOneWidget);
+        expect(find.text('Line 1 Line 2'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(
+            const ValueKey('recent_session_unnamed_recent-unnamed_button'),
+          ),
+        );
+        expect(renamed, 1);
+        expect(opened, 0);
+
+        await tester.tap(find.text('Line 1 Line 2'));
+        expect(opened, 1);
+        expect(renamed, 1);
+      },
+    );
+
+    testWidgets(
+      'unnamed recent session with empty prompt shows No Name without placeholder body',
+      (tester) async {
+        final session = RecentSession(
+          sessionId: 'recent-empty',
+          provider: 'claude',
+          firstPrompt: '',
+          created: DateTime.now().toIso8601String(),
+          modified: DateTime.now().toIso8601String(),
+          gitBranch: '',
+          projectPath: '/home/user/mmu',
+          isSidechain: false,
+        );
+
+        await tester.pumpWidget(
+          _wrap(RecentSessionCard(session: session, onTap: () {})),
+        );
+
+        expect(find.text('No Name'), findsOneWidget);
+        expect(find.text('(no description)'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'named Antigravity recent session shows 1-line previews across display modes',
+      (tester) async {
+        final session = RecentSession(
+          sessionId: 'recent-agy',
+          provider: 'antigravity',
+          name: 'Ccpocket Rename Ideas',
+          firstPrompt: 'First line\nSecond line',
+          lastPrompt: 'Last follow-up prompt',
+          summary: 'Assistant summary text',
+          created: DateTime.now().toIso8601String(),
+          modified: DateTime.now().toIso8601String(),
+          gitBranch: '',
+          projectPath: '/home/user/ccpocket',
+          isSidechain: false,
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            RecentSessionCard(
+              session: session,
+              displayMode: SessionDisplayMode.first,
+              onTap: () {},
+            ),
+          ),
+        );
+        expect(find.text('Ccpocket Rename Ideas'), findsOneWidget);
+        expect(find.text('First line Second line'), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            RecentSessionCard(
+              session: session,
+              displayMode: SessionDisplayMode.last,
+              onTap: () {},
+            ),
+          ),
+        );
+        expect(find.text('Last follow-up prompt'), findsOneWidget);
+
+        await tester.pumpWidget(
+          _wrap(
+            RecentSessionCard(
+              session: session,
+              displayMode: SessionDisplayMode.summary,
+              onTap: () {},
+            ),
+          ),
+        );
+        expect(find.text('Assistant summary text'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'unnamed running session shows No Name and opens rename on label tap',
+      (tester) async {
+        var opened = 0;
+        var renamed = 0;
+        final session = SessionInfo(
+          id: 'running-unnamed',
+          provider: 'claude',
+          projectPath: '/home/user/ccpocket',
+          status: 'idle',
+          createdAt: DateTime.now().toIso8601String(),
+          lastActivityAt: DateTime.now().toIso8601String(),
+          lastMessage: 'Checking session cards',
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            RunningSessionCard(
+              session: session,
+              onTap: () => opened++,
+              onRename: () => renamed++,
+            ),
+          ),
+        );
+
+        expect(find.text('No Name'), findsOneWidget);
+        expect(find.text('Checking session cards'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(
+            const ValueKey('running_session_unnamed_running-unnamed_button'),
+          ),
+        );
+        expect(renamed, 1);
+        expect(opened, 0);
+
+        await tester.tap(find.text('Checking session cards'));
+        expect(opened, 1);
+        expect(renamed, 1);
+      },
+    );
   });
 }

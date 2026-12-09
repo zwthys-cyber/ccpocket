@@ -7,7 +7,9 @@ description: iOSシミュレーターで動くFlutterアプリをExpo Device Hub
 
 MacのiOSシミュレーターを **Expo Device Hub → Tailscale Serve (HTTPS) → スマホのブラウザ** で配信する。Expoプロジェクトは不要。Flutterアプリをそのまま確認・操作できる。
 
-既定はH.264・30fps・最大1000px・2.5Mbps。Device Hub 0.10.1でccpocketの配信を確認し、ユーザーから旧VNC方式より快適との評価を得た設定。TrollVNC / noVNCを既定に戻さない。
+ここでいう Device Hub は Expo の配信ツール（npm パッケージ）を指す。Xcode 27.2 以降で Simulator.app の代わりに同梱される Apple の `DeviceHub.app` とは別物なので混同しない。
+
+既定はH.264・30fps・最大1000px・2.5Mbps。Device Hub 0.10.1でSozoroの配信を確認し、ユーザーから旧VNC方式より快適との評価を得た設定。TrollVNC / noVNCを既定に戻さない。
 
 ## 1. シミュレーターとアプリ
 
@@ -15,7 +17,7 @@ MacのiOSシミュレーターを **Expo Device Hub → Tailscale Serve (HTTPS) 
 xcrun simctl list devices booted
 ```
 
-対象アプリが既に動いていれば再利用する。起動が必要な場合やhot reloadには [mobile-automation](../mobile-automation/SKILL.md) を使う。テスト用Bridgeが必要なら8766を使い、本番8765を停止・再起動しない。
+対象アプリが既に動いていれば再利用する。起動が必要な場合やhot reloadには [mobile-automation](../mobile-automation/SKILL.md) を使う。テスト用Bridgeが必要なら `bash scripts/e2e-env.sh bridge`（空きポートを自動選択）を使い、本番8765を停止・再起動しない。
 
 前提はMac + Xcode、Node.js/npm、MacとスマホのTailscale接続。CoreSimulatorへのアクセスがサンドボックスで拒否された場合は、シミュレーターの故障と判断せず適切な実行権限で再確認する。
 
@@ -59,7 +61,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:3400
 
 実際のHTTPS URLをブラウザで開き、以下を確認する。
 
-- 対象シミュレーターが `Live` になり、ccpocketの映像が表示される。
+- 対象シミュレーターが `Live` になり、Sozoroの映像が表示される。
 - 「Stream options」でHTTP codecが **H.264**、Video FPSが **30 FPS**、Max sizeが **1000 px**、Video bitrateが **2.5 Mbps** になっている（意図して調整した場合はその値）。
 
 スマホのTailscaleをONにして開くHTTPSリンクを案内する。ユーザーにタップ・スクロール・文字入力の体感を試してもらい、Mac側の表示確認とスマホ側の確認結果を区別して報告する。遅延が残る場合は同画面で解像度やビットレートを調整して比較する。

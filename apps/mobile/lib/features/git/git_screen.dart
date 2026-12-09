@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
-import 'package:scroll_to_index/scroll_to_index.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/git_diff_interaction_mode.dart';
@@ -14,20 +13,29 @@ import '../../theme/app_theme.dart';
 import '../../utils/diff_parser.dart'
     show DiffSelection, reconstructDiff, reconstructUnifiedDiff;
 import '../../widgets/adaptive_context_menu.dart';
+import '../../widgets/indexed_scroll_controller.dart';
 import '../../widgets/workspace_pane_chrome.dart';
+import '../../services/draft_service.dart';
 import '../file_peek/file_peek_sheet.dart';
+import '../media_feedback/media_feedback_scope.dart';
+import '../media_feedback/state/media_feedback_cubit.dart';
+import '../media_feedback/state/media_feedback_state.dart';
 import '../session_list/workspace_shell_screen.dart';
 import '../settings/state/settings_cubit.dart';
+import 'git_history_screen.dart';
 import 'state/commit_cubit.dart';
 import 'state/git_view_cubit.dart';
 import 'state/git_view_cache_service.dart';
 import 'state/git_view_state.dart';
 import 'widgets/commit_bottom_sheet.dart';
+import 'widgets/diff_comment_presenter.dart';
 import 'widgets/diff_content_list.dart';
 import 'widgets/diff_empty_state.dart';
 import 'widgets/diff_error_state.dart';
 import 'widgets/git_project_header.dart';
 import 'widgets/git_file_list_sheet.dart';
+import '../../widgets/duo/duo_control_strip.dart';
+import '../workspace/widgets/workspace_pane_navigator.dart';
 
 /// Dedicated screen for viewing unified diffs.
 ///
@@ -57,6 +65,9 @@ class GitScreen extends StatefulWidget {
   final ValueChanged<DiffSelection>? onRequestChange;
   final ValueChanged<String>? onFilePeekOpened;
 
+  /// Shown above the diff (e.g. the message of the commit being viewed).
+  final Widget? header;
+
   const GitScreen({
     super.key,
     this.initialDiff,
@@ -68,6 +79,7 @@ class GitScreen extends StatefulWidget {
     this.onClose,
     this.onRequestChange,
     this.onFilePeekOpened,
+    this.header,
   });
 
   @override
@@ -75,7 +87,7 @@ class GitScreen extends StatefulWidget {
 }
 
 class _GitScreenState extends State<GitScreen> {
-  late final AutoScrollController _scrollController;
+  late final IndexedScrollController _scrollController;
   late final ValueNotifier<int?> _scrollToFileIndex;
   GitViewCubit? _cachedCubit;
   String? _cachedCubitKey;
@@ -84,7 +96,7 @@ class _GitScreenState extends State<GitScreen> {
   @override
   void initState() {
     super.initState();
-    _scrollController = AutoScrollController();
+    _scrollController = IndexedScrollController();
     _scrollToFileIndex = ValueNotifier<int?>(null)
       ..addListener(_handleScrollTo);
   }
@@ -104,7 +116,7 @@ class _GitScreenState extends State<GitScreen> {
     _scrollToFileIndex.value = null;
     await _scrollController.scrollToIndex(
       index,
-      preferPosition: AutoScrollPosition.begin,
+      preferPosition: IndexedScrollPosition.begin,
       duration: const Duration(milliseconds: 280),
     );
   }
@@ -152,6 +164,7 @@ class _GitScreenState extends State<GitScreen> {
       child: _GitScreenBody(
         title: widget.title,
         projectPath: widget.projectPath,
+        sessionId: widget.sessionId,
         isProjectMode: isProjectMode,
         scrollController: _scrollController,
         scrollToFileIndex: _scrollToFileIndex,
@@ -159,6 +172,7 @@ class _GitScreenState extends State<GitScreen> {
         onClose: widget.onClose,
         onRequestChange: widget.onRequestChange,
         onFilePeekOpened: widget.onFilePeekOpened,
+        header: widget.header,
       ),
     );
   }
@@ -197,16 +211,18 @@ class _GitScreenState extends State<GitScreen> {
 class _GitScreenBody extends StatefulWidget {
   final String? title;
   final bool isProjectMode;
-  final AutoScrollController scrollController;
+  final IndexedScrollController scrollController;
   final ValueNotifier<int?> scrollToFileIndex;
   final bool embedded;
   final VoidCallback? onClose;
   final ValueChanged<DiffSelection>? onRequestChange;
   final ValueChanged<String>? onFilePeekOpened;
+  final Widget? header;
 
   const _GitScreenBody({
     this.title,
     this.projectPath,
+    this.sessionId,
     this.isProjectMode = false,
     required this.scrollController,
     required this.scrollToFileIndex,
@@ -214,9 +230,11 @@ class _GitScreenBody extends StatefulWidget {
     this.onClose,
     this.onRequestChange,
     this.onFilePeekOpened,
+    this.header,
   });
 
   final String? projectPath;
+  final String? sessionId;
 
   @override
   State<_GitScreenBody> createState() => _GitScreenBodyState();
@@ -225,6 +243,76 @@ class _GitScreenBody extends StatefulWidget {
 class _GitScreenBodyState extends State<_GitScreenBody> {
   bool _focusMode = false;
   bool _orientationLockedForFocus = false;
+  DiffCommentEditing? _commentEditing;
+  DiffCommentPresenter? _comments;
+
+  /// Review comments are drafts of the chat session that opened this screen.
+  MediaFeedbackBinding? _commentBinding(BuildContext context) {
+    if (!widget.isProjectMode || widget.projectPath == null) return null;
+    final sessionId = widget.sessionId;
+    final drafts = context.read<DraftService?>();
+    if (sessionId != null && drafts != null) {
+      return MediaFeedbackBinding(drafts.mediaFeedback, sessionId);
+    }
+    return MediaFeedbackBinding.maybeOf(context);
+  }
+
+  void _setCommentEditing(DiffCommentEditing? editing) {
+    if (mounted) setState(() => _commentEditing = editing);
+  }
+
+  Widget _content(
+    GitViewState state,
+    GitViewCubit cubit,
+    GitDiffInteractionMode interactionMode, {
+    EdgeInsetsGeometry? padding,
+  }) {
+    Widget build(DiffCommentPresenter? comments) {
+      _comments = comments;
+      return _GitScreenContent(
+        state: state,
+        cubit: cubit,
+        isProjectMode: widget.isProjectMode,
+        interactionMode: interactionMode,
+        onConfirmRevert: _confirmRevert,
+        onShowFileActionSheet: _showFileActionSheet,
+        onShowHunkActionSheet: _showHunkActionSheet,
+        scrollController: widget.scrollController,
+        comments: comments,
+        padding: padding,
+      );
+    }
+
+    final binding = _commentBinding(context);
+    if (binding == null) return build(null);
+    final projectPath = widget.projectPath!;
+    final source = state.viewMode == GitViewMode.staged
+        ? DiffSource.staged
+        : DiffSource.working;
+    return BlocBuilder<MediaFeedbackCubit, MediaFeedbackState>(
+      bloc: binding.cubit,
+      buildWhen: (previous, next) => DiffCommentPresenter.needsRebuild(
+        binding,
+        previous,
+        next,
+        projectPath,
+        source,
+        _commentEditing?.id,
+      ),
+      builder: (context, _) {
+        return build(
+          DiffCommentPresenter(
+            binding: binding,
+            projectPath: projectPath,
+            source: source,
+            files: state.files,
+            editing: _commentEditing,
+            onEditingChanged: _setCommentEditing,
+          ),
+        );
+      },
+    );
+  }
 
   void _setFocusMode(bool enabled) {
     if (_focusMode == enabled) return;
@@ -271,75 +359,98 @@ class _GitScreenBodyState extends State<_GitScreenBody> {
             icon: const Icon(Icons.close),
             tooltip: 'Close',
           )
+        // A screen pushed inside a macOS pane (a commit from the history)
+        // gets a back button sized for the compact toolbar; elsewhere the
+        // app bar implies its own.
+        : chrome.useMacOSAdaptiveChrome
+        ? IconButton(
+            key: const ValueKey('git_pane_back_button'),
+            onPressed: () => Navigator.of(context).maybePop(),
+            style: focusMode ? null : chrome.compactButtonStyle(),
+            icon: const Icon(Icons.arrow_back),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          )
         : null;
 
-    return Scaffold(
+    final duoPolicy = WorkspacePaneScope.duoStripPolicyOf(context);
+    final duoStripMode = duoPolicy.useStrip && DuoStripScope.hasStrip(context);
+    return DuoAdaptiveScaffold(
+      useStrip: duoPolicy.useStrip,
+      publish: duoPolicy.publish,
+      leadingInHeader: !duoPolicy.compact,
+      primary: DuoStripPrimaryButton(
+        key: ValueKey(
+          widget.embedded ? 'close_git_pane_button' : 'git_back_button',
+        ),
+        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: widget.embedded
+            ? widget.onClose
+            : () => Navigator.of(context).maybePop(),
+        icon: const Icon(Icons.arrow_back),
+      ),
+      wrapAppBar: chrome.wrapAppBar,
       extendBodyBehindAppBar: focusMode,
-      appBar: chrome.wrapAppBar(
-        AppBar(
-          toolbarHeight: chrome.toolbarHeight,
-          backgroundColor: focusMode ? Colors.transparent : null,
-          elevation: focusMode ? 0 : null,
-          scrolledUnderElevation: focusMode ? 0 : null,
-          surfaceTintColor: focusMode ? Colors.transparent : null,
-          automaticallyImplyLeading: !widget.embedded,
-          leading: chrome.wrapLeading(leading),
-          leadingWidth: chrome.resolveLeadingWidth(
-            hasLeading: leading != null,
-            baseWidth: chrome.useMacOSAdaptiveChrome
-                ? kWorkspaceMacOSToolbarLeadingSlotWidth
-                : kToolbarHeight,
-          ),
-          titleSpacing: chrome.resolveTitleSpacing(hasLeading: leading != null),
-          title: focusMode
-              ? null
-              : chrome.wrapTitle(
-                  Text(screenTitle, overflow: TextOverflow.ellipsis),
-                ),
-          actions: chrome.padActions(
-            focusMode
-                ? [
-                    _FocusModeButton(
-                      active: true,
-                      onPressed: () => _setFocusMode(false),
+      appBar: AppBar(
+        toolbarHeight: chrome.toolbarHeight,
+        backgroundColor: focusMode ? Colors.transparent : null,
+        elevation: focusMode ? 0 : null,
+        scrolledUnderElevation: focusMode ? 0 : null,
+        surfaceTintColor: focusMode ? Colors.transparent : null,
+        automaticallyImplyLeading: !widget.embedded,
+        leading: chrome.wrapLeading(leading),
+        leadingWidth: chrome.resolveLeadingWidth(
+          hasLeading: leading != null,
+          baseWidth: chrome.useMacOSAdaptiveChrome
+              ? kWorkspaceMacOSToolbarLeadingSlotWidth
+              : kToolbarHeight,
+        ),
+        titleSpacing: chrome.resolveTitleSpacing(hasLeading: leading != null),
+        title: focusMode
+            ? null
+            : chrome.wrapTitle(
+                Text(screenTitle, overflow: TextOverflow.ellipsis),
+              ),
+        actions: chrome.padActions(
+          focusMode
+              ? [
+                  _FocusModeButton(
+                    active: true,
+                    onPressed: () => _setFocusMode(false),
+                  ),
+                ]
+              : [
+                  if (widget.isProjectMode && !state.loading)
+                    _FileListAppBarButton(
+                      state: state,
+                      onPressed: state.files.isEmpty
+                          ? null
+                          : () async {
+                              final selectedIndex = await showGitFileListSheet(
+                                context,
+                                files: state.files,
+                                viewMode: state.viewMode,
+                              );
+                              if (selectedIndex != null) {
+                                widget.scrollToFileIndex.value = selectedIndex;
+                              }
+                            },
                     ),
-                  ]
-                : [
-                    if (widget.isProjectMode && !state.loading)
-                      _FileListAppBarButton(
-                        state: state,
-                        onPressed: state.files.isEmpty
-                            ? null
-                            : () async {
-                                final selectedIndex =
-                                    await showGitFileListSheet(
-                                      context,
-                                      files: state.files,
-                                      viewMode: state.viewMode,
-                                    );
-                                if (selectedIndex != null) {
-                                  widget.scrollToFileIndex.value =
-                                      selectedIndex;
-                                }
-                              },
-                      ),
-                    // Refresh (projectPath mode only)
-                    if (cubit.canRefresh && !state.loading)
-                      IconButton(
-                        icon: const Icon(Icons.refresh),
-                        tooltip: l.refresh,
-                        style: chrome.useMacOSAdaptiveChrome
-                            ? chrome.compactButtonStyle()
-                            : null,
-                        onPressed: cubit.refresh,
-                      ),
-                    if (!state.loading && state.files.isNotEmpty)
-                      _FocusModeButton(
-                        active: false,
-                        onPressed: () => _setFocusMode(true),
-                      ),
-                  ],
-          ),
+                  // Refresh (projectPath mode only)
+                  if (cubit.canRefresh && !state.loading)
+                    IconButton(
+                      icon: const Icon(Icons.refresh),
+                      tooltip: l.refresh,
+                      style: chrome.useMacOSAdaptiveChrome
+                          ? chrome.compactButtonStyle()
+                          : null,
+                      onPressed: cubit.refresh,
+                    ),
+                  if (!state.loading && state.files.isNotEmpty)
+                    _FocusModeButton(
+                      active: false,
+                      onPressed: () => _setFocusMode(true),
+                    ),
+                ],
         ),
       ),
       bottomNavigationBar: widget.isProjectMode && !focusMode
@@ -358,21 +469,17 @@ class _GitScreenBodyState extends State<_GitScreenBody> {
       body: focusMode
           ? SafeArea(
               top: false,
-              child: _GitScreenContent(
-                state: state,
-                cubit: cubit,
-                isProjectMode: widget.isProjectMode,
-                interactionMode: interactionMode,
-                onConfirmRevert: _confirmRevert,
-                onShowFileActionSheet: _showFileActionSheet,
-                onShowHunkActionSheet: _showHunkActionSheet,
-                scrollController: widget.scrollController,
+              child: _content(
+                state,
+                cubit,
+                interactionMode,
                 padding: EdgeInsets.only(
-                  top:
-                      MediaQuery.paddingOf(context).top +
-                      chrome.topInset +
-                      chrome.toolbarHeight +
-                      8,
+                  top: duoStripMode
+                      ? 8
+                      : MediaQuery.paddingOf(context).top +
+                            chrome.topInset +
+                            chrome.toolbarHeight +
+                            8,
                   bottom: 8,
                 ),
               ),
@@ -381,19 +488,15 @@ class _GitScreenBodyState extends State<_GitScreenBody> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (widget.isProjectMode)
-                  GitProjectHeader(state: state, cubit: cubit),
-                Expanded(
-                  child: _GitScreenContent(
+                  GitProjectHeader(
                     state: state,
                     cubit: cubit,
-                    isProjectMode: widget.isProjectMode,
-                    interactionMode: interactionMode,
-                    onConfirmRevert: _confirmRevert,
-                    onShowFileActionSheet: _showFileActionSheet,
-                    onShowHunkActionSheet: _showHunkActionSheet,
-                    scrollController: widget.scrollController,
+                    onShowHistory: widget.projectPath == null
+                        ? null
+                        : () => showGitHistory(context, widget.projectPath!),
                   ),
-                ),
+                ?widget.header,
+                Expanded(child: _content(state, cubit, interactionMode)),
               ],
             ),
     );
@@ -567,6 +670,14 @@ class _GitScreenBodyState extends State<_GitScreenBody> {
             subtitle: 'Discard changes in this hunk',
             destructive: true,
           ),
+        if (_comments != null)
+          const AdaptiveActionMenuItem(
+            key: ValueKey('git_comment_hunk_action'),
+            value: 'comment',
+            icon: Icons.add_comment_outlined,
+            label: 'Comment',
+            subtitle: 'Add a review comment to this hunk',
+          ),
         const AdaptiveActionMenuItem(
           value: 'request_change',
           icon: Icons.rate_review_outlined,
@@ -591,6 +702,8 @@ class _GitScreenBodyState extends State<_GitScreenBody> {
               .gitDiscardHunkUnstagedChangesMessage,
           onConfirm: () => cubit.revertHunk(fileIdx, hunkIdx),
         );
+      case 'comment':
+        _comments?.begin(fileIdx, hunkIdx, 0, hunk.lines.length - 1);
       case 'request_change':
         _requestChange(
           context,
@@ -769,7 +882,7 @@ class _GitScreenContent extends StatelessWidget {
   final GitViewCubit cubit;
   final bool isProjectMode;
   final GitDiffInteractionMode interactionMode;
-  final AutoScrollController scrollController;
+  final IndexedScrollController scrollController;
   final Future<void> Function(
     BuildContext context, {
     required String title,
@@ -795,6 +908,7 @@ class _GitScreenContent extends StatelessWidget {
   )
   onShowHunkActionSheet;
   final EdgeInsetsGeometry? padding;
+  final DiffCommentPresenter? comments;
 
   const _GitScreenContent({
     required this.state,
@@ -806,6 +920,7 @@ class _GitScreenContent extends StatelessWidget {
     required this.onShowFileActionSheet,
     required this.onShowHunkActionSheet,
     this.padding,
+    this.comments,
   });
 
   @override
@@ -815,11 +930,19 @@ class _GitScreenContent extends StatelessWidget {
     }
 
     if (state.error != null) {
-      return DiffErrorState(error: state.error!, errorCode: state.errorCode);
+      return DiffErrorState(
+        error: state.error!,
+        errorCode: state.errorCode,
+        projectPath: cubit.projectPath,
+        onInitialized: cubit.refreshAfterRepositorySetup,
+      );
     }
 
     if (state.files.isEmpty) {
-      return DiffEmptyState(viewMode: isProjectMode ? state.viewMode : null);
+      return DiffEmptyState(
+        viewMode: isProjectMode ? state.viewMode : null,
+        hasCommits: state.hasCommits,
+      );
     }
 
     return DiffContentList(
@@ -878,6 +1001,8 @@ class _GitScreenContent extends StatelessWidget {
           : false,
       interactionMode: interactionMode,
       padding: padding ?? const EdgeInsets.symmetric(vertical: 8),
+      hunkComments: comments?.hunkComments,
+      fileComments: comments?.fileComments,
     );
   }
 }

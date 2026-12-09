@@ -1,10 +1,11 @@
 import 'package:ccpocket/features/file_peek/markdown_link_handler.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/providers/bridge_cubits.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/assistant_bubble.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -89,7 +90,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('評価レポート'));
+    await tester.tap(find.text('評価レポート', findRichText: true));
     await tester.pump();
 
     expect(openedPath, path);
@@ -100,7 +101,7 @@ void main() {
       _wrap(AssistantBubble(message: _messageWithText('[Section](#details)'))),
     );
 
-    await tester.tap(find.text('Section'));
+    await tester.tap(find.text('Section', findRichText: true));
     await tester.pump();
 
     expect(find.text('This link type is not supported.'), findsOneWidget);
@@ -126,7 +127,7 @@ void main() {
           files: const ['dashboard'],
         ),
       );
-      await tester.tap(find.text(url));
+      await tester.tap(find.text(url, findRichText: true));
       await tester.pumpAndSettle();
       expect(launcher.lastUrl, url);
       expect(openedPath, isNull);
@@ -147,7 +148,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Website'));
+    await tester.tap(find.text('Website', findRichText: true));
     await tester.pumpAndSettle();
 
     expect(launcher.lastUrl, 'https://example.com/report');
@@ -169,7 +170,7 @@ AssistantServerMessage _messageWithText(String text) {
 
 Widget _wrap(Widget child, {List<String> files = const []}) {
   return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,

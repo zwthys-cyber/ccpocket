@@ -3,17 +3,31 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../utils/platform_helper.dart';
+import '../features/file_peek/playback/background_media_handler.dart';
 
 class VoiceInputService {
   final SpeechToText _speech = SpeechToText();
   bool _isAvailable = false;
   bool _isListening = false;
 
+  /// Whether this platform can offer voice input at all.
+  ///
+  /// This is a cheap check that never touches the speech plugin, so it does
+  /// not trigger microphone / speech recognition permission prompts.
+  bool get isPlatformSupported => !kIsWeb && !isDesktopPlatform;
+
+  /// Whether [initialize] has succeeded (permissions granted and a recognizer
+  /// is available).
   bool get isAvailable => _isAvailable;
   bool get isListening => _isListening;
 
+  /// Initializes the speech recognizer.
+  ///
+  /// On Android this requests RECORD_AUDIO, and on iOS it requests microphone
+  /// and speech recognition access, so only call it in response to the user
+  /// asking for voice input.
   Future<bool> initialize() async {
-    if (kIsWeb || isDesktopPlatform) {
+    if (!isPlatformSupported) {
       _isAvailable = false;
       return false;
     }
@@ -30,6 +44,8 @@ class VoiceInputService {
   }) async {
     if (!_isAvailable || _isListening) return;
     _isListening = true;
+    await BackgroundMediaHandler.instance?.pause();
+    if (!_isListening) return;
     await _speech.listen(
       onResult: (SpeechRecognitionResult result) {
         onResult(result.recognizedWords, result.finalResult);

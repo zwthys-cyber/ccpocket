@@ -4,6 +4,7 @@ import 'package:ccpocket/features/session_list/state/session_list_cubit.dart';
 import 'package:ccpocket/features/session_list/state/session_list_state.dart';
 import 'package:ccpocket/features/session_list/widgets/home_content.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/services/bridge_service.dart';
 import 'package:ccpocket/services/draft_service.dart';
@@ -11,10 +12,9 @@ import 'package:ccpocket/services/in_app_review_service.dart';
 import 'package:ccpocket/services/revenuecat_service.dart';
 import 'package:ccpocket/services/support_banner_service.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockBridgeService extends BridgeService {
@@ -89,12 +89,12 @@ Widget _buildHomeContent({
     providers: [
       RepositoryProvider<DraftService>.value(value: draftService),
       RepositoryProvider<RevenueCatService>.value(value: revenueCatService),
-      ChangeNotifierProvider<SupportBannerService>.value(
+      RepositoryProvider<SupportBannerService>.value(
         value: supportBannerService,
       ),
     ],
     child: MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('ja'),
       theme: AppTheme.darkTheme,
@@ -196,7 +196,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('support_banner')), findsOneWidget);
-    expect(find.text('CC Pocketが役に立っていたら'), findsOneWidget);
+    expect(find.text('Sozoroが役に立っていたら'), findsOneWidget);
   });
 
   testWidgets('hides support banner when bridge update banner is visible', (

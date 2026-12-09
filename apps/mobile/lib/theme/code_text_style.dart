@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../features/settings/state/settings_cubit.dart';
@@ -26,15 +26,21 @@ class CodeTextSettings {
     double height = codeLineHeight,
     FontWeight? fontWeight,
     Color? backgroundColor,
+    Locale? locale,
+    List<String>? fontFamilyFallback,
   }) {
+    final fallbacks = fontFamilyFallback == null || fontFamilyFallback.isEmpty
+        ? _fontFallbacks
+        : [..._fontFallbacks, ...fontFamilyFallback];
     return TextStyle(
       fontFamily: family.fontFamily,
-      fontFamilyFallback: _fontFallbacks,
+      fontFamilyFallback: fallbacks,
       fontSize: fontSize ?? this.fontSize,
       height: height,
       fontWeight: fontWeight,
       color: color,
       backgroundColor: backgroundColor,
+      locale: locale,
     );
   }
 }

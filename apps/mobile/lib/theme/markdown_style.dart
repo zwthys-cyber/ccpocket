@@ -1,24 +1,140 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:highlight/highlight.dart' as hl;
-import 'package:markdown/markdown.dart' as md;
-import 'package:syntax_highlight/syntax_highlight.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
+import 'package:markdown_kit/markdown_kit.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:re_highlight/languages/apache.dart';
+import 'package:re_highlight/languages/arduino.dart';
+import 'package:re_highlight/languages/armasm.dart';
+import 'package:re_highlight/languages/awk.dart';
+import 'package:re_highlight/languages/bash.dart';
+import 'package:re_highlight/languages/c.dart';
+import 'package:re_highlight/languages/clojure.dart';
+import 'package:re_highlight/languages/cmake.dart';
+import 'package:re_highlight/languages/coffeescript.dart';
+import 'package:re_highlight/languages/cpp.dart';
+import 'package:re_highlight/languages/crystal.dart';
+import 'package:re_highlight/languages/csharp.dart';
+import 'package:re_highlight/languages/css.dart';
+import 'package:re_highlight/languages/d.dart';
+import 'package:re_highlight/languages/dart.dart';
+import 'package:re_highlight/languages/delphi.dart';
+import 'package:re_highlight/languages/diff.dart';
+import 'package:re_highlight/languages/dockerfile.dart';
+import 'package:re_highlight/languages/dos.dart';
+import 'package:re_highlight/languages/elixir.dart';
+import 'package:re_highlight/languages/elm.dart';
+import 'package:re_highlight/languages/erb.dart';
+import 'package:re_highlight/languages/erlang.dart';
+import 'package:re_highlight/languages/fortran.dart';
+import 'package:re_highlight/languages/fsharp.dart';
+import 'package:re_highlight/languages/gherkin.dart';
+import 'package:re_highlight/languages/glsl.dart';
+import 'package:re_highlight/languages/go.dart';
+import 'package:re_highlight/languages/gradle.dart';
+import 'package:re_highlight/languages/graphql.dart';
+import 'package:re_highlight/languages/groovy.dart';
+import 'package:re_highlight/languages/haml.dart';
+import 'package:re_highlight/languages/handlebars.dart';
+import 'package:re_highlight/languages/haskell.dart';
+import 'package:re_highlight/languages/http.dart';
+import 'package:re_highlight/languages/ini.dart';
+import 'package:re_highlight/languages/java.dart';
+import 'package:re_highlight/languages/javascript.dart';
+import 'package:re_highlight/languages/json.dart';
+import 'package:re_highlight/languages/julia.dart';
+import 'package:re_highlight/languages/kotlin.dart';
+import 'package:re_highlight/languages/latex.dart';
+import 'package:re_highlight/languages/less.dart';
+import 'package:re_highlight/languages/lisp.dart';
+import 'package:re_highlight/languages/llvm.dart';
+import 'package:re_highlight/languages/lua.dart';
+import 'package:re_highlight/languages/makefile.dart';
+import 'package:re_highlight/languages/markdown.dart';
+import 'package:re_highlight/languages/matlab.dart';
+import 'package:re_highlight/languages/nginx.dart';
+import 'package:re_highlight/languages/nix.dart';
+import 'package:re_highlight/languages/objectivec.dart';
+import 'package:re_highlight/languages/ocaml.dart';
+import 'package:re_highlight/languages/perl.dart';
+import 'package:re_highlight/languages/pgsql.dart';
+import 'package:re_highlight/languages/php.dart';
+import 'package:re_highlight/languages/powershell.dart';
+import 'package:re_highlight/languages/prolog.dart';
+import 'package:re_highlight/languages/properties.dart';
+import 'package:re_highlight/languages/protobuf.dart';
+import 'package:re_highlight/languages/puppet.dart';
+import 'package:re_highlight/languages/python.dart';
+import 'package:re_highlight/languages/qml.dart';
+import 'package:re_highlight/languages/r.dart';
+import 'package:re_highlight/languages/ruby.dart';
+import 'package:re_highlight/languages/rust.dart';
+import 'package:re_highlight/languages/scala.dart';
+import 'package:re_highlight/languages/scheme.dart';
+import 'package:re_highlight/languages/scss.dart';
+import 'package:re_highlight/languages/shell.dart';
+import 'package:re_highlight/languages/sql.dart';
+import 'package:re_highlight/languages/stylus.dart';
+import 'package:re_highlight/languages/swift.dart';
+import 'package:re_highlight/languages/tcl.dart';
+import 'package:re_highlight/languages/twig.dart';
+import 'package:re_highlight/languages/typescript.dart';
+import 'package:re_highlight/languages/verilog.dart';
+import 'package:re_highlight/languages/vhdl.dart';
+import 'package:re_highlight/languages/vim.dart';
+import 'package:re_highlight/languages/vue.dart';
+import 'package:re_highlight/languages/wasm.dart';
+import 'package:re_highlight/languages/x86asm.dart';
+import 'package:re_highlight/languages/xml.dart';
+import 'package:re_highlight/languages/yaml.dart';
+import 'package:re_highlight/re_highlight.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/logger.dart';
 import '../l10n/app_localizations.dart';
-import '../widgets/google_search_text_selection.dart';
 import 'app_theme.dart';
 import 'code_text_style.dart';
+import '../widgets/app_toast.dart';
 
-final _syntaxHighlight = _SyntaxHighlightRegistry();
+final Highlight _reHighlight = _createReHighlight();
 final markdownPerformanceProbe = MarkdownPerformanceProbe();
-final _highlightCache = _HighlightSpanCache(maxEntries: 80);
+final _highlightCache = _HighlightSpanCache(maxEntries: 200);
 
-const _maxHighlightedCodeBlockChars = 1800;
+// Single-slot cache for actively streaming (unclosed) code blocks so incremental
+// token updates never thrash the shared completed-block LRU cache.
+_HighlightCacheKey? _streamingHighlightKey;
+List<TextSpan>? _streamingHighlightSpans;
+
+// Throttled full-highlight snapshot for streaming (unclosed) code blocks:
+// while tokens arrive faster than [_streamingHighlightInterval], appended
+// characters are rendered as a plain trailing TextSpan instead of re-lexing
+// the entire block synchronously on every 32ms tick.
+_HighlightCacheKey? _streamingBaseKey;
+List<TextSpan>? _streamingBaseSpans;
+DateTime? _streamingBaseHighlightedAt;
+
+const _maxHighlightedCodeBlockChars = 6000;
+const _streamingHighlightInterval = Duration(milliseconds: 200);
+const _streamingLargeHighlightInterval = Duration(milliseconds: 350);
+const _streamingLargeCodeChars = 2000;
+
+@visibleForTesting
+DateTime Function() highlightClockForTesting = DateTime.now;
+
+@visibleForTesting
+int get highlightCacheLengthForTesting => _highlightCache.length;
+
+@visibleForTesting
+void resetHighlightCacheForTesting() {
+  _highlightCache.clear();
+  _streamingHighlightKey = null;
+  _streamingHighlightSpans = null;
+  _streamingBaseKey = null;
+  _streamingBaseSpans = null;
+  _streamingBaseHighlightedAt = null;
+  highlightClockForTesting = DateTime.now;
+}
 
 class MarkdownPerformanceProbe {
   var codeBlockBuilds = 0;
@@ -27,6 +143,8 @@ class MarkdownPerformanceProbe {
   var highlightMicros = 0;
   var highlightCacheHits = 0;
   var highlightSkipped = 0;
+  var streamingBlockBuilds = 0;
+  var streamingBlockReuses = 0;
 
   void reset() {
     codeBlockBuilds = 0;
@@ -35,6 +153,8 @@ class MarkdownPerformanceProbe {
     highlightMicros = 0;
     highlightCacheHits = 0;
     highlightSkipped = 0;
+    streamingBlockBuilds = 0;
+    streamingBlockReuses = 0;
   }
 
   Map<String, Object?> summary() {
@@ -51,6 +171,8 @@ class MarkdownPerformanceProbe {
           : _roundMs(highlightMicros / highlightCalls),
       'highlightCacheHits': highlightCacheHits,
       'highlightSkipped': highlightSkipped,
+      'streamingBlockBuilds': streamingBlockBuilds,
+      'streamingBlockReuses': streamingBlockReuses,
     };
   }
 
@@ -59,15 +181,11 @@ class MarkdownPerformanceProbe {
   }
 }
 
-Future<void> initializeMarkdownSyntaxHighlight() async {
-  await _syntaxHighlight.initialize();
-}
-
 /// Handles tapping on markdown links by opening them in browser.
-Future<void> handleMarkdownLink(String text, String? href, String title) async {
-  if (href == null || href.isEmpty) return;
+Future<void> handleMarkdownLink(String url, String title) async {
+  if (url.isEmpty) return;
 
-  final uri = Uri.tryParse(href);
+  final uri = Uri.tryParse(url);
   if (uri == null) return;
 
   await launchMarkdownUri(uri);
@@ -87,270 +205,191 @@ Future<bool> launchMarkdownUri(Uri uri) async {
   }
 }
 
-MarkdownStyleSheet buildMarkdownStyle(BuildContext context) {
-  final appColors = Theme.of(context).extension<AppColors>()!;
+final Expando<_CachedMarkdownTheme> _markdownThemeCache =
+    Expando<_CachedMarkdownTheme>('ccpocket markdown theme');
+
+/// Builds and caches a [MarkdownThemeData] from the current `material_ui`
+/// [ThemeData], [AppColors], and [CodeTextSettings].
+MarkdownThemeData buildMarkdownTheme(BuildContext context) {
   final theme = Theme.of(context);
-  final baseStyle = theme.textTheme.bodyMedium ?? const TextStyle();
+  final appColors = theme.extension<AppColors>()!;
   final codeSettings = codeTextSettingsOf(context);
 
-  return MarkdownStyleSheet.fromTheme(theme).copyWith(
-    p: baseStyle,
-    strong: GoogleFonts.ibmPlexSans(
-      textStyle: baseStyle,
-      fontWeight: FontWeight.w700,
-    ),
-    em: baseStyle.copyWith(fontStyle: FontStyle.italic),
-    code: codeSettings.style(
-      color: baseStyle.color,
-      fontWeight: FontWeight.w600,
-      backgroundColor: Colors.transparent,
-    ),
-    codeblockDecoration: BoxDecoration(
-      color: appColors.codeBackground,
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: appColors.codeBorder),
-    ),
-    codeblockPadding: const EdgeInsets.all(12),
-    blockquoteDecoration: BoxDecoration(
-      border: Border(left: BorderSide(color: appColors.subtleText, width: 3)),
-    ),
-    blockquotePadding: const EdgeInsets.only(left: 12, top: 4, bottom: 4),
-    listBullet: baseStyle.copyWith(fontSize: 14),
+  final cached = _markdownThemeCache[theme];
+  if (cached != null &&
+      cached.appColors == appColors &&
+      cached.codeFamily == codeSettings.family &&
+      cached.codeFontSize == codeSettings.fontSize) {
+    return cached.data;
+  }
+
+  final cs = theme.colorScheme;
+  final isDark = theme.brightness == Brightness.dark;
+  final baseStyle = theme.textTheme.bodyMedium ?? const TextStyle();
+  final inlineCodeBackground = cs.onSurface.withValues(
+    alpha: isDark ? 0.09 : 0.07,
   );
-}
+  final codeBaseStyle = codeSettings.style(
+    color: baseStyle.color,
+    fontWeight: FontWeight.w500,
+    locale: baseStyle.locale,
+    fontFamilyFallback: baseStyle.fontFamilyFallback,
+  );
+  final codeBlockTextStyle = codeSettings.style(
+    height: 1.45,
+    color: cs.onSurface,
+    locale: baseStyle.locale,
+    fontFamilyFallback: baseStyle.fontFamilyFallback,
+  );
+  final selectionColor =
+      theme.textSelectionTheme.selectionColor ??
+      cs.primary.withValues(alpha: 0.40);
+  final defaultPalette = isDark
+      ? MarkdownThemeData.dark()
+      : MarkdownThemeData.fallback();
 
-// ---------------------------------------------------------------------------
-// Color code preview: shows a colored circle next to HEX color codes
-// ---------------------------------------------------------------------------
-
-/// Inline syntax that matches HEX color codes in backtick-quoted inline code.
-///
-/// Matches patterns like `#f00`, `#FF5733`, `#FF5733AA` inside backticks and
-/// emits a custom `colorCode` element so [ColorCodeBuilder] can render a
-/// colored swatch next to the code text.
-class ColorCodeSyntax extends md.InlineSyntax {
-  // Match backtick-wrapped hex color: `#fff`, `#FF5733`, `#FF5733AA`
-  // Negative lookbehind for backtick prevents matching inside fenced code.
-  ColorCodeSyntax()
-    : super(
-        r'`(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8}))`',
-        startCharacter: 0x60, // backtick '`'
-      );
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    final colorText = match[1]!; // e.g. "#FF5733"
-    final el = md.Element('colorCode', [md.Text(colorText)]);
-    el.attributes['color'] = colorText;
-    parser.addNode(el);
-    return true;
-  }
-}
-
-/// Builds a widget for `colorCode` elements produced by [ColorCodeSyntax].
-///
-/// Renders a small colored circle followed by the color code text styled as
-/// inline code.
-class ColorCodeBuilder extends MarkdownElementBuilder {
-  @override
-  Widget? visitElementAfterWithContext(
-    BuildContext context,
-    md.Element element,
-    TextStyle? preferredStyle,
-    TextStyle? parentStyle,
-  ) {
-    final colorHex = element.attributes['color'] ?? '';
-    final color = _parseHexColor(colorHex);
-    if (color == null) return null;
-
-    final codeStyle = codeTextSettingsOf(
-      context,
-    ).style(color: preferredStyle?.color, backgroundColor: Colors.transparent);
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outline
-                  .withValues(alpha: 0.3),
-              width: 0.5,
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        Text(colorHex, style: codeStyle),
-      ],
-    );
-  }
-}
-
-/// Builds fenced code blocks with language-aware syntax highlighting.
-class FencedCodeBlockBuilder extends MarkdownElementBuilder {
-  @override
-  bool isBlockElement() => true;
-
-  @override
-  Widget? visitText(md.Text text, TextStyle? preferredStyle) {
-    // flutter_markdown keeps an internal inline stack for `pre > code > text`.
-    // Returning a placeholder here ensures that stack is drained correctly
-    // before the block-level widget is produced in visitElementAfterWithContext.
-    return const SizedBox.shrink();
-  }
-
-  @override
-  Widget? visitElementAfterWithContext(
-    BuildContext context,
-    md.Element element,
-    TextStyle? preferredStyle,
-    TextStyle? parentStyle,
-  ) {
-    final buildWatch = kDebugMode ? (Stopwatch()..start()) : null;
-    final codeElement = element.children
-        ?.whereType<md.Element>()
-        .cast<md.Element?>()
-        .firstWhere((child) => child?.tag == 'code', orElse: () => null);
-
-    final source = (codeElement?.textContent ?? element.textContent)
-        .trimRight();
-    if (source.isEmpty) return const SizedBox.shrink();
-
-    final className = codeElement?.attributes['class'] ?? '';
-    final language = _normalizeLanguage(_extractFenceLanguage(className));
-    final displayLanguage = language ?? 'text';
-    final hasExplicitLanguage = language != null;
-
-    final appColors = Theme.of(context).extension<AppColors>()!;
-    final baseStyle = codeTextSettingsOf(context)
-        .style(height: 1.45, color: Theme.of(context).colorScheme.onSurface);
-    final highlightedSpans = highlightToTextSpans(
-      context: context,
-      source: source,
-      baseStyle: baseStyle,
-      language: language,
-    );
-    if (buildWatch != null) {
-      buildWatch.stop();
-      markdownPerformanceProbe
-        ..codeBlockBuilds += 1
-        ..codeBlockBuildMicros += buildWatch.elapsedMicroseconds;
-    }
-
-    return Container(
-      key: ValueKey(
-        'code_block_container_${displayLanguage}_${source.length}_${source.hashCode}',
+  final data = MarkdownThemeData(
+    bodyStyle: baseStyle,
+    h1Style: theme.textTheme.headlineSmall ?? defaultPalette.h1Style,
+    h2Style: theme.textTheme.titleLarge ?? defaultPalette.h2Style,
+    h3Style: theme.textTheme.titleMedium ?? defaultPalette.h3Style,
+    h4Style: theme.textTheme.bodyLarge ?? defaultPalette.h4Style,
+    h5Style: theme.textTheme.bodyLarge ?? defaultPalette.h5Style,
+    h6Style: theme.textTheme.bodyLarge ?? defaultPalette.h6Style,
+    strongStyle: baseStyle.copyWith(fontWeight: FontWeight.w700),
+    emphasisStyle: const TextStyle(fontStyle: FontStyle.italic),
+    strikethroughStyle: const TextStyle(decoration: TextDecoration.lineThrough),
+    underlineStyle: const TextStyle(decoration: TextDecoration.underline),
+    linkStyle: const TextStyle(color: Colors.blue),
+    linkHoverStyle: const TextStyle(
+      color: Colors.blue,
+      decoration: TextDecoration.underline,
+    ),
+    inlineCodeStyle: MarkdownInlineCodeStyle(
+      fontFamily: codeBaseStyle.fontFamily,
+      fontFamilyFallback: codeBaseStyle.fontFamilyFallback,
+      fontSize: codeBaseStyle.fontSize,
+      fontWeight: FontWeight.w500,
+      color: baseStyle.color,
+      backgroundColor: inlineCodeBackground,
+      borderRadius: 4.0,
+      padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 1.0),
+    ),
+    keyboardStyle: MarkdownInlineCodeStyle(
+      fontFamily: codeBaseStyle.fontFamily,
+      fontFamilyFallback: codeBaseStyle.fontFamilyFallback,
+      fontSize: codeBaseStyle.fontSize,
+      fontWeight: FontWeight.w500,
+      color: baseStyle.color,
+      backgroundColor: appColors.codeBackground,
+      borderColor: appColors.codeBorder,
+      borderWidth: 1.0,
+      borderRadius: 4.0,
+      padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 1.0),
+    ),
+    codeBlockStyle: MarkdownCodeBlockStyle(
+      backgroundColor: appColors.codeBackground,
+      borderColor: appColors.codeBorder,
+      borderWidth: 1.0,
+      borderRadius: const BorderRadius.all(Radius.circular(8.0)),
+      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+      textStyle: codeBlockTextStyle,
+      headerStyle: codeBlockTextStyle.copyWith(
+        fontSize: 11.0,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0.2,
+        height: 1.0,
+        color: appColors.subtleText,
       ),
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: appColors.codeBackground,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: appColors.codeBorder),
+    ),
+    blockquoteStyle: MarkdownBlockquoteStyle(
+      barColor: appColors.subtleText,
+      barWidth: 3.0,
+      padding: const EdgeInsets.only(left: 12.0, top: 4.0, bottom: 4.0),
+      textStyle: baseStyle,
+    ),
+    alertStyles: defaultPalette.alertStyles,
+    listBulletColor: baseStyle.color ?? cs.onSurface,
+    listCheckboxFillColor: cs.primary,
+    listCheckboxCheckColor: cs.onPrimary,
+    listIndent: 24.0,
+    listItemSpacing: 4.0,
+    tableStyle: MarkdownTableStyle(
+      borderColor: theme.dividerColor,
+      borderWidth: 1.0,
+      borderRadius: const BorderRadius.all(Radius.circular(6.0)),
+      headerBackground: appColors.codeBackground,
+      headerTextStyle: baseStyle.copyWith(fontWeight: FontWeight.w600),
+      rowStripeColor: cs.onSurface.withValues(alpha: isDark ? 0.04 : 0.025),
+      cellPadding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
+    ),
+    dividerColor: theme.dividerColor,
+    dividerThickness: 1.0,
+    detailsStyle: MarkdownDetailsStyle(
+      borderColor: appColors.codeBorder,
+      borderWidth: 1.0,
+      summaryStyle: baseStyle.copyWith(fontWeight: FontWeight.w600),
+      iconColor: appColors.subtleText,
+    ),
+    latexStyle: MarkdownLatexStyle(
+      inlineStyle: baseStyle.copyWith(
+        fontFamily: 'serif',
+        fontStyle: FontStyle.italic,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _CodeBlockToolbar(
-            displayLanguage: displayLanguage,
-            hasExplicitLanguage: hasExplicitLanguage,
-            baseStyle: baseStyle,
-            source: source,
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: SelectableText.rich(
-              TextSpan(style: baseStyle, children: highlightedSpans),
-              contextMenuBuilder: googleSearchSelectableTextContextMenuBuilder,
-            ),
-          ),
-        ],
+      blockStyle: baseStyle.copyWith(
+        fontFamily: 'serif',
+        fontStyle: FontStyle.italic,
+        fontSize: (baseStyle.fontSize ?? 14.0) + 1.0,
       ),
-    );
-  }
+      blockBackgroundColor: appColors.codeBackground,
+      blockBorderColor: appColors.codeBorder,
+    ),
+    footnoteStyle: MarkdownFootnoteStyle(
+      refStyle: TextStyle(
+        fontSize: 11.0,
+        fontWeight: FontWeight.w600,
+        color: cs.primary,
+      ),
+      labelStyle: TextStyle(
+        fontSize: 12.0,
+        fontWeight: FontWeight.w600,
+        color: appColors.subtleText,
+      ),
+      textStyle: baseStyle.copyWith(
+        fontSize: (baseStyle.fontSize ?? 14.0) - 1.0,
+        color: appColors.subtleText,
+      ),
+      dividerColor: theme.dividerColor,
+    ),
+    selectionColor: selectionColor,
+    blockSpacing: 8.0,
+  );
+
+  _markdownThemeCache[theme] = _CachedMarkdownTheme(
+    appColors: appColors,
+    codeFamily: codeSettings.family,
+    codeFontSize: codeSettings.fontSize,
+    data: data,
+  );
+  return data;
 }
 
-class _CodeBlockToolbar extends StatelessWidget {
-  const _CodeBlockToolbar({
-    required this.displayLanguage,
-    required this.hasExplicitLanguage,
-    required this.baseStyle,
-    required this.source,
+class _CachedMarkdownTheme {
+  const _CachedMarkdownTheme({
+    required this.appColors,
+    required this.codeFamily,
+    required this.codeFontSize,
+    required this.data,
   });
 
-  final String displayLanguage;
-  final bool hasExplicitLanguage;
-  final TextStyle baseStyle;
-  final String source;
-
-  @override
-  Widget build(BuildContext context) {
-    final subtleColor = Theme.of(context).colorScheme.onSurface
-        .withValues(alpha: 0.52);
-    return SizedBox(
-      height: 44,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (hasExplicitLanguage)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: Text(
-                displayLanguage,
-                key: ValueKey('code_block_language_$displayLanguage'),
-                style: baseStyle.copyWith(
-                  fontSize: 10,
-                  letterSpacing: 0.2,
-                  color: subtleColor,
-                ),
-              ),
-            ),
-          IconButton(
-            key: ValueKey('code_block_copy_button_$displayLanguage'),
-            tooltip: AppLocalizations.of(context).copy,
-            onPressed: () => _copyCodeBlock(context, source),
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-            padding: EdgeInsets.zero,
-            iconSize: 18,
-            color: subtleColor,
-            icon: const Icon(Icons.content_copy_rounded),
-          ),
-        ],
-      ),
-    );
-  }
+  final AppColors appColors;
+  final Object codeFamily;
+  final double codeFontSize;
+  final MarkdownThemeData data;
 }
 
-void _copyCodeBlock(BuildContext context, String source) {
-  Clipboard.setData(ClipboardData(text: source));
-  HapticFeedback.lightImpact();
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(AppLocalizations.of(context).copied),
-      duration: const Duration(seconds: 1),
-    ),
-  );
-}
-
-String? _extractFenceLanguage(String className) {
-  if (className.isEmpty) return null;
-  for (final token in className.split(' ')) {
-    if (token.startsWith('language-') && token.length > 9) {
-      return token.substring(9);
-    }
-    if (token.startsWith('lang-') && token.length > 5) {
-      return token.substring(5);
-    }
-  }
-  return null;
-}
-
-String? _normalizeLanguage(String? language) {
+/// Normalizes common fenced-code language aliases to canonical highlight keys.
+String? normalizeCodeLanguage(String? language) {
   if (language == null || language.isEmpty) return null;
   switch (language.toLowerCase()) {
     case 'ts':
@@ -379,30 +418,256 @@ String? _normalizeLanguage(String? language) {
   }
 }
 
+/// Highlights a fenced code block for `MarkdownBuilders.codeHighlighter`.
+///
+/// The spans are wrapped in one span carrying Sozoro's own code text style,
+/// so the code looks the same whatever the Markdown theme's code style is.
+List<InlineSpan> highlightCcpocketCodeBlock(
+  BuildContext context,
+  CodeBlock block,
+  TextStyle _,
+) {
+  final buildWatch = !kReleaseMode ? (Stopwatch()..start()) : null;
+  final baseStyle = _ccpocketCodeBaseStyle(context);
+  final spans = highlightToTextSpans(
+    context: context,
+    source: block.code,
+    baseStyle: baseStyle,
+    language: normalizeCodeLanguage(block.language),
+    isStreaming: !block.closed,
+  );
+  if (buildWatch != null) {
+    buildWatch.stop();
+    markdownPerformanceProbe
+      ..codeBlockBuilds += 1
+      ..codeBlockBuildMicros += buildWatch.elapsedMicroseconds;
+  }
+  return [TextSpan(style: baseStyle, children: spans)];
+}
+
+TextStyle _ccpocketCodeBaseStyle(BuildContext context) =>
+    codeTextSettingsOf(context)
+        .style(height: 1.45, color: Theme.of(context).colorScheme.onSurface);
+
+/// Renders Sozoro's fenced code block frame (non-selectable language header
+/// + copy button + horizontally scrollable selectable code). The code itself
+/// is highlighted by [highlightCcpocketCodeBlock].
+Widget buildCcpocketCodeBlock(
+  BuildContext context,
+  CodeBlock block,
+  Widget codeContent,
+  MarkdownThemeData markdownTheme,
+) {
+  final source = block.code.trimRight();
+  if (source.isEmpty) return const SizedBox.shrink();
+
+  final language = normalizeCodeLanguage(block.language);
+  final displayLanguage = language ?? 'text';
+  final hasExplicitLanguage = language != null;
+
+  final appColors = Theme.of(context).extension<AppColors>()!;
+  final baseStyle = _ccpocketCodeBaseStyle(context);
+
+  return Container(
+    key: ValueKey('code_block_container_${displayLanguage}_frame'),
+    width: double.infinity,
+    decoration: BoxDecoration(
+      color: appColors.codeBackground,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: appColors.codeBorder),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _CodeBlockToolbar(
+          displayLanguage: displayLanguage,
+          hasExplicitLanguage: hasExplicitLanguage,
+          baseStyle: baseStyle,
+          source: source,
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: codeContent,
+        ),
+      ],
+    ),
+  );
+}
+
+class _CodeBlockToolbar extends StatefulWidget {
+  const _CodeBlockToolbar({
+    required this.displayLanguage,
+    required this.hasExplicitLanguage,
+    required this.baseStyle,
+    required this.source,
+  });
+
+  final String displayLanguage;
+  final bool hasExplicitLanguage;
+  final TextStyle baseStyle;
+  final String source;
+
+  @override
+  State<_CodeBlockToolbar> createState() => _CodeBlockToolbarState();
+}
+
+class _CodeBlockToolbarState extends State<_CodeBlockToolbar> {
+  Timer? _resetTimer;
+  bool _copied = false;
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleCopy() {
+    _copyCodeBlock(context, widget.source);
+    _resetTimer?.cancel();
+    setState(() => _copied = true);
+    _resetTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final appColors = theme.extension<AppColors>()!;
+    final isDark = theme.brightness == Brightness.dark;
+    final headerBackground = colorScheme.onSurface.withValues(
+      alpha: isDark ? 0.035 : 0.03,
+    );
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      decoration: BoxDecoration(
+        color: headerBackground,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+        border: Border(bottom: BorderSide(color: appColors.codeBorder)),
+      ),
+      child: Row(
+        children: [
+          if (widget.hasExplicitLanguage)
+            Text(
+              widget.displayLanguage,
+              key: ValueKey('code_block_language_${widget.displayLanguage}'),
+              style: widget.baseStyle.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.2,
+                height: 1.0,
+                color: appColors.subtleText,
+              ),
+            ),
+          const Spacer(),
+          IconButton(
+            key: ValueKey('code_block_copy_button_${widget.displayLanguage}'),
+            tooltip: _copied ? (l?.copied ?? 'Copied') : (l?.copy ?? 'Copy'),
+            onPressed: _handleCopy,
+            visualDensity: VisualDensity.compact,
+            style: const ButtonStyle(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            padding: EdgeInsets.zero,
+            iconSize: 15,
+            color: _copied ? colorScheme.primary : appColors.subtleText,
+            icon: Icon(_copied ? Icons.check : Icons.content_copy_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+void _copyCodeBlock(BuildContext context, String source) {
+  Clipboard.setData(ClipboardData(text: source));
+  HapticFeedback.lightImpact();
+  final messenger = AppToast.maybeOf(context);
+  if (messenger != null) {
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    messenger.show(l?.copied ?? 'Copied', duration: const Duration(seconds: 1));
+  }
+}
+
 List<TextSpan> highlightToTextSpans({
   required BuildContext context,
   required String source,
   required TextStyle baseStyle,
   required String? language,
+  bool isStreaming = false,
 }) {
   if (source.length > _maxHighlightedCodeBlockChars) {
-    if (kDebugMode) markdownPerformanceProbe.highlightSkipped += 1;
+    if (!kReleaseMode) markdownPerformanceProbe.highlightSkipped += 1;
     return [TextSpan(text: source, style: baseStyle)];
   }
 
+  final normalizedLanguage = normalizeCodeLanguage(language);
   final isDark = Theme.of(context).brightness == Brightness.dark;
   final cacheKey = _HighlightCacheKey(
-    language: language ?? 'text',
+    language: normalizedLanguage ?? 'text',
     source: source,
     brightness: isDark ? Brightness.dark : Brightness.light,
+    fontFamily: baseStyle.fontFamily,
+    fontSize: baseStyle.fontSize,
+    textColor: baseStyle.color,
   );
-  final cached = _highlightCache.get(cacheKey);
-  if (cached != null) {
-    if (kDebugMode) markdownPerformanceProbe.highlightCacheHits += 1;
-    return cached;
+
+  if (isStreaming) {
+    if (_streamingHighlightKey == cacheKey &&
+        _streamingHighlightSpans != null) {
+      if (!kReleaseMode) markdownPerformanceProbe.highlightCacheHits += 1;
+      return _streamingHighlightSpans!;
+    }
+    final baseKey = _streamingBaseKey;
+    final baseSpans = _streamingBaseSpans;
+    final highlightedAt = _streamingBaseHighlightedAt;
+    if (normalizedLanguage != null &&
+        baseKey != null &&
+        baseSpans != null &&
+        highlightedAt != null &&
+        baseKey.hasSameStyleAndLanguage(cacheKey) &&
+        source.length > baseKey.source.length &&
+        source.startsWith(baseKey.source)) {
+      final now = highlightClockForTesting();
+      final throttleInterval = source.length >= _streamingLargeCodeChars
+          ? _streamingLargeHighlightInterval
+          : _streamingHighlightInterval;
+      final elapsed = now.difference(highlightedAt);
+      if (!elapsed.isNegative && elapsed < throttleInterval) {
+        final tail = source.substring(baseKey.source.length);
+        final spans = <TextSpan>[
+          ...baseSpans,
+          TextSpan(text: tail, style: baseStyle),
+        ];
+        _streamingHighlightKey = cacheKey;
+        _streamingHighlightSpans = spans;
+        if (!kReleaseMode) markdownPerformanceProbe.highlightSkipped += 1;
+        return spans;
+      }
+    }
+  } else {
+    final cached = _highlightCache.get(cacheKey);
+    if (cached != null) {
+      if (!kReleaseMode) markdownPerformanceProbe.highlightCacheHits += 1;
+      return cached;
+    }
+    // Promote an already-highlighted streaming base snapshot when the closing
+    // fence arrives without additional code characters.
+    if (_streamingBaseKey == cacheKey && _streamingBaseSpans != null) {
+      final promoted = _streamingBaseSpans!;
+      _highlightCache.put(cacheKey, promoted);
+      if (!kReleaseMode) markdownPerformanceProbe.highlightCacheHits += 1;
+      return promoted;
+    }
   }
 
-  final watch = kDebugMode ? (Stopwatch()..start()) : null;
+  final watch = !kReleaseMode ? (Stopwatch()..start()) : null;
   List<TextSpan> finish(List<TextSpan> spans) {
     if (watch != null) {
       watch.stop();
@@ -410,159 +675,413 @@ List<TextSpan> highlightToTextSpans({
         ..highlightCalls += 1
         ..highlightMicros += watch.elapsedMicroseconds;
     }
-    _highlightCache.put(cacheKey, spans);
+    if (isStreaming) {
+      _streamingHighlightKey = cacheKey;
+      _streamingHighlightSpans = spans;
+      _streamingBaseKey = cacheKey;
+      _streamingBaseSpans = spans;
+      _streamingBaseHighlightedAt = highlightClockForTesting();
+    } else {
+      _highlightCache.put(cacheKey, spans);
+    }
     return spans;
   }
 
-  if (language == null) {
+  if (normalizedLanguage == null ||
+      source.isEmpty ||
+      _reHighlight.getLanguage(normalizedLanguage) == null) {
     return finish([TextSpan(text: source, style: baseStyle)]);
   }
 
-  TextSpan? editorStyleSpan;
   try {
-    // Temporary fallback until syntax_highlight merges
-    // https://github.com/serverpod/syntax_highlight/pull/21.
-    editorStyleSpan = _syntaxHighlight.highlight(
-      context: context,
-      source: source,
-      language: language,
+    final result = _reHighlight.highlight(
+      code: source,
+      language: normalizedLanguage,
     );
+    if (result.errorRaised != null) {
+      logger.warning(
+        '[markdown] re_highlight raised error for language=$normalizedLanguage',
+        result.errorRaised,
+      );
+      return finish([TextSpan(text: source, style: baseStyle)]);
+    }
+
+    final renderer = _FlatTextSpanRenderer(
+      baseStyle: baseStyle,
+      theme: isDark ? _darkCodeTheme : _lightCodeTheme,
+    );
+    result.render(renderer);
+    final spans = renderer.buildSpans();
+    if (spans.isEmpty || renderer.emittedLength != source.length) {
+      return finish([TextSpan(text: source, style: baseStyle)]);
+    }
+    return finish(spans);
   } catch (error, stackTrace) {
     logger.warning(
-      '[markdown] syntax_highlight failed for language=$language',
+      '[markdown] re_highlight failed for language=$normalizedLanguage',
       error,
       stackTrace,
     );
-  }
-  if (editorStyleSpan != null) {
-    return finish([editorStyleSpan]);
-  }
-
-  hl.Result? result;
-  try {
-    result = hl.highlight.parse(source, language: language);
-  } catch (_) {
-    result = null;
-  }
-
-  if (result == null || result.nodes == null || result.nodes!.isEmpty) {
     return finish([TextSpan(text: source, style: baseStyle)]);
   }
-
-  return finish(
-    _nodesToTextSpans(
-      context: context,
-      nodes: result.nodes!,
-      baseStyle: baseStyle,
-    ),
-  );
 }
 
-List<TextSpan> _nodesToTextSpans({
-  required BuildContext context,
-  required List<hl.Node> nodes,
-  required TextStyle baseStyle,
-}) {
-  final spans = <TextSpan>[];
-  for (final node in nodes) {
-    if (node.value != null) {
-      spans.add(
-        TextSpan(
-          text: node.value,
-          style: _styleForHighlightClass(context, baseStyle, node.className),
-        ),
-      );
-      continue;
-    }
-    if (node.children != null && node.children!.isNotEmpty) {
-      spans.add(
-        TextSpan(
-          style: _styleForHighlightClass(context, baseStyle, node.className),
-          children: _nodesToTextSpans(
-            context: context,
-            nodes: node.children!,
-            baseStyle: baseStyle,
-          ),
-        ),
-      );
-    }
-  }
-  return spans;
+Highlight _createReHighlight() {
+  final highlight = Highlight()
+    ..registerLanguages({
+      'apache': langApache,
+      'arduino': langArduino,
+      'armasm': langArmasm,
+      'awk': langAwk,
+      'bash': langBash,
+      'c': langC,
+      'clojure': langClojure,
+      'cmake': langCmake,
+      'coffeescript': langCoffeescript,
+      'cpp': langCpp,
+      'crystal': langCrystal,
+      'csharp': langCsharp,
+      'css': langCss,
+      'd': langD,
+      'dart': langDart,
+      'delphi': langDelphi,
+      'diff': langDiff,
+      'dockerfile': langDockerfile,
+      'dos': langDos,
+      'elixir': langElixir,
+      'elm': langElm,
+      'erb': langErb,
+      'erlang': langErlang,
+      'fortran': langFortran,
+      'fsharp': langFsharp,
+      'gherkin': langGherkin,
+      'glsl': langGlsl,
+      'go': langGo,
+      'gradle': langGradle,
+      'graphql': langGraphql,
+      'groovy': langGroovy,
+      'haml': langHaml,
+      'handlebars': langHandlebars,
+      'haskell': langHaskell,
+      'http': langHttp,
+      'ini': langIni,
+      'java': langJava,
+      'javascript': langJavascript,
+      'json': langJson,
+      'julia': langJulia,
+      'kotlin': langKotlin,
+      'latex': langLatex,
+      'less': langLess,
+      'lisp': langLisp,
+      'llvm': langLlvm,
+      'lua': langLua,
+      'makefile': langMakefile,
+      'markdown': langMarkdown,
+      'matlab': langMatlab,
+      'nginx': langNginx,
+      'nix': langNix,
+      'objectivec': langObjectivec,
+      'ocaml': langOcaml,
+      'perl': langPerl,
+      'pgsql': langPgsql,
+      'php': langPhp,
+      'powershell': langPowershell,
+      'prolog': langProlog,
+      'properties': langProperties,
+      'protobuf': langProtobuf,
+      'puppet': langPuppet,
+      'python': langPython,
+      'qml': langQml,
+      'r': langR,
+      'ruby': langRuby,
+      'rust': langRust,
+      'scala': langScala,
+      'scheme': langScheme,
+      'scss': langScss,
+      'shell': langShell,
+      'sql': langSql,
+      'stylus': langStylus,
+      'swift': langSwift,
+      'tcl': langTcl,
+      'twig': langTwig,
+      'typescript': langTypescript,
+      'verilog': langVerilog,
+      'vhdl': langVhdl,
+      'vim': langVim,
+      'vue': langVue,
+      'wasm': langWasm,
+      'x86asm': langX86Asm,
+      'xml': langXml,
+      'yaml': langYaml,
+    })
+    ..registerAliases(['sh', 'zsh'], 'bash')
+    ..registerAliases(['ts', 'tsx', 'mts', 'cts'], 'typescript')
+    ..registerAliases(['js', 'jsx', 'mjs', 'cjs'], 'javascript')
+    ..registerAliases(['py'], 'python')
+    ..registerAliases(['kt', 'kts'], 'kotlin')
+    ..registerAliases(['rs'], 'rust')
+    ..registerAliases(['yml'], 'yaml')
+    ..registerAliases(['rb'], 'ruby')
+    ..registerAliases(['cs'], 'csharp')
+    ..registerAliases(['objc', 'mm'], 'objectivec')
+    ..registerAliases(['toml'], 'ini')
+    ..registerAliases(['html', 'htm', 'svg'], 'xml')
+    ..registerAliases(['md'], 'markdown')
+    ..registerAliases(['docker'], 'dockerfile')
+    ..registerAliases(['patch'], 'diff')
+    ..registerAliases(['proto'], 'protobuf')
+    ..registerAliases(['gql'], 'graphql')
+    ..registerAliases(['ps1', 'pwsh'], 'powershell')
+    ..registerAliases(['tex'], 'latex');
+  return highlight;
 }
 
-TextStyle _styleForHighlightClass(
-  BuildContext context,
-  TextStyle baseStyle,
-  String? className,
-) {
-  if (className == null || className.isEmpty) return baseStyle;
+/// Renders a [HighlightResult] token tree into a flat, coalesced list of
+/// [TextSpan]s in O(N) time while preserving exact character offsets and full
+/// inherited [TextStyle]s for both `markdown_kit` `SelectableParagraph` and
+/// `FilePeekCode` line splitting.
+class _FlatTextSpanRenderer implements HighlightRenderer {
+  _FlatTextSpanRenderer({required this.baseStyle, required this.theme})
+    : _styleStack = <TextStyle>[baseStyle];
 
-  final cs = Theme.of(context).colorScheme;
-  final appColors = Theme.of(context).extension<AppColors>()!;
-  final token = className.toLowerCase();
+  final TextStyle baseStyle;
+  final Map<String, TextStyle> theme;
+  final List<TextStyle> _styleStack;
+  final List<TextSpan> _spans = <TextSpan>[];
+  final StringBuffer _buffer = StringBuffer();
+  TextStyle? _bufferStyle;
+  int _emittedLength = 0;
 
-  if (token.contains('comment') || token.contains('quote')) {
-    return baseStyle.copyWith(
-      color: appColors.subtleText,
-      fontStyle: FontStyle.italic,
+  int get emittedLength => _emittedLength;
+
+  @override
+  void openNode(DataNode node) {
+    final parentStyle = _styleStack.last;
+    final scopeStyle = _resolveScopeStyle(node.scope);
+    _styleStack.add(
+      scopeStyle != null ? parentStyle.merge(scopeStyle) : parentStyle,
     );
   }
-  if (token.contains('string') ||
-      token.contains('regexp') ||
-      token.contains('subst')) {
-    return baseStyle.copyWith(color: cs.tertiary);
+
+  @override
+  void closeNode(DataNode node) {
+    if (_styleStack.length > 1) {
+      _styleStack.removeLast();
+    }
   }
-  if (token.contains('number') ||
-      token.contains('literal') ||
-      token.contains('symbol')) {
-    return baseStyle.copyWith(color: cs.secondary);
+
+  @override
+  void addText(String text) {
+    if (text.isEmpty) return;
+    _emittedLength += text.length;
+    final currentStyle = _styleStack.last;
+    if (_buffer.isNotEmpty && _bufferStyle != currentStyle) {
+      _flush();
+    }
+    _bufferStyle = currentStyle;
+    _buffer.write(text);
   }
-  if (token.contains('keyword') ||
-      token.contains('selector-tag') ||
-      token.contains('doctag')) {
-    return baseStyle.copyWith(color: cs.primary, fontWeight: FontWeight.w600);
+
+  List<TextSpan> buildSpans() {
+    _flush();
+    return _spans;
   }
-  if (token.contains('title') ||
-      token.contains('function') ||
-      token.contains('class') ||
-      token.contains('type') ||
-      token.contains('built_in')) {
-    return baseStyle.copyWith(color: cs.primary, fontWeight: FontWeight.w600);
+
+  void _flush() {
+    if (_buffer.isEmpty) return;
+    _spans.add(TextSpan(text: _buffer.toString(), style: _bufferStyle));
+    _buffer.clear();
+    _bufferStyle = null;
   }
-  if (token.contains('attr') ||
-      token.contains('attribute') ||
-      token.contains('variable') ||
-      token.contains('name') ||
-      token.contains('params')) {
-    return baseStyle.copyWith(color: cs.onSurface);
+
+  TextStyle? _resolveScopeStyle(String? scope) {
+    if (scope == null || scope.isEmpty) return null;
+    final direct = theme[scope];
+    if (direct != null) return direct;
+    // Highlight.js v11 emits dotted sub-scopes (e.g. `title.function_.invoke__`
+    // or `keyword.control`). Walk up to the most specific registered prefix.
+    var dot = scope.lastIndexOf('.');
+    while (dot > 0) {
+      final parentScope = scope.substring(0, dot);
+      final match = theme[parentScope];
+      if (match != null) return match;
+      dot = parentScope.lastIndexOf('.');
+    }
+    return null;
   }
-  if (token.contains('meta') || token.contains('bullet')) {
-    return baseStyle.copyWith(color: cs.secondary, fontWeight: FontWeight.w500);
-  }
-  return baseStyle;
 }
+
+// Light syntax palette aligned with Sozoro's Graphite & Ember light theme
+// (WCAG AA contrast on AppColors.light().codeBackground #F4F4F5).
+const Map<String, TextStyle> _lightCodeTheme = {
+  'keyword': TextStyle(color: Color(0xFFC2410C), fontWeight: FontWeight.w600),
+  'doctag': TextStyle(color: Color(0xFFC2410C), fontWeight: FontWeight.w600),
+  'meta-keyword': TextStyle(
+    color: Color(0xFFC2410C),
+    fontWeight: FontWeight.w600,
+  ),
+  'template-tag': TextStyle(color: Color(0xFFC2410C)),
+  'template-variable': TextStyle(color: Color(0xFFC2410C)),
+  'variable.language_': TextStyle(color: Color(0xFFC2410C)),
+  'title': TextStyle(color: Color(0xFF6D28D9), fontWeight: FontWeight.w500),
+  'title.function_': TextStyle(
+    color: Color(0xFF6D28D9),
+    fontWeight: FontWeight.w500,
+  ),
+  'section': TextStyle(color: Color(0xFF6D28D9), fontWeight: FontWeight.w600),
+  'type': TextStyle(color: Color(0xFF0F766E)),
+  'title.class_': TextStyle(
+    color: Color(0xFF0F766E),
+    fontWeight: FontWeight.w500,
+  ),
+  'class-title': TextStyle(
+    color: Color(0xFF0F766E),
+    fontWeight: FontWeight.w500,
+  ),
+  'built_in': TextStyle(color: Color(0xFF0F766E)),
+  'string': TextStyle(color: Color(0xFF15803D)),
+  'regexp': TextStyle(color: Color(0xFF15803D)),
+  'meta-string': TextStyle(color: Color(0xFF15803D)),
+  'number': TextStyle(color: Color(0xFF1D4ED8)),
+  'literal': TextStyle(color: Color(0xFF1D4ED8)),
+  'symbol': TextStyle(color: Color(0xFF1D4ED8)),
+  'variable.constant_': TextStyle(color: Color(0xFF1D4ED8)),
+  'bullet': TextStyle(color: Color(0xFF1D4ED8)),
+  'attr': TextStyle(color: Color(0xFF92400E)),
+  'attribute': TextStyle(color: Color(0xFF92400E)),
+  'property': TextStyle(color: Color(0xFF92400E)),
+  'name': TextStyle(color: Color(0xFF92400E)),
+  'selector-tag': TextStyle(color: Color(0xFF92400E)),
+  'selector-attr': TextStyle(color: Color(0xFF92400E)),
+  'selector-class': TextStyle(color: Color(0xFF92400E)),
+  'selector-id': TextStyle(color: Color(0xFF92400E)),
+  'selector-pseudo': TextStyle(color: Color(0xFF92400E)),
+  'meta': TextStyle(color: Color(0xFF0369A1)),
+  'link': TextStyle(color: Color(0xFF0369A1)),
+  'comment': TextStyle(color: Color(0xFF63636B), fontStyle: FontStyle.italic),
+  'quote': TextStyle(color: Color(0xFF63636B), fontStyle: FontStyle.italic),
+  'code': TextStyle(color: Color(0xFF63636B)),
+  'formula': TextStyle(color: Color(0xFF63636B)),
+  'emphasis': TextStyle(fontStyle: FontStyle.italic),
+  'strong': TextStyle(fontWeight: FontWeight.w700),
+  'addition': TextStyle(
+    color: Color(0xFF166534),
+    backgroundColor: Color(0xFFDCFCE7),
+  ),
+  'deletion': TextStyle(
+    color: Color(0xFF991B1B),
+    backgroundColor: Color(0xFFFEE2E2),
+  ),
+};
+
+// Dark syntax palette aligned with Sozoro's Graphite & Ember dark theme
+// (high contrast on AppColors.dark().codeBackground #161618).
+const Map<String, TextStyle> _darkCodeTheme = {
+  'keyword': TextStyle(color: Color(0xFFFB923C), fontWeight: FontWeight.w600),
+  'doctag': TextStyle(color: Color(0xFFFB923C), fontWeight: FontWeight.w600),
+  'meta-keyword': TextStyle(
+    color: Color(0xFFFB923C),
+    fontWeight: FontWeight.w600,
+  ),
+  'template-tag': TextStyle(color: Color(0xFFFB923C)),
+  'template-variable': TextStyle(color: Color(0xFFFB923C)),
+  'variable.language_': TextStyle(color: Color(0xFFFB923C)),
+  'title': TextStyle(color: Color(0xFFC4B5FD), fontWeight: FontWeight.w500),
+  'title.function_': TextStyle(
+    color: Color(0xFFC4B5FD),
+    fontWeight: FontWeight.w500,
+  ),
+  'section': TextStyle(color: Color(0xFFC4B5FD), fontWeight: FontWeight.w600),
+  'type': TextStyle(color: Color(0xFF2DD4BF)),
+  'title.class_': TextStyle(
+    color: Color(0xFF2DD4BF),
+    fontWeight: FontWeight.w500,
+  ),
+  'class-title': TextStyle(
+    color: Color(0xFF2DD4BF),
+    fontWeight: FontWeight.w500,
+  ),
+  'built_in': TextStyle(color: Color(0xFF2DD4BF)),
+  'string': TextStyle(color: Color(0xFF86EFAC)),
+  'regexp': TextStyle(color: Color(0xFF86EFAC)),
+  'meta-string': TextStyle(color: Color(0xFF86EFAC)),
+  'number': TextStyle(color: Color(0xFF60A5FA)),
+  'literal': TextStyle(color: Color(0xFF60A5FA)),
+  'symbol': TextStyle(color: Color(0xFF60A5FA)),
+  'variable.constant_': TextStyle(color: Color(0xFF60A5FA)),
+  'bullet': TextStyle(color: Color(0xFF60A5FA)),
+  'attr': TextStyle(color: Color(0xFFFBBF24)),
+  'attribute': TextStyle(color: Color(0xFFFBBF24)),
+  'property': TextStyle(color: Color(0xFFFBBF24)),
+  'name': TextStyle(color: Color(0xFFFBBF24)),
+  'selector-tag': TextStyle(color: Color(0xFFFBBF24)),
+  'selector-attr': TextStyle(color: Color(0xFFFBBF24)),
+  'selector-class': TextStyle(color: Color(0xFFFBBF24)),
+  'selector-id': TextStyle(color: Color(0xFFFBBF24)),
+  'selector-pseudo': TextStyle(color: Color(0xFFFBBF24)),
+  'meta': TextStyle(color: Color(0xFF38BDF8)),
+  'link': TextStyle(color: Color(0xFF38BDF8)),
+  'comment': TextStyle(color: Color(0xFFA1A1AA), fontStyle: FontStyle.italic),
+  'quote': TextStyle(color: Color(0xFFA1A1AA), fontStyle: FontStyle.italic),
+  'code': TextStyle(color: Color(0xFFA1A1AA)),
+  'formula': TextStyle(color: Color(0xFFA1A1AA)),
+  'emphasis': TextStyle(fontStyle: FontStyle.italic),
+  'strong': TextStyle(fontWeight: FontWeight.w700),
+  'addition': TextStyle(
+    color: Color(0xFF86EFAC),
+    backgroundColor: Color(0xFF14532D),
+  ),
+  'deletion': TextStyle(
+    color: Color(0xFFFCA5A5),
+    backgroundColor: Color(0xFF7F1D1D),
+  ),
+};
 
 class _HighlightCacheKey {
   final String language;
   final String source;
   final Brightness brightness;
+  final String? fontFamily;
+  final double? fontSize;
+  final Color? textColor;
 
   const _HighlightCacheKey({
     required this.language,
     required this.source,
     required this.brightness,
+    required this.fontFamily,
+    required this.fontSize,
+    required this.textColor,
   });
+
+  bool hasSameStyleAndLanguage(_HighlightCacheKey other) {
+    return other.language == language &&
+        other.brightness == brightness &&
+        other.fontFamily == fontFamily &&
+        other.fontSize == fontSize &&
+        other.textColor == textColor;
+  }
 
   @override
   bool operator ==(Object other) {
     return other is _HighlightCacheKey &&
         other.language == language &&
         other.source == source &&
-        other.brightness == brightness;
+        other.brightness == brightness &&
+        other.fontFamily == fontFamily &&
+        other.fontSize == fontSize &&
+        other.textColor == textColor;
   }
 
   @override
-  int get hashCode => Object.hash(language, source, brightness);
+  int get hashCode => Object.hash(
+    language,
+    source,
+    brightness,
+    fontFamily,
+    fontSize,
+    textColor,
+  );
 }
 
 class _HighlightSpanCache {
@@ -570,6 +1089,8 @@ class _HighlightSpanCache {
   final Map<_HighlightCacheKey, List<TextSpan>> _entries = {};
 
   _HighlightSpanCache({required this.maxEntries});
+
+  int get length => _entries.length;
 
   List<TextSpan>? get(_HighlightCacheKey key) {
     final value = _entries.remove(key);
@@ -585,103 +1106,23 @@ class _HighlightSpanCache {
       _entries.remove(_entries.keys.first);
     }
   }
-}
 
-class _SyntaxHighlightRegistry {
-  static const _supportedLanguages = <String>[
-    'css',
-    'dart',
-    'go',
-    'html',
-    'java',
-    'javascript',
-    'json',
-    'kotlin',
-    'python',
-    'rust',
-    'sql',
-    'swift',
-    'typescript',
-    'yaml',
-  ];
-
-  final Map<String, Highlighter> _light = {};
-  final Map<String, Highlighter> _dark = {};
-  bool _initialized = false;
-
-  Future<void> initialize() async {
-    if (_initialized) return;
-    await Highlighter.initialize(_supportedLanguages);
-    final lightTheme = await HighlighterTheme.loadLightTheme();
-    final darkTheme = await HighlighterTheme.loadDarkTheme();
-    for (final language in _supportedLanguages) {
-      _light[language] = Highlighter(language: language, theme: lightTheme);
-      _dark[language] = Highlighter(language: language, theme: darkTheme);
-    }
-    _initialized = true;
-  }
-
-  TextSpan? highlight({
-    required BuildContext context,
-    required String source,
-    required String language,
-  }) {
-    if (!_initialized) return null;
-    final normalized = _syntaxLanguage(language);
-    if (normalized == null) return null;
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final highlighter = isDark ? _dark[normalized] : _light[normalized];
-    return highlighter?.highlight(source);
-  }
-
-  String? _syntaxLanguage(String language) {
-    switch (language) {
-      case 'js':
-        return 'javascript';
-      case 'ts':
-        return 'typescript';
-      case 'py':
-        return 'python';
-      case 'kt':
-        return 'kotlin';
-      case 'rs':
-        return 'rust';
-      case 'yml':
-        return 'yaml';
-      case 'dart':
-      case 'go':
-      case 'html':
-      case 'java':
-      case 'javascript':
-      case 'json':
-      case 'kotlin':
-      case 'python':
-      case 'rust':
-      case 'sql':
-      case 'swift':
-      case 'typescript':
-      case 'yaml':
-      case 'css':
-        return language;
-      default:
-        return null;
-    }
-  }
+  void clear() => _entries.clear();
 }
 
 /// Parses a HEX color string into a [Color].
 ///
 /// Supports 3-digit (#RGB), 4-digit (#RGBA), 6-digit (#RRGGBB),
 /// and 8-digit (#RRGGBBAA) formats.
-Color? _parseHexColor(String hex) {
+Color? parseHexColor(String hex) {
   if (!hex.startsWith('#')) return null;
   final h = hex.substring(1);
+  if (!_hexDigitsOnly.hasMatch(h)) return null;
   switch (h.length) {
-    case 3: // #RGB → #RRGGBB
+    case 3: // #RGB -> #RRGGBB
       final r = h[0], g = h[1], b = h[2];
       return Color(int.parse('FF$r$r$g$g$b$b', radix: 16));
-    case 4: // #RGBA → #RRGGBBAA
+    case 4: // #RGBA -> #RRGGBBAA
       final r = h[0], g = h[1], b = h[2], a = h[3];
       return Color(int.parse('$a$a$r$r$g$g$b$b', radix: 16));
     case 6: // #RRGGBB
@@ -695,47 +1136,58 @@ Color? _parseHexColor(String hex) {
   }
 }
 
-/// Custom inline syntaxes for color code preview.
-List<md.InlineSyntax> get colorCodeInlineSyntaxes => [ColorCodeSyntax()];
+final RegExp _hexDigitsOnly = RegExp(r'^[0-9a-fA-F]+$');
 
-/// Autolinks bare `http(s)://` URLs whose host has no dot, such as
-/// `http://localhost:3013/dashboard`.
+/// Fast post-parse inline rule that autolinks bare `http(s)://` URLs whose
+/// host has no dot, such as `http://localhost:3013/dashboard`.
 ///
 /// The GFM autolink extension requires a dotted domain, so local dev server
-/// URLs stay plain text without this. Dotted hosts are left to that extension.
-class SingleLabelHostAutolinkSyntax extends md.InlineSyntax {
-  SingleLabelHostAutolinkSyntax()
-    : super(
-        r'https?://[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?![-\w]|\.[-\w])'
-        // Do not link just the prefix of user-info or an invalid port.
-        r'(?::\d{1,5})?(?![:@\w-])(?:[/?#][^\s<]*)?',
-        startCharacter: 0x68, // 'h'
-        caseSensitive: false,
-      );
+/// URLs stay plain text without this. Dotted hosts are left to GFM autolinks.
+class SingleLabelHostAutolinkRule extends MarkdownInlineRule {
+  const SingleLabelHostAutolinkRule();
 
-  static const _validPrecedingChars = {'\n', ' ', '*', '_', '~', '(', '>'};
-  static final _trailingPunctuation = RegExp(r'[?!.,:*_~]+$');
+  static final RegExp _pattern = RegExp(
+    r'https?://[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?![-\w]|\.[-\w])'
+    // Do not link just the prefix of user-info or an invalid port.
+    r'(?::\d{1,5})?(?![:@\w-])(?:[/?#][^\s<]*)?',
+    caseSensitive: false,
+  );
+
+  static const Set<int> _triggerUnits = {0x68 /* h */, 0x48 /* H */};
+  static const Set<String> _validPrecedingChars = {
+    '\n',
+    ' ',
+    '*',
+    '_',
+    '~',
+    '(',
+    '>',
+  };
+  static final RegExp _trailingPunctuation = RegExp(r'[?!.,:*_~]+$');
 
   @override
-  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
-    startMatchPos ??= parser.pos;
-    final match = pattern.matchAsPrefix(parser.source, startMatchPos);
-    if (match == null) return false;
-    if (parser.pos > 0) {
-      final precededBy = String.fromCharCode(parser.charAt(parser.pos - 1));
-      if (!_validPrecedingChars.contains(precededBy)) return false;
+  Set<int> get triggerCodeUnits => _triggerUnits;
+
+  @override
+  MarkdownInlineMatch? matchAt(String text, int index) {
+    if (index > 0) {
+      final precededBy = String.fromCharCode(text.codeUnitAt(index - 1));
+      if (!_validPrecedingChars.contains(precededBy)) return null;
     }
-    parser.writeText();
-    return onMatch(parser, match);
-  }
+    final match = _pattern.matchAsPrefix(text, index);
+    if (match == null) return null;
 
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
     final url = _trimTrailing(match[0]!);
-    parser
-      ..addNode(md.Element.text('a', url)..attributes['href'] = url)
-      ..consume(url.length);
-    return true;
+    if (url.isEmpty) return null;
+
+    return MarkdownInlineMatch(
+      end: index + url.length,
+      inline: LinkInline(
+        destination: url,
+        children: [TextInline(url)],
+        isAutolink: true,
+      ),
+    );
   }
 
   /// Drops trailing punctuation and unbalanced closing parentheses, matching
@@ -753,15 +1205,15 @@ class SingleLabelHostAutolinkSyntax extends md.InlineSyntax {
       text = trimmed;
     }
   }
+
+  @override
+  bool operator ==(Object other) => other is SingleLabelHostAutolinkRule;
+
+  @override
+  int get hashCode => (SingleLabelHostAutolinkRule).hashCode;
 }
 
-/// Inline syntaxes that autolink URLs the GFM extension misses.
-List<md.InlineSyntax> get localhostAutolinkInlineSyntaxes => [
-  SingleLabelHostAutolinkSyntax(),
+/// Inline scanner rules that autolink URLs the GFM extension misses.
+const List<MarkdownInlineRule> localhostAutolinkInlineRules = [
+  SingleLabelHostAutolinkRule(),
 ];
-
-/// Custom element builders for color code preview.
-Map<String, MarkdownElementBuilder> get markdownBuilders => {
-  'colorCode': ColorCodeBuilder(),
-  'pre': FencedCodeBlockBuilder(),
-};

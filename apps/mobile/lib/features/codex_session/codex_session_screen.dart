@@ -1,10 +1,12 @@
+import '../../widgets/shortcut_tooltip.dart';
 import '../chat_session/widgets/lite_mode_controls.dart';
 import '../explore/explore_screen.dart';
 import '../file_browser/file_browser_reference.dart';
 
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:auto_route/auto_route.dart';
@@ -15,13 +17,11 @@ import '../../constants/feature_flags.dart';
 import '../../hooks/use_app_resume_callback.dart';
 import '../../hooks/use_scroll_tracking.dart';
 import '../../l10n/app_localizations.dart';
+import '../../models/chat_display_filter.dart';
 import '../../models/messages.dart';
 import '../../providers/bridge_cubits.dart';
-import '../../providers/machine_manager_cubit.dart';
 import '../../router/session_stack_navigation.dart';
 import '../../services/bridge_service.dart';
-import '../../widgets/rename_session_dialog.dart';
-import '../../services/chat_message_handler.dart';
 import '../../services/draft_service.dart';
 import '../../utils/composer_tokens.dart';
 import '../../utils/codex_plan_update.dart';
@@ -29,11 +29,10 @@ import '../../services/notification_service.dart';
 import '../../widgets/session_name_title.dart';
 import '../../widgets/workspace_pane_chrome.dart';
 import '../../utils/diff_parser.dart';
-import '../../utils/network_endpoint.dart';
-import '../../utils/terminal_launcher.dart';
 import '../settings/state/settings_cubit.dart';
 import '../../widgets/new_session_sheet.dart'
     show permissionModeFromRaw, sandboxModeFromRaw;
+import '../chat_session/widgets/session_terminal_menu_item.dart';
 import '../session_list/workspace_shell_screen.dart';
 import '../session_link/widgets/session_unavailable_view.dart';
 import '../../widgets/approval_bar.dart';
@@ -44,9 +43,14 @@ import '../chat_session/state/chat_session_cubit.dart';
 import '../chat_session/state/chat_session_state.dart';
 import '../../theme/app_theme.dart';
 import '../chat_session/state/streaming_state_cubit.dart';
+import '../chat_session/widgets/background_tasks_bar.dart';
 import '../chat_session/widgets/chat_input_with_overlays.dart';
 import '../chat_session/widgets/bottom_overlay_layout.dart';
+import '../chat_session/widgets/floating_composer_layout.dart';
 import '../chat_session/widgets/chat_message_list.dart';
+import '../chat_session/widgets/fork_confirmation.dart';
+import '../chat_session/widgets/queued_input_panel.dart';
+import '../chat_session/widgets/session_inbox_panel.dart';
 import '../chat_session/widgets/reconnect_banner.dart';
 import '../chat_session/widgets/scroll_to_bottom_button.dart';
 import '../chat_session/widgets/session_file_list_scope.dart';
@@ -54,9 +58,13 @@ import '../chat_session/widgets/session_mode_bar.dart';
 import '../chat_session/widgets/status_line_flexible_space.dart';
 import '../explore/state/explore_state.dart';
 import '../git/state/git_status_cubit.dart';
-import '../git/state/git_view_cache_service.dart';
+import '../github/widgets/empty_chat_github_button.dart';
+import '../github/widgets/github_menu_item.dart';
+import '../chat_session/session_handoff.dart';
 import '../../router/app_router.dart';
 import '../workspace/widgets/workspace_session_route_adapter.dart';
+import '../../widgets/duo/duo_control_strip.dart';
+import '../workspace/widgets/workspace_pane_navigator.dart';
 import '../claude_session/widgets/rewind_message_list_sheet.dart'
     show UserMessageHistorySheet;
 import 'state/codex_session_cubit.dart';
@@ -64,6 +72,9 @@ import 'widgets/codex_goal_card.dart';
 import 'widgets/codex_recovery_panel.dart';
 import 'widgets/codex_rewind_dialog.dart';
 import 'widgets/tool_suggestion_card.dart';
+import '../chat_session/session_screen_shared.dart';
+import '../chat_session/session_screen_hooks.dart';
+import '../../widgets/app_toast.dart';
 
 const _fileListRefreshToolNames = {
   'Edit',
@@ -73,16 +84,6 @@ const _fileListRefreshToolNames = {
   'NotebookEdit',
   'Bash',
 };
-
-class _NoopListenable implements Listenable {
-  const _NoopListenable();
-
-  @override
-  void addListener(VoidCallback listener) {}
-
-  @override
-  void removeListener(VoidCallback listener) {}
-}
 
 /// Codex-specific chat screen.
 ///
@@ -292,18 +293,29 @@ class _CodexSessionScreenState extends State<CodexSessionScreen> {
           msg.requestId == _sessionId &&
           _isPending &&
           mounted) {
-        _pendingSub?.cancel();
-        _pendingSub = null;
-        widget.pendingSessionCreated?.removeListener(_onPendingSessionCreated);
-        if (widget.onBackToSessions case final onBack?) {
-          onBack();
-        } else {
-          context.router.maybePop();
-        }
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(msg.message)));
+        bridge.takeRequestError(_sessionId);
+        _failPendingStart(msg.message);
       }
     });
+    // The Bridge can reject a start before this page subscribes.
+    final missedError = bridge.takeRequestError(_sessionId);
+    if (missedError != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isPending) _failPendingStart(missedError.message);
+      });
+    }
+  }
+
+  void _failPendingStart(String errorText) {
+    _pendingSub?.cancel();
+    _pendingSub = null;
+    widget.pendingSessionCreated?.removeListener(_onPendingSessionCreated);
+    if (widget.onBackToSessions case final onBack?) {
+      onBack();
+    } else {
+      context.router.maybePop();
+    }
+    AppToast.of(context).show(errorText);
   }
 
   void _onPendingSessionCreated() {
@@ -330,6 +342,15 @@ class _CodexSessionScreenState extends State<CodexSessionScreen> {
           msg.sessionId != _sessionId &&
           !_isPending &&
           mounted) {
+        if (msg.handoff) {
+          // Another agent continues the task: this screen is replaced.
+          openHandoffSession(
+            context,
+            msg,
+            hostedByShell: widget.onBackToSessions != null,
+          );
+          return;
+        }
         _switchSession(msg);
       }
     });
@@ -341,7 +362,11 @@ class _CodexSessionScreenState extends State<CodexSessionScreen> {
     final newId = msg.sessionId!;
     final draftService = context.read<DraftService>();
     final bridge = context.read<BridgeService>();
-    bridge.migrateExplorerHistory(oldId, newId);
+    if (msg.forked) {
+      bridge.copyExplorerHistory(oldId, newId);
+    } else {
+      bridge.migrateExplorerHistory(oldId, newId);
+    }
     final explorerHistory = bridge.getExplorerHistory(newId);
     draftService.migrateDraft(oldId, newId);
     draftService.migrateImageDraft(oldId, newId);
@@ -484,8 +509,8 @@ class _CodexSessionScreenState extends State<CodexSessionScreen> {
   Widget build(BuildContext context) {
     if (_isPending) {
       final shell = WorkspaceShellScreen.maybeOf(context);
-      final chrome = _resolveSessionPaneChrome(context, shell);
-      final leading = _sessionAppBarLeading(
+      final chrome = resolveSessionPaneChrome(context, shell);
+      final leading = sessionAppBarLeading(
         context,
         onBackToSessions: widget.onBackToSessions,
         hideSessionBackButton: widget.hideSessionBackButton,
@@ -660,6 +685,12 @@ class _CodexChatBody extends HookWidget {
         lifecycleState != null && lifecycleState != AppLifecycleState.resumed;
     final isBackgroundRef = useRef(isBackground);
     isBackgroundRef.value = isBackground;
+    // Update synchronously on lifecycle transitions because Flutter disables
+    // frame builds while paused/hidden, so build() alone may not run until
+    // resume when no VSync animation is active.
+    useOnAppLifecycleStateChange((_, state) {
+      isBackgroundRef.value = state != AppLifecycleState.resumed;
+    });
     final scroll = useScrollTracking(sessionId);
 
     // Chat input controller
@@ -669,31 +700,7 @@ class _CodexChatBody extends HookWidget {
     final draftService = context.read<DraftService>();
 
     // --- Draft persistence: restore on mount, auto-save on change ---
-    useEffect(() {
-      final draft = draftService.getDraft(sessionId);
-      if (draft != null && draft.isNotEmpty) {
-        chatInputController.text = draft;
-        chatInputController.selection = TextSelection.collapsed(
-          offset: draft.length,
-        );
-      }
-
-      Timer? debounce;
-      void onChanged() {
-        debounce?.cancel();
-        debounce = Timer(const Duration(milliseconds: 500), () {
-          draftService.saveDraft(sessionId, chatInputController.text);
-        });
-      }
-
-      chatInputController.addListener(onChanged);
-      return () {
-        debounce?.cancel();
-        // Flush current text on dispose (navigating away)
-        draftService.saveDraft(sessionId, chatInputController.text);
-        chatInputController.removeListener(onChanged);
-      };
-    }, [sessionId]);
+    useComposerDraft(sessionId, draftService, chatInputController);
     // Collapse tool results notifier (shared widget needs it)
     final collapseToolResults = useMemoized(() => ValueNotifier<int>(0));
     useEffect(() => collapseToolResults.dispose, const []);
@@ -712,18 +719,51 @@ class _CodexChatBody extends HookWidget {
 
     // --- Bloc state ---
     final chatSessionCubit = context.read<ChatSessionCubit>();
-    final sessionState = context.watch<ChatSessionCubit>().state;
-    final bridgeState = context.watch<ConnectionCubit>().state;
-    final effectiveProjectPath = _firstNonEmptyProjectPath(
-      sessionState.projectPath,
+    final sessionSlice = context
+        .select<
+          ChatSessionCubit,
+          ({
+            String? projectPath,
+            String? worktreePath,
+            ProcessStatus status,
+            ApprovalState approval,
+            bool inPlanMode,
+            QueuedInputItem? queuedInput,
+            CodexGoal? goal,
+            CodexRecoveryInfo? recovery,
+            bool sessionUnavailable,
+            bool sessionContextLoaded,
+            bool hasSentUserMessage,
+            bool showsEmptyGitHubEntry,
+            bool supportsMessageEdit,
+          })
+        >(
+          (cubit) => (
+            projectPath: cubit.state.projectPath,
+            worktreePath: cubit.state.worktreePath,
+            status: cubit.state.status,
+            approval: cubit.state.approval,
+            inPlanMode: cubit.state.inPlanMode,
+            queuedInput: cubit.state.queuedInput,
+            goal: cubit.state.goal,
+            recovery: cubit.state.recovery,
+            sessionUnavailable: cubit.state.sessionUnavailable,
+            sessionContextLoaded: cubit.state.sessionContextLoaded,
+            hasSentUserMessage: _hasSentUserMessage(cubit.state.entries),
+            showsEmptyGitHubEntry: showsEmptyChatGitHubEntry(cubit.state),
+            supportsMessageEdit: cubit.supportsMessageEdit,
+          ),
+        );
+    final effectiveProjectPath = firstNonEmptyProjectPath(
+      sessionSlice.projectPath,
       projectPath,
     );
-    final effectiveWorktreePath = _firstNonEmptyProjectPath(
-      sessionState.worktreePath,
+    final effectiveWorktreePath = firstNonEmptyProjectPath(
+      sessionSlice.worktreePath,
       worktreePath,
     );
     final gitProjectPath = effectiveWorktreePath ?? effectiveProjectPath;
-    final gitBadgeTone = _gitBadgeToneOf(
+    final gitBadgeTone = sessionGitBadgeToneOf(
       context,
       sessionId,
       gitProjectPath,
@@ -732,8 +772,7 @@ class _CodexChatBody extends HookWidget {
     final parentState = context
         .findAncestorStateOfType<_CodexSessionScreenState>();
     final canCopyCodexCliJoinCommand =
-        codexCliJoinCommand.value != null &&
-        _hasSentUserMessage(sessionState.entries);
+        codexCliJoinCommand.value != null && sessionSlice.hasSentUserMessage;
     void handleExploreResult(ExploreScreenResult result) {
       if (!context.mounted) return;
       parentState?.updateExplorerState(
@@ -747,10 +786,11 @@ class _CodexChatBody extends HookWidget {
 
     void handleFilePeekOpened(String filePath) {
       if (!context.mounted) return;
+      final currentState = context.read<ChatSessionCubit>().state;
       final currentPath =
-          parentState?._explorerCurrentPath ?? sessionState.explorerCurrentPath;
+          parentState?._explorerCurrentPath ?? currentState.explorerCurrentPath;
       final recentPeekedFiles = updateRecentPeekedFiles(
-        parentState?._recentPeekedFiles ?? sessionState.recentPeekedFiles,
+        parentState?._recentPeekedFiles ?? currentState.recentPeekedFiles,
         filePath,
       );
       parentState?.updateExplorerState(
@@ -801,7 +841,8 @@ class _CodexChatBody extends HookWidget {
     // --- Side effects subscription ---
     useEffect(() {
       final sub = chatSessionCubit.sideEffects.listen(
-        (effects) => _executeSideEffects(
+        (effects) => executeSessionSideEffects(
+          completionNotificationBody: 'Codex session done',
           effects,
           sessionId: sessionId,
           isBackground: isBackgroundRef.value,
@@ -817,72 +858,23 @@ class _CodexChatBody extends HookWidget {
     }, [sessionId]);
 
     // --- Initial requests on mount ---
-    useEffect(
-      () {
-        final bridge = context.read<BridgeService>();
-        final path = gitProjectPath;
-        if (!isBackground && effectiveProjectPath != null) {
-          bridge.requestFileList(effectiveProjectPath);
-        }
-        if (!isBackground && path != null && path.isNotEmpty) {
-          try {
-            context.read<GitStatusCubit>().refresh(
-              sessionId: sessionId,
-              projectPath: path,
-              includeRemote: showRemoteGitStatusBadge,
-            );
-          } catch (_) {}
-        }
-        if (!isBackground) {
-          bridge.requestSessionList();
-          bridge.refreshBranch(sessionId);
-        }
-        return null;
-      },
-      [
-        sessionId,
-        effectiveProjectPath,
-        gitProjectPath,
-        showRemoteGitStatusBadge,
-      ],
+    useInitialSessionRequests(
+      context,
+      sessionId: sessionId,
+      isBackground: isBackground,
+      effectiveProjectPath: effectiveProjectPath,
+      gitProjectPath: gitProjectPath,
+      showRemoteGitStatusBadge: showRemoteGitStatusBadge,
     );
 
-    useEffect(
-      () {
-        if (effectiveProjectPath == null) return null;
-
-        final bridge = context.read<BridgeService>();
-        GitStatusCubit? gitStatusCubit;
-        GitViewCacheService? gitViewCache;
-        try {
-          gitStatusCubit = context.read<GitStatusCubit>();
-          gitViewCache = context.read<GitViewCacheService>();
-        } catch (_) {}
-        final sub = bridge.messagesForSession(sessionId).listen((msg) {
-          if (isBackgroundRef.value) return;
-          if (msg case ToolResultMessage(:final toolName)
-              when _fileListRefreshToolNames.contains(toolName)) {
-            bridge.requestFileList(effectiveProjectPath);
-          } else if (msg case ResultMessage(:final fileEdits)) {
-            if ((fileEdits ?? 0) > 0) {
-              bridge.requestFileList(effectiveProjectPath);
-            }
-            gitStatusCubit?.refresh(
-              sessionId: sessionId,
-              projectPath: gitProjectPath!,
-              includeRemote: showRemoteGitStatusBadge,
-            );
-            gitViewCache?.refreshIfPresent(sessionId);
-          }
-        });
-        return sub.cancel;
-      },
-      [
-        sessionId,
-        effectiveProjectPath,
-        gitProjectPath,
-        showRemoteGitStatusBadge,
-      ],
+    useSessionFileRefresh(
+      context,
+      sessionId: sessionId,
+      isBackgroundRef: isBackgroundRef,
+      effectiveProjectPath: effectiveProjectPath,
+      gitProjectPath: gitProjectPath,
+      showRemoteGitStatusBadge: showRemoteGitStatusBadge,
+      refreshToolNames: _fileListRefreshToolNames,
     );
 
     // --- Listen for branch updates ---
@@ -923,11 +915,12 @@ class _CodexChatBody extends HookWidget {
     });
 
     // --- Destructure state ---
-    final status = sessionState.status;
-    final approval = sessionState.approval;
-    final inPlanMode = sessionState.inPlanMode;
-    final queuedInput = sessionState.queuedInput;
-    final currentGoal = _goalCardData(sessionState.goal);
+    final status = sessionSlice.status;
+    final supportsMessageEdit = sessionSlice.supportsMessageEdit;
+    final approval = sessionSlice.approval;
+    final inPlanMode = sessionSlice.inPlanMode;
+    final queuedInput = sessionSlice.queuedInput;
+    final currentGoal = _goalCardData(sessionSlice.goal);
 
     // Approval state pattern matching (Codex: permission + ask-user only)
     String? pendingToolUseId;
@@ -964,8 +957,7 @@ class _CodexChatBody extends HookWidget {
           (uri.scheme == 'https' || uri.scheme == 'http') &&
           await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!launched && context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(l.toolSuggestionOpenFailed)));
+        AppToast.of(context).show(l.toolSuggestionOpenFailed);
       }
     }
 
@@ -1047,12 +1039,12 @@ class _CodexChatBody extends HookWidget {
         child: Focus(
           autofocus: true,
           child: ListenableBuilder(
-            listenable: presentationListenable ?? const _NoopListenable(),
+            listenable: presentationListenable ?? const SessionNoopListenable(),
             builder: (context, child) {
               final currentShell = WorkspaceShellScreen.maybeOf(context);
               final isSinglePane = currentShell?.isSinglePane ?? true;
-              final chrome = _resolveSessionPaneChrome(context, currentShell);
-              final leading = _sessionAppBarLeading(
+              final chrome = resolveSessionPaneChrome(context, currentShell);
+              final leading = sessionAppBarLeading(
                 context,
                 onBackToSessions: onBackToSessions,
                 hideSessionBackButton: hideSessionBackButton,
@@ -1062,36 +1054,57 @@ class _CodexChatBody extends HookWidget {
                   ? NavigationToolbar.kMiddleSpacing
                   : (leading == null ? 16 : 12);
 
-              return Scaffold(
-                appBar: chrome.wrapAppBar(
-                  AppBar(
-                    toolbarHeight: chrome.toolbarHeight,
-                    leading: chrome.wrapLeading(leading),
-                    automaticallyImplyLeading: false,
-                    leadingWidth: chrome.resolveLeadingWidth(
-                      hasLeading: leading != null,
-                      baseWidth: chrome.useMacOSAdaptiveChrome
-                          ? kWorkspaceMacOSToolbarLeadingSlotWidth
-                          : 64.0,
-                    ),
-                    titleSpacing: chrome.resolveTitleSpacing(
-                      hasLeading: leading != null,
-                      fallback: defaultTitleSpacing,
-                    ),
-                    title: chrome.wrapTitle(
-                      SessionNameTitle(
-                        sessionId: sessionId,
-                        projectPath: effectiveProjectPath,
-                        workspace: workspace,
+              final pane = WorkspacePaneScope.maybeOf(context);
+              return DuoAdaptiveScaffold(
+                useStrip: true,
+                publish: pane?.active ?? true,
+                wrapAppBar: chrome.wrapAppBar,
+                reserveBottomSlot: true,
+                // The list's New is out of reach while a chat owns the strip.
+                stripTools: [
+                  if (currentShell?.canRequestNewSession ?? false)
+                    ShortcutTooltip(
+                      message: AppLocalizations.of(context).newSession,
+                      shortcutId: 'new_session',
+                      child: IconButton(
+                        key: const ValueKey('duo_new_session_button'),
+                        icon: const Icon(Icons.edit_square),
+                        onPressed: currentShell!.requestNewSession,
                       ),
                     ),
-                    flexibleSpace: StatusLineFlexibleSpace(
-                      status: status,
-                      inPlanMode: inPlanMode,
+                ],
+                appBar: AppBar(
+                  toolbarHeight: chrome.toolbarHeight,
+                  leading: chrome.wrapLeading(leading),
+                  automaticallyImplyLeading: false,
+                  leadingWidth: chrome.resolveLeadingWidth(
+                    hasLeading: leading != null,
+                    baseWidth: chrome.useMacOSAdaptiveChrome
+                        ? kWorkspaceMacOSToolbarLeadingSlotWidth
+                        : 64.0,
+                  ),
+                  titleSpacing: chrome.resolveTitleSpacing(
+                    hasLeading: leading != null,
+                    fallback: defaultTitleSpacing,
+                  ),
+                  title: chrome.wrapTitle(
+                    SessionNameTitle(
+                      sessionId: sessionId,
+                      provider: Provider.codex,
+                      projectPath: effectiveProjectPath,
+                      workspace: workspace,
                     ),
-                    actions: [
-                      if (effectiveProjectPath != null)
-                        IconButton(
+                  ),
+                  flexibleSpace: StatusLineFlexibleSpace(
+                    status: status,
+                    inPlanMode: inPlanMode,
+                  ),
+                  actions: [
+                    if (effectiveProjectPath != null)
+                      ShortcutTooltip(
+                        message: 'Explore',
+                        shortcutId: 'toggle_explorer',
+                        child: IconButton(
                           key: const ValueKey('appbar_explore_button'),
                           icon: Icon(
                             Icons.folder_outlined,
@@ -1105,15 +1118,17 @@ class _CodexChatBody extends HookWidget {
                             minWidth: 32,
                             minHeight: 32,
                           ),
-                          tooltip: 'Explore',
                           onPressed: () async {
                             final shell = WorkspaceShellScreen.maybeOf(context);
+                            final currentState = context
+                                .read<ChatSessionCubit>()
+                                .state;
                             final initialPath =
                                 parentState?._explorerCurrentPath ??
-                                sessionState.explorerCurrentPath;
+                                currentState.explorerCurrentPath;
                             final recentPeekedFiles =
                                 parentState?._recentPeekedFiles ??
-                                sessionState.recentPeekedFiles;
+                                currentState.recentPeekedFiles;
                             if (shell?.canOpenToolPane ?? false) {
                               shell!.openExplorePane(
                                 sessionId: sessionId,
@@ -1142,91 +1157,46 @@ class _CodexChatBody extends HookWidget {
                             handleExploreResult(result);
                           },
                         ),
-                      if (effectiveProjectPath != null)
-                        IconButton(
-                          key: const ValueKey('appbar_view_changes'),
-                          icon: Badge(
-                            isLabelVisible: gitBadgeTone != null,
-                            backgroundColor: _gitBadgeColor(
-                              context,
-                              gitBadgeTone,
-                            ),
-                            smallSize: 8,
-                            child: Icon(
-                              Icons.difference,
-                              size: 18,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          onPressed: () {
-                            _openGitScreen(
-                              context,
-                              effectiveWorktreePath ?? effectiveProjectPath,
-                              diffSelectionFromNav,
-                              sessionId: sessionId,
-                              worktreePath: effectiveWorktreePath,
-                              onFilePeekOpened: handleFilePeekOpened,
-                            );
-                          },
-                        ),
-                      if (showMessageHistoryAction)
-                        IconButton(
-                          key: const ValueKey('appbar_message_history_button'),
-                          icon: Icon(
-                            Icons.history,
-                            size: 18,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          tooltip: l.messageHistory,
-                          onPressed: () {
-                            _showUserMessageHistory(
-                              context,
-                              scrollToUserEntry,
-                              sessionId,
-                              chatInputController,
-                              draftService,
-                            );
-                          },
-                        ),
-                      if (canCopyCodexCliJoinCommand)
-                        IconButton(
-                          key: const ValueKey('appbar_copy_codex_join_button'),
-                          icon: Icon(
-                            Icons.terminal,
-                            size: 18,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 32,
-                          ),
-                          tooltip: 'Copy Codex CLI join command',
-                          onPressed: () => _copyCodexCliJoinCommand(
+                      ),
+                    if (effectiveProjectPath != null)
+                      IconButton(
+                        key: const ValueKey('appbar_view_changes'),
+                        icon: Badge(
+                          isLabelVisible: gitBadgeTone != null,
+                          backgroundColor: sessionGitBadgeColor(
                             context,
-                            codexCliJoinCommand.value!,
+                            gitBadgeTone,
+                          ),
+                          smallSize: 8,
+                          child: Icon(
+                            Icons.difference,
+                            size: 18,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                           ),
                         ),
-                      PopupMenuButton<String>(
-                        key: const ValueKey('session_overflow_menu'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        onPressed: () {
+                          openSessionGitScreen(
+                            context,
+                            effectiveWorktreePath ?? effectiveProjectPath,
+                            diffSelectionFromNav,
+                            sessionId: sessionId,
+                            worktreePath: effectiveWorktreePath,
+                            onFilePeekOpened: handleFilePeekOpened,
+                          );
+                        },
+                      ),
+                    if (showMessageHistoryAction)
+                      IconButton(
+                        key: const ValueKey('appbar_message_history_button'),
                         icon: Icon(
-                          Icons.more_horiz,
+                          Icons.history,
                           size: 18,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -1235,136 +1205,221 @@ class _CodexChatBody extends HookWidget {
                           minWidth: 32,
                           minHeight: 32,
                         ),
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'recovery':
-                              showCodexRecoverySheet(context);
-                            case 'display_mode':
-                              showChatDisplayModeSheet(context, sessionId);
-                            case 'history':
-                              _showUserMessageHistory(
-                                context,
-                                scrollToUserEntry,
-                                sessionId,
-                                chatInputController,
-                                draftService,
-                              );
-                            case 'screenshot':
-                              if (effectiveProjectPath == null) return;
-                              showScreenshotSheet(
-                                context: context,
-                                bridge: context.read<BridgeService>(),
-                                projectPath: effectiveProjectPath,
-                                sessionId: sessionId,
-                              );
-                            case 'gallery':
-                              _openGalleryScreen(context, sessionId: sessionId);
-                            case 'rename':
-                              _renameSession(context, sessionId);
-                            case 'terminal':
-                              _openInTerminal(context, effectiveProjectPath);
-                          }
-                        },
-                        itemBuilder: (context) {
-                          final terminalConfig = context
-                              .read<SettingsCubit>()
-                              .state
-                              .terminalApp;
-                          final l = AppLocalizations.of(context);
-                          return [
-                            PopupMenuItem(
-                              key: const ValueKey('menu_display_mode'),
-                              value: 'display_mode',
-                              child: ListTile(
-                                leading: const Icon(
-                                  Icons.bolt_outlined,
-                                  size: 20,
-                                ),
-                                title: Text(l.chatDisplayMode),
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              key: ValueKey('menu_codex_recovery'),
-                              value: 'recovery',
-                              child: ListTile(
-                                leading: Icon(Icons.autorenew, size: 20),
-                                title: Text('Automatic recovery'),
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              key: ValueKey('menu_rename'),
-                              value: 'rename',
-                              child: ListTile(
-                                leading: Icon(Icons.edit_outlined, size: 20),
-                                title: Text('Rename'),
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            if (!showMessageHistoryAction)
-                              PopupMenuItem(
-                                key: const ValueKey('menu_message_history'),
-                                value: 'history',
-                                child: ListTile(
-                                  leading: const Icon(
-                                    Icons.chat_outlined,
-                                    size: 20,
-                                  ),
-                                  title: Text(l.messageHistory),
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            if (effectiveProjectPath != null)
-                              const PopupMenuItem(
-                                key: ValueKey('menu_screenshot'),
-                                value: 'screenshot',
-                                child: ListTile(
-                                  leading: Icon(
-                                    Icons.screenshot_monitor,
-                                    size: 20,
-                                  ),
-                                  title: Text('Screenshot'),
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            const PopupMenuItem(
-                              key: ValueKey('menu_gallery'),
-                              value: 'gallery',
-                              child: ListTile(
-                                leading: Icon(Icons.collections, size: 20),
-                                title: Text('Gallery'),
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            if (FeatureFlags.current.isEnabled(
-                                  AppFeature.terminalAppIntegration,
-                                ) &&
-                                terminalConfig.isConfigured &&
-                                effectiveProjectPath != null)
-                              PopupMenuItem(
-                                key: const ValueKey('menu_terminal'),
-                                value: 'terminal',
-                                child: ListTile(
-                                  leading: const Icon(Icons.terminal, size: 20),
-                                  title: Text(l.openInTerminal),
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                          ];
+                        tooltip: l.messageHistory,
+                        onPressed: () {
+                          _showUserMessageHistory(
+                            context,
+                            scrollToUserEntry,
+                            sessionId,
+                            chatInputController,
+                            draftService,
+                          );
                         },
                       ),
-                    ],
-                  ),
+                    if (canCopyCodexCliJoinCommand)
+                      IconButton(
+                        key: const ValueKey('appbar_copy_codex_join_button'),
+                        icon: Icon(
+                          Icons.terminal,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        tooltip: 'Copy Codex CLI join command',
+                        onPressed: () => _copyCodexCliJoinCommand(
+                          context,
+                          codexCliJoinCommand.value!,
+                        ),
+                      ),
+                    PopupMenuButton<String>(
+                      key: const ValueKey('session_overflow_menu'),
+                      icon: Icon(
+                        Icons.more_horiz,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      onSelected: (value) {
+                        final handoffTarget = handoffTargetFromMenuValue(value);
+                        if (handoffTarget != null) {
+                          unawaited(
+                            handoffSessionFromScreen(
+                              context,
+                              sessionId: sessionId,
+                              source: Provider.codex,
+                              target: handoffTarget,
+                            ),
+                          );
+                          return;
+                        }
+                        switch (value) {
+                          case 'recovery':
+                            showCodexRecoverySheet(context);
+                          case 'display_mode':
+                            showChatDisplayModeSheet(context, sessionId);
+                          case 'history':
+                            _showUserMessageHistory(
+                              context,
+                              scrollToUserEntry,
+                              sessionId,
+                              chatInputController,
+                              draftService,
+                            );
+                          case 'screenshot':
+                            if (effectiveProjectPath == null) return;
+                            showScreenshotSheet(
+                              context: context,
+                              bridge: context.read<BridgeService>(),
+                              projectPath: effectiveProjectPath,
+                              sessionId: sessionId,
+                            );
+                          case gitHubSessionMenuValue:
+                            if (effectiveProjectPath == null) return;
+                            unawaited(
+                              openGitHubScreenForSession(
+                                context,
+                                projectPath: effectiveProjectPath,
+                                sessionId: sessionId,
+                              ),
+                            );
+                          case 'gallery':
+                            openSessionGalleryScreen(
+                              context,
+                              sessionId: sessionId,
+                            );
+                          case 'rename':
+                            renameSessionFromScreen(context, sessionId);
+                          case sessionTerminalMenuValue:
+                            toggleSessionTerminal(
+                              context,
+                              projectPath:
+                                  effectiveWorktreePath ?? effectiveProjectPath,
+                              sessionId: sessionId,
+                            );
+                          case 'terminal':
+                            openSessionInTerminal(
+                              context,
+                              effectiveProjectPath,
+                            );
+                        }
+                      },
+                      itemBuilder: (context) {
+                        final terminalConfig = context
+                            .read<SettingsCubit>()
+                            .state
+                            .terminalApp;
+                        final l = AppLocalizations.of(context);
+                        return [
+                          PopupMenuItem(
+                            key: const ValueKey('menu_display_mode'),
+                            value: 'display_mode',
+                            child: ListTile(
+                              leading: const Icon(
+                                Icons.bolt_outlined,
+                                size: 20,
+                              ),
+                              title: Text(l.chatDisplayMode),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            key: ValueKey('menu_codex_recovery'),
+                            value: 'recovery',
+                            child: ListTile(
+                              leading: Icon(Icons.autorenew, size: 20),
+                              title: Text('Automatic recovery'),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            key: const ValueKey('menu_rename'),
+                            value: 'rename',
+                            child: ListTile(
+                              leading: const Icon(
+                                Icons.edit_outlined,
+                                size: 20,
+                              ),
+                              title: Text(l.rename),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          if (!showMessageHistoryAction)
+                            PopupMenuItem(
+                              key: const ValueKey('menu_message_history'),
+                              value: 'history',
+                              child: ListTile(
+                                leading: const Icon(
+                                  Icons.chat_outlined,
+                                  size: 20,
+                                ),
+                                title: Text(l.messageHistory),
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                          if (effectiveProjectPath != null)
+                            PopupMenuItem(
+                              key: const ValueKey('menu_screenshot'),
+                              value: 'screenshot',
+                              child: ListTile(
+                                leading: const Icon(
+                                  Icons.screenshot_monitor,
+                                  size: 20,
+                                ),
+                                title: Text(l.screenshot),
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                          if (effectiveProjectPath != null)
+                            gitHubSessionMenuItem(context),
+                          ...handoffSessionMenuItems(
+                            context,
+                            current: Provider.codex,
+                          ),
+                          PopupMenuItem(
+                            key: const ValueKey('menu_gallery'),
+                            value: 'gallery',
+                            child: ListTile(
+                              leading: const Icon(Icons.collections, size: 20),
+                              title: Text(l.gallery),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          sessionTerminalMenuItem(context),
+                          if (FeatureFlags.current.isEnabled(
+                                AppFeature.terminalAppIntegration,
+                              ) &&
+                              terminalConfig.isConfigured &&
+                              effectiveProjectPath != null)
+                            PopupMenuItem(
+                              key: const ValueKey('menu_terminal'),
+                              value: 'terminal',
+                              child: ListTile(
+                                leading: const Icon(Icons.terminal, size: 20),
+                                title: Text(l.openInTerminal),
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                        ];
+                      },
+                    ),
+                  ],
                 ),
-                body: sessionState.sessionUnavailable
+                body: sessionSlice.sessionUnavailable
                     ? SessionUnavailableView(
                         onOpenRecentSessions:
                             onBackToSessions ??
@@ -1377,238 +1432,280 @@ class _CodexChatBody extends HookWidget {
             },
             child: Column(
               children: [
-                if (bridgeState == BridgeConnectionState.reconnecting ||
-                    bridgeState == BridgeConnectionState.disconnected)
-                  ReconnectBanner(bridgeState: bridgeState),
+                const BridgeReconnectBanner(),
                 Expanded(
-                  child: BottomOverlayLayout(
-                    overlay:
-                        askToolUseId == null &&
-                            askInput == null &&
-                            pendingToolUseId == null
-                        ? null
-                        : NotificationListener<ScrollNotification>(
-                            onNotification: (notification) {
-                              if (notification is UserScrollNotification) {
-                                FocusScope.of(context).unfocus();
-                              }
-                              return false;
-                            },
-                            child: SingleChildScrollView(
-                              reverse: true,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (askToolUseId case final askId?
-                                      when askInput != null)
-                                    AskUserQuestionWidget(
-                                      toolUseId: askId,
-                                      input: askInput,
-                                      agentName: 'Codex',
-                                      onAnswer: answerQuestion,
-                                    ),
-                                  if (pendingToolUseId != null &&
-                                      isToolSuggestion &&
-                                      pendingPermission != null)
-                                    ToolSuggestionCard(
-                                      key: ValueKey(
-                                        'tool_suggestion_$pendingToolUseId',
+                  child: FloatingComposerLayout(
+                    content: BottomOverlayLayout(
+                      overlay:
+                          askToolUseId == null &&
+                              askInput == null &&
+                              pendingToolUseId == null
+                          ? null
+                          : NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (notification is UserScrollNotification &&
+                                    notification.direction !=
+                                        ScrollDirection.idle &&
+                                    isEditableTextFocused()) {
+                                  FocusScope.of(context).unfocus();
+                                }
+                                return false;
+                              },
+                              child: SingleChildScrollView(
+                                reverse: true,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (askToolUseId case final askId?
+                                        when askInput != null)
+                                      AskUserQuestionWidget(
+                                        toolUseId: askId,
+                                        input: askInput,
+                                        agentName: 'Codex',
+                                        onAnswer: answerQuestion,
                                       ),
-                                      appColors: appColors,
-                                      permission: pendingPermission,
-                                      onInstall: installSuggestedTool,
-                                      onComplete: approveToolUse,
-                                      onReject: rejectToolUse,
-                                      onOpenUrl: (url) =>
-                                          unawaited(openToolSuggestionUrl(url)),
-                                    ),
-                                  if (pendingToolUseId != null &&
-                                      !isToolSuggestion)
-                                    ApprovalBar(
-                                      key: ValueKey(
-                                        'approval_$pendingToolUseId',
+                                    if (pendingToolUseId != null &&
+                                        isToolSuggestion &&
+                                        pendingPermission != null)
+                                      ToolSuggestionCard(
+                                        key: ValueKey(
+                                          'tool_suggestion_$pendingToolUseId',
+                                        ),
+                                        appColors: appColors,
+                                        permission: pendingPermission,
+                                        onInstall: installSuggestedTool,
+                                        onComplete: approveToolUse,
+                                        onReject: rejectToolUse,
+                                        onOpenUrl: (url) => unawaited(
+                                          openToolSuggestionUrl(url),
+                                        ),
                                       ),
-                                      appColors: appColors,
-                                      pendingPermission: pendingPermission,
-                                      isPlanApproval: isPlanApproval,
-                                      planApprovalUiMode:
-                                          PlanApprovalUiMode.codex,
-                                      planFeedbackController:
-                                          planFeedbackController,
-                                      onApprove: approveToolUse,
-                                      onReject: rejectToolUse,
-                                      onApproveAlways: approveAlwaysToolUse,
-                                      onApproveClearContext: isPlanApproval
-                                          ? approveWithClearContext
-                                          : null,
-                                      onViewPlan: isPlanApproval
-                                          ? () {
-                                              final originalText =
-                                                  _extractPlanText(
-                                                    pendingPermission,
-                                                    sessionState.entries,
-                                                  );
-                                              if (originalText == null) return;
-                                              showPlanDetailSheet(
-                                                context,
-                                                originalText,
-                                              );
-                                            }
-                                          : null,
-                                    ),
-                                ],
+                                    if (pendingToolUseId != null &&
+                                        !isToolSuggestion)
+                                      ApprovalBar(
+                                        key: ValueKey(
+                                          'approval_$pendingToolUseId',
+                                        ),
+                                        appColors: appColors,
+                                        pendingPermission: pendingPermission,
+                                        isPlanApproval: isPlanApproval,
+                                        planApprovalUiMode:
+                                            PlanApprovalUiMode.codex,
+                                        planFeedbackController:
+                                            planFeedbackController,
+                                        onApprove: approveToolUse,
+                                        onReject: rejectToolUse,
+                                        onApproveAlways: approveAlwaysToolUse,
+                                        onApproveClearContext: isPlanApproval
+                                            ? approveWithClearContext
+                                            : null,
+                                        onViewPlan: isPlanApproval
+                                            ? () {
+                                                final originalText =
+                                                    _extractPlanText(
+                                                      pendingPermission,
+                                                      context
+                                                          .read<
+                                                            ChatSessionCubit
+                                                          >()
+                                                          .state
+                                                          .entries,
+                                                    );
+                                                if (originalText == null) {
+                                                  return;
+                                                }
+                                                showPlanDetailSheet(
+                                                  context,
+                                                  originalText,
+                                                );
+                                              }
+                                            : null,
+                                      ),
+                                  ],
+                                ),
                               ),
+                            ),
+                      topOverlay: sessionSlice.sessionContextLoaded
+                          ? Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: SessionModeBar(
+                                  showExtendedCodexEfforts: context
+                                      .select<SettingsCubit, bool>(
+                                        (cubit) => cubit
+                                            .state
+                                            .showExtendedCodexEfforts,
+                                      ),
+                                  onBeforeRestart: () async {
+                                    draftService.saveDraft(
+                                      sessionId,
+                                      chatInputController.text,
+                                    );
+                                  },
+                                ),
+                              ),
+                            )
+                          : null,
+                      floatingButtonBuilder: (overlayHeight) {
+                        return Positioned(
+                          right: 12,
+                          bottom: overlayHeight + 12,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable:
+                                scroll.showScrollToLatestListenable,
+                            builder: (context, show, child) =>
+                                show ? child! : const SizedBox.shrink(),
+                            child: ScrollToBottomButton(
+                              onPressed: scroll.goToLatest,
                             ),
                           ),
-                    topOverlay: sessionState.sessionContextLoaded
-                        ? Positioned(
-                            top: 0,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: SessionModeBar(
-                                showExtendedCodexEfforts: context
-                                    .watch<SettingsCubit>()
-                                    .state
-                                    .showExtendedCodexEfforts,
-                                onBeforeRestart: () async {
-                                  draftService.saveDraft(
-                                    sessionId,
-                                    chatInputController.text,
-                                  );
-                                },
-                              ),
-                            ),
-                          )
-                        : null,
-                    floatingButtonBuilder: (overlayHeight) {
-                      if (!scroll.showScrollToLatest) {
-                        return const SizedBox.shrink();
-                      }
-                      return Positioned(
-                        right: 12,
-                        bottom: overlayHeight + 12,
-                        child: ScrollToBottomButton(
-                          onPressed: scroll.goToLatest,
-                        ),
-                      );
-                    },
-                    content: ChatMessageList(
-                      liteMode: context.select<SettingsCubit, bool>(
-                        (cubit) => cubit.state.liteModeForSession(sessionId),
-                      ),
-                      sessionId: sessionId,
-                      scrollController: scroll.controller,
-                      httpBaseUrl: context.read<BridgeService>().httpBaseUrl,
-                      projectPath: effectiveProjectPath,
-                      onRetryMessage: null,
-                      onRewindMessage: (entry) {
-                        _showCodexRewindDialog(
-                          context,
-                          entry,
-                          sessionId: sessionId,
-                          inputController: chatInputController,
-                          draftService: draftService,
                         );
                       },
-                      onForkMessage: (message) {
-                        unawaited(_forkCodexFromAssistant(context, message));
-                      },
-                      scrollToUserEntry: scrollToUserEntry,
-                      collapseToolResults: collapseToolResults,
-                      bottomPadding: 8,
-                      isCodex: true,
-                      isReadingHistory: scroll.isReadingHistory,
-                      onScrollMetricsChanged: scroll.onScrollMetricsChanged,
-                      onFilePeekOpened: context
-                          .read<ChatSessionCubit>()
-                          .recordPeekedFile,
-                    ),
-                  ),
-                ),
-                if (sessionState.recovery case final recovery?
-                    when recovery.enabled &&
-                        [
-                          'waiting',
-                          'blocked',
-                          'exhausted',
-                        ].contains(recovery.phase))
-                  CodexRecoveryStatus(
-                    recovery: recovery,
-                    onCancel: () =>
-                        context.read<ChatSessionCubit>().cancelCodexRecovery(),
-                    onSettings: () => showCodexRecoverySheet(context),
-                  ),
-                LiteModeActivityBar(sessionId: sessionId),
-                if (approval is ApprovalNone)
-                  if (currentGoal != null)
-                    CodexGoalCard(
-                      goal: currentGoal,
-                      onEdit: () => unawaited(
-                        _showCodexGoalEditor(
-                          context,
-                          sessionState.goal?.objective ?? currentGoal.objective,
-                        ),
-                      ),
-                      onTogglePaused: () =>
-                          context.read<ChatSessionCubit>().toggleGoalPaused(),
-                      onClear: () => unawaited(_confirmCodexGoalClear(context)),
-                    ),
-                if (approval is ApprovalNone)
-                  if (queuedInput != null)
-                    CodexQueuedInputPanel(
-                      item: queuedInput,
-                      isOfflinePending: ChatSessionCubit.isOfflineQueuedInput(
-                        queuedInput,
-                      ),
-                      isDeliveryPending:
-                          ChatSessionCubit.isDeliveryPendingQueuedInput(
-                            queuedInput,
-                          ),
-                      onSteer:
-                          ChatSessionCubit.isOfflineQueuedInput(queuedInput) ||
-                              ChatSessionCubit.isDeliveryPendingQueuedInput(
-                                queuedInput,
-                              )
-                          ? null
-                          : () => context
-                                .read<ChatSessionCubit>()
-                                .steerQueuedInput(queuedInput),
-                      onEdit: () => moveQueuedInputToComposer(
-                        inputController: chatInputController,
-                        item: queuedInput,
-                        cancelQueuedInput: () => context
-                            .read<ChatSessionCubit>()
-                            .cancelQueuedInput(queuedInput),
-                      ),
-                      onCancel: () => context
-                          .read<ChatSessionCubit>()
-                          .cancelQueuedInput(queuedInput),
-                    ),
-                if (approval is ApprovalNone)
-                  ChatInputWithOverlays(
-                    sessionId: sessionId,
-                    workspace: workspace,
-                    status: status,
-                    onGoToLatest: scroll.goToLatest,
-                    inputController: chatInputController,
-                    hintText: l.codexMessagePlaceholder,
-                    inputBlocked: queuedInput != null,
-                    initialDiffSelection: diffSelectionFromNav.value,
-                    onDiffSelectionConsumed: () {},
-                    onDiffSelectionCleared: () =>
-                        diffSelectionFromNav.value = null,
-                    onOpenGitScreen: effectiveProjectPath != null
-                        ? (_) => _openGitScreen(
-                            context,
-                            effectiveWorktreePath ?? effectiveProjectPath,
-                            diffSelectionFromNav,
+                      content: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ChatMessageList(
+                            displayFilter: context
+                                .select<SettingsCubit, ChatDisplayFilter>(
+                                  (cubit) => cubit.state
+                                      .displayFilterForSession(sessionId),
+                                ),
                             sessionId: sessionId,
-                            worktreePath: effectiveWorktreePath,
-                            onFilePeekOpened: handleFilePeekOpened,
+                            scrollController: scroll.controller,
+                            httpBaseUrl: context
+                                .read<BridgeService>()
+                                .httpBaseUrl,
+                            projectPath: effectiveProjectPath,
+                            onRetryMessage: null,
+                            onRewindMessage: supportsMessageEdit
+                                ? null
+                                : (entry) {
+                                    _showCodexRewindDialog(
+                                      context,
+                                      entry,
+                                      sessionId: sessionId,
+                                      inputController: chatInputController,
+                                      draftService: draftService,
+                                    );
+                                  },
+                            onEditMessage:
+                                supportsMessageEdit &&
+                                    status == ProcessStatus.idle
+                                ? (entry, text) => context
+                                      .read<ChatSessionCubit>()
+                                      .editMessage(entry, text)
+                                : null,
+                            onForkMessage: (message) {
+                              unawaited(
+                                _forkCodexFromAssistant(context, message),
+                              );
+                            },
+                            scrollToUserEntry: scrollToUserEntry,
+                            collapseToolResults: collapseToolResults,
+                            bottomPadding:
+                                effectiveProjectPath != null &&
+                                    effectiveProjectPath.isNotEmpty &&
+                                    sessionSlice.showsEmptyGitHubEntry
+                                ? 8 + emptyChatGitHubEntryHeight
+                                : 8,
+                            isCodex: true,
+                            isReadingHistoryListenable:
+                                scroll.isReadingHistoryListenable,
+                            onScrollMetricsChanged:
+                                scroll.onScrollMetricsChanged,
+                            onFilePeekOpened: context
+                                .read<ChatSessionCubit>()
+                                .recordPeekedFile,
+                          ),
+                          Positioned.fill(
+                            child: EmptyChatGitHubButton(
+                              sessionId: sessionId,
+                              projectPath: effectiveProjectPath,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    bars: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (sessionSlice.recovery case final recovery?
+                            when recovery.enabled &&
+                                [
+                                  'waiting',
+                                  'blocked',
+                                  'exhausted',
+                                ].contains(recovery.phase))
+                          CodexRecoveryStatus(
+                            recovery: recovery,
+                            onCancel: () => context
+                                .read<ChatSessionCubit>()
+                                .cancelCodexRecovery(),
+                            onSettings: () => showCodexRecoverySheet(context),
+                          ),
+                        LiteModeActivityBar(sessionId: sessionId),
+                        const SessionBackgroundTasksBar(),
+                        if (approval is ApprovalNone)
+                          if (currentGoal != null)
+                            CodexGoalCard(
+                              goal: currentGoal,
+                              onEdit: () => unawaited(
+                                _showCodexGoalEditor(
+                                  context,
+                                  sessionSlice.goal?.objective ??
+                                      currentGoal.objective,
+                                ),
+                              ),
+                              onTogglePaused: () => context
+                                  .read<ChatSessionCubit>()
+                                  .toggleGoalPaused(),
+                              onClear: () =>
+                                  unawaited(_confirmCodexGoalClear(context)),
+                            ),
+                      ],
+                    ),
+                    composer: approval is ApprovalNone
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SessionInboxPanel(sessionId: sessionId),
+                              if (queuedInput != null)
+                                SessionQueuedInputPanel(
+                                  item: queuedInput,
+                                  inputController: chatInputController,
+                                ),
+                              ChatInputWithOverlays(
+                                sessionId: sessionId,
+                                workspace: workspace,
+                                status: status,
+                                onGoToLatest: scroll.goToLatest,
+                                inputController: chatInputController,
+                                hintText: l.codexMessagePlaceholder,
+                                inputBlocked: queuedInput != null,
+                                initialDiffSelection:
+                                    diffSelectionFromNav.value,
+                                onDiffSelectionConsumed: () {},
+                                onDiffSelectionCleared: () =>
+                                    diffSelectionFromNav.value = null,
+                                onOpenGitScreen: effectiveProjectPath != null
+                                    ? (_) => openSessionGitScreen(
+                                        context,
+                                        effectiveWorktreePath ??
+                                            effectiveProjectPath,
+                                        diffSelectionFromNav,
+                                        sessionId: sessionId,
+                                        worktreePath: effectiveWorktreePath,
+                                        onFilePeekOpened: handleFilePeekOpened,
+                                      )
+                                    : null,
+                              ),
+                            ],
                           )
                         : null,
                   ),
+                ),
               ],
             ),
           ),
@@ -1618,283 +1715,9 @@ class _CodexChatBody extends HookWidget {
   }
 }
 
-Widget? _sessionAppBarLeading(
-  BuildContext context, {
-  VoidCallback? onBackToSessions,
-  bool hideSessionBackButton = false,
-}) {
-  if (!hideSessionBackButton && onBackToSessions != null) {
-    return BackButton(
-      key: const ValueKey('session_back_button'),
-      onPressed: onBackToSessions,
-    );
-  }
-  if (hideSessionBackButton) {
-    return null;
-  }
-  return BackButton(
-    key: const ValueKey('session_back_button'),
-    onPressed: () => Navigator.of(context).maybePop(),
-  );
-}
-
-WorkspacePaneChrome _resolveSessionPaneChrome(
-  BuildContext context,
-  WorkspaceShellScreenState? shell,
-) {
-  return resolveWorkspacePaneChrome(
-    platform: Theme.of(context).platform,
-    isAdaptiveWorkspace: shell != null && !shell.isSinglePane,
-    isLeftPaneVisible: shell?.isLeftPaneVisible ?? false,
-    slot: WorkspacePaneSlot.center,
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-enum _GitBadgeTone { dirty, remote }
-
-String? _firstNonEmptyProjectPath(String? primary, String? fallback) {
-  if (primary?.trim().isNotEmpty == true) return primary;
-  if (fallback?.trim().isNotEmpty == true) return fallback;
-  return null;
-}
-
-_GitBadgeTone? _gitBadgeToneOf(
-  BuildContext context,
-  String sessionId,
-  String? projectPath, {
-  required bool showRemoteGitStatusBadge,
-}) {
-  if (projectPath == null || projectPath.isEmpty) return null;
-  try {
-    return context.select((GitStatusCubit cubit) {
-      final entry = cubit.state.entryFor(sessionId);
-      if (entry?.projectPath != projectPath) return null;
-      if (entry?.showDirtyBadge == true) return _GitBadgeTone.dirty;
-      if (entry?.showRemoteBadge(enabled: showRemoteGitStatusBadge) == true) {
-        return _GitBadgeTone.remote;
-      }
-      return null;
-    });
-  } catch (_) {
-    return null;
-  }
-}
-
-Color? _gitBadgeColor(BuildContext context, _GitBadgeTone? tone) {
-  final error = Theme.of(context).colorScheme.error;
-  return switch (tone) {
-    _GitBadgeTone.dirty => error,
-    _GitBadgeTone.remote => error.withValues(alpha: 0.45),
-    null => null,
-  };
-}
-
-Future<void> _openGitScreen(
-  BuildContext context,
-  String projectPath,
-  ValueNotifier<DiffSelection?> diffSelectionNotifier, {
-  String? sessionId,
-  String? worktreePath,
-  ValueChanged<String>? onFilePeekOpened,
-}) async {
-  final shell = WorkspaceShellScreen.maybeOf(context);
-  if (shell?.canOpenToolPane ?? false) {
-    shell!.openGitPane(
-      projectPath: projectPath,
-      sessionId: sessionId,
-      worktreePath: worktreePath,
-      diffSelectionNotifier: diffSelectionNotifier,
-      onFilePeekOpened: onFilePeekOpened,
-    );
-    return;
-  }
-  final selection = await context.router.push<DiffSelection>(
-    GitRoute(
-      projectPath: projectPath,
-      sessionId: sessionId,
-      worktreePath: worktreePath,
-      onFilePeekOpened: onFilePeekOpened,
-    ),
-  );
-  if (selection != null) {
-    diffSelectionNotifier.value = selection.isEmpty ? null : selection;
-  }
-}
-
-void _openGalleryScreen(BuildContext context, {required String sessionId}) {
-  final shell = WorkspaceShellScreen.maybeOf(context);
-  if (shell?.canOpenToolPane ?? false) {
-    shell!.openSessionGalleryPane(sessionId: sessionId);
-    return;
-  }
-  context.router.push(GalleryRoute(sessionId: sessionId));
-}
-
-void _executeSideEffects(
-  Set<ChatSideEffect> effects, {
-  required String sessionId,
-  required bool isBackground,
-  required bool remoteNotificationsReady,
-  required ApprovalState approval,
-  required AppLocalizations l,
-  required TextEditingController planFeedbackController,
-  required ValueNotifier<int> collapseToolResults,
-  required bool Function() isReadingHistory,
-}) {
-  final useLocalNotification = shouldUseLocalNotificationFallback(
-    isBackground: isBackground,
-    remoteNotificationsReady: remoteNotificationsReady,
-  );
-  for (final effect in effects) {
-    switch (effect) {
-      case ChatSideEffect.heavyHaptic:
-        HapticFeedback.heavyImpact();
-      case ChatSideEffect.mediumHaptic:
-        HapticFeedback.mediumImpact();
-      case ChatSideEffect.lightHaptic:
-        HapticFeedback.lightImpact();
-      case ChatSideEffect.collapseToolResults:
-        if (shouldAutoCollapseToolResults(isReadingHistory())) {
-          collapseToolResults.value++;
-        }
-      case ChatSideEffect.clearPlanFeedback:
-        planFeedbackController.clear();
-      case ChatSideEffect.notifyApprovalRequired:
-        if (useLocalNotification) {
-          final permission = _notificationPermissionFor(approval);
-          if (permission != null) {
-            NotificationService.instance.showApprovalNotification(
-              permission,
-              l: l,
-              id: 1,
-              payload: sessionId,
-            );
-          }
-        }
-      case ChatSideEffect.notifyAskQuestion:
-        if (useLocalNotification) {
-          final permission = _notificationPermissionFor(approval);
-          if (permission != null) {
-            NotificationService.instance.showApprovalNotification(
-              permission,
-              l: l,
-              id: 2,
-              payload: sessionId,
-            );
-          }
-        }
-      case ChatSideEffect.notifyGoalProgress:
-      case ChatSideEffect.notifyGoalComplete:
-      case ChatSideEffect.notifyGoalBlocked:
-      case ChatSideEffect.notifyGoalBudgetLimited:
-      case ChatSideEffect.notifyGoalUsageLimited:
-        if (useLocalNotification) {
-          final title = switch (effect) {
-            ChatSideEffect.notifyGoalProgress => l.notifyGoalProgress,
-            ChatSideEffect.notifyGoalComplete => l.notifyGoalComplete,
-            ChatSideEffect.notifyGoalBlocked => l.notifyGoalBlocked,
-            ChatSideEffect.notifyGoalBudgetLimited => l.notifyGoalBudgetLimited,
-            ChatSideEffect.notifyGoalUsageLimited => l.notifyGoalUsageLimited,
-            _ => '',
-          };
-          NotificationService.instance.show(
-            title: title,
-            body: title,
-            id: 3,
-            payload: sessionId,
-          );
-        }
-      case ChatSideEffect.notifySessionComplete:
-        if (useLocalNotification) {
-          NotificationService.instance.showSessionCompleteNotification(
-            body: 'Codex session done',
-            id: 3,
-            payload: sessionId,
-          );
-        }
-    }
-  }
-}
-
-PermissionRequestMessage? _notificationPermissionFor(ApprovalState approval) {
-  return switch (approval) {
-    ApprovalPermission(:final request) => request,
-    ApprovalAskUser(:final toolUseId, :final input) => PermissionRequestMessage(
-      toolUseId: toolUseId,
-      toolName: 'AskUserQuestion',
-      input: input,
-    ),
-    ApprovalNone() => null,
-    _ => null,
-  };
-}
-
-Future<void> _openInTerminal(BuildContext context, String? projectPath) async {
-  if (!FeatureFlags.current.isEnabled(AppFeature.terminalAppIntegration)) {
-    return;
-  }
-  if (projectPath == null) return;
-  final config = context.read<SettingsCubit>().state.terminalApp;
-  if (!config.isConfigured) return;
-
-  final bridge = context.read<BridgeService>();
-  final url = bridge.lastUrl;
-  final uri = url != null
-      ? Uri.tryParse(
-          url
-              .replaceFirst('ws://', 'http://')
-              .replaceFirst('wss://', 'https://'),
-        )
-      : null;
-  final host = normalizeHostInput(uri?.host ?? '');
-
-  // Resolve SSH user from machine config
-  String? sshUser;
-  try {
-    final machines = context.read<MachineManagerCubit>().state.machines;
-    for (final item in machines) {
-      if (canonicalHostIdentity(item.machine.host) ==
-          canonicalHostIdentity(host)) {
-        sshUser = item.machine.sshUsername;
-        break;
-      }
-    }
-  } catch (_) {
-    // MachineManagerCubit may not be available
-  }
-
-  final launched = await launchTerminalApp(
-    config: config,
-    host: host,
-    sshUser: sshUser,
-    projectPath: projectPath,
-  );
-
-  if (!launched && context.mounted) {
-    final l = AppLocalizations.of(context);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(l.terminalAppNotInstalled)));
-  }
-}
-
-Future<void> _renameSession(BuildContext context, String sessionId) async {
-  final bridge = context.read<BridgeService>();
-  final sessions = bridge.sessions;
-  final session = sessions.where((s) => s.id == sessionId).firstOrNull;
-  final newName = await showRenameSessionDialog(
-    context,
-    currentName: session?.name,
-  );
-  if (newName == null || !context.mounted) return;
-  bridge.renameSession(
-    sessionId: sessionId,
-    name: newName.isEmpty ? null : newName,
-  );
-}
 
 void _showUserMessageHistory(
   BuildContext context,
@@ -1916,13 +1739,15 @@ void _showUserMessageHistory(
       onScrollToMessage: (msg) {
         scrollToUserEntry.value = msg;
       },
-      onRewindMessage: (msg) => _showCodexRewindDialog(
-        context,
-        msg,
-        sessionId: sessionId,
-        inputController: inputController,
-        draftService: draftService,
-      ),
+      onRewindMessage: context.read<ChatSessionCubit>().supportsMessageEdit
+          ? null
+          : (msg) => _showCodexRewindDialog(
+              context,
+              msg,
+              sessionId: sessionId,
+              inputController: inputController,
+              draftService: draftService,
+            ),
     ),
   );
 }
@@ -1945,7 +1770,7 @@ void _showCodexRewindDialog(
         messageText: message.text,
         onConfirm: () {
           Navigator.of(dialogContext).pop();
-          _restoreRewindMessageToComposer(
+          restoreRewindMessageToComposer(
             inputController: inputController,
             draftService: draftService,
             sessionId: sessionId,
@@ -1969,31 +1794,12 @@ Future<void> _forkCodexFromAssistant(
     message,
   );
   if (targetUuid == null) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(l.forkTargetNotFound)));
+    AppToast.of(context).show(l.forkTargetNotFound);
     return;
   }
 
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) {
-      return AlertDialog(
-        title: Text(l.forkConversationTitle),
-        content: Text(l.forkConversationBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l.fork),
-          ),
-        ],
-      );
-    },
-  );
-  if (confirmed != true || !context.mounted) return;
+  final confirmed = await confirmForkConversation(context);
+  if (!confirmed || !context.mounted) return;
 
   cubit.forkSession(targetUuid);
 }
@@ -2016,131 +1822,6 @@ String? _previousUserUuidForAssistant(
     }
   }
   return null;
-}
-
-void _restoreRewindMessageToComposer({
-  required TextEditingController inputController,
-  required DraftService draftService,
-  required String sessionId,
-  required String text,
-}) {
-  inputController.value = TextEditingValue(
-    text: text,
-    selection: TextSelection.collapsed(offset: text.length),
-  );
-  draftService.saveDraft(sessionId, text);
-}
-
-@visibleForTesting
-void moveQueuedInputToComposer({
-  required TextEditingController inputController,
-  required QueuedInputItem item,
-  required VoidCallback cancelQueuedInput,
-}) {
-  cancelQueuedInput();
-  inputController.value = TextEditingValue(
-    text: item.text,
-    selection: TextSelection.collapsed(offset: item.text.length),
-  );
-}
-
-class CodexQueuedInputPanel extends StatelessWidget {
-  const CodexQueuedInputPanel({
-    super.key,
-    required this.item,
-    required this.onSteer,
-    required this.onEdit,
-    required this.onCancel,
-    this.isOfflinePending = false,
-    this.isDeliveryPending = false,
-  });
-
-  final QueuedInputItem item;
-  final VoidCallback? onSteer;
-  final VoidCallback? onEdit;
-  final VoidCallback? onCancel;
-  final bool isOfflinePending;
-  final bool isDeliveryPending;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final l = AppLocalizations.of(context);
-    final imageLabel = item.imageCount > 0
-        ? ' · ${l.queuedInputImageCount(item.imageCount)}'
-        : '';
-    final title = isOfflinePending
-        ? '${l.queuedInputForReconnect}$imageLabel'
-        : isDeliveryPending
-        ? '${l.queuedInputPendingDelivery}$imageLabel'
-        : '${l.queuedInputForNextTurn}$imageLabel';
-
-    return Material(
-      key: const ValueKey('codex_queue_panel'),
-      color: cs.surfaceContainerHighest,
-      child: SafeArea(
-        top: false,
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(Icons.schedule, size: 18, color: cs.primary),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: textTheme.labelMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      item.text,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!isDeliveryPending)
-                IconButton(
-                  key: const ValueKey('codex_queue_steer_button'),
-                  tooltip: l.tooltipSteerQueuedMessage,
-                  icon: const Icon(Icons.subdirectory_arrow_left, size: 20),
-                  onPressed: onSteer,
-                ),
-              IconButton(
-                key: const ValueKey('codex_queue_edit_button'),
-                tooltip: l.tooltipMoveQueuedMessageToInput,
-                icon: const Icon(Icons.edit_outlined, size: 20),
-                onPressed: onEdit,
-              ),
-              IconButton(
-                key: const ValueKey('codex_queue_cancel_button'),
-                tooltip: l.tooltipCancelQueuedMessage,
-                icon: const Icon(Icons.close, size: 20),
-                onPressed: onCancel,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 CodexGoalCardData? _goalCardData(CodexGoal? goal) {
@@ -2262,9 +1943,7 @@ Future<void> _copyCodexCliJoinCommand(
 ) async {
   await Clipboard.setData(ClipboardData(text: command));
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    const SnackBar(content: Text('Codex CLI join command copied')),
-  );
+  AppToast.of(context).show('Codex CLI join command copied');
 }
 
 String? _extractPlanText(

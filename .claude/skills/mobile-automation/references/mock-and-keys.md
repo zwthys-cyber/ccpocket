@@ -13,11 +13,21 @@
 - `new_session_fab` — 新規セッション作成FAB
 - `load_more_button` — セッション追加読み込み
 
-### 接続フォーム (Connect Form)
-- `server_url_field` — サーバーURL入力
-- `api_key_field` — APIキー入力
-- `connect_button` — 接続ボタン
+### 接続画面 (未接続時)
+- `machine_connect_button` — 保存済みマシンの接続ボタン
+- `machine_menu_<id>` — 保存済みマシンのメニュー（編集・削除）
 - `scan_qr_button` — QRスキャンボタン
+- `demo_try_button` — 接続せずに試す（iOS のみ表示）
+
+デスクトップと Web の「マシンを追加」は1欄のシートを開く。
+- `quick_connect_input` — 接続リンク・URL・アドレスの入力欄
+- `quick_connect_paste_button` — クリップボードから貼り付けて接続
+- `quick_connect_hidden_summary` — API キー入りの入力を伏せた表示（`quick_connect_clear_button` で解除）
+- `quick_connect_api_key_input` — Bridge がキーを要求したときだけ出る欄
+- `quick_connect_submit_button` — 接続
+- `quick_connect_advanced_button` — 従来の多項目フォームを開く
+
+従来のマシン追加フォームの入力欄（ホスト・ポート・APIキー）にはキーがない。E2E の接続は `bash scripts/e2e-env.sh connect`（ディープリンク）を使う（[e2e.md](e2e.md)）。
 
 ### Chat Input Bar
 - `message_input` — メッセージテキスト入力

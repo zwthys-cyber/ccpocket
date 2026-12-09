@@ -1,22 +1,43 @@
+import { claudeUsageResetAt, futureResetAt } from "./usage-limit.js";
+import { deepSeekModel, deepSeekModels, deepSeekSdkOptions, isDeepSeekEnabled } from "./deepseek.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import {
+  createSdkMcpServer,
   query,
+  tool,
   type Query,
   type SDKMessage,
   type SDKAssistantMessageError,
   type PermissionResult,
   type ModelInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { isClaudeBedrockModeEnabled } from "./claude-provider.js";
+import { z } from "zod";
+import {
+  SESSION_TOOL_SERVER_NAME,
+  type SessionToolHost,
+} from "./session-messaging.js";
+import {
+  isClaudeBedrockModeEnabled,
+  isClaudeVertexModeEnabled,
+} from "./claude-provider.js";
+import { projectNarrationBlocks } from "./claude-narration.js";
+import {
+  cleanClaudeCompactSummary,
+  normalizeClaudeCompactMetadata,
+} from "./context-compaction.js";
 import {
   normalizeToolResultContent,
+  type AgentActivityState,
+  type ContextCompactionMessage,
+  type SessionRecapMessage,
   type ServerMessage,
   type ProcessStatus,
   type PermissionMode,
+  type BackgroundTaskInfo,
 } from "./parser.js";
 
 // Tools that are auto-approved in acceptEdits mode
@@ -75,14 +96,15 @@ export function extractTokenUsage(
 
 export function buildThinkingOptions(
   model: string | undefined,
-): { thinking?: { type: "adaptive" } } {
+): { thinking?: { type: "adaptive"; display: "summarized" } } {
   if (
     typeof model === "string"
-    && /^claude-opus-4-7(?:\[1m\])?$/.test(model.trim())
+    && /^claude-opus-(?:4-[7-9]|[5-9])(?:\[1m\])?$/.test(model.trim())
   ) {
-    // Opus 4.7 rejects the legacy "thinking.type.enabled" behavior that older
-    // Claude Agent SDK releases can fall back to. Force adaptive thinking.
-    return { thinking: { type: "adaptive" } };
+    // Opus 4.7+ rejects the legacy "thinking.type.enabled" behavior and defaults
+    // adaptive thinking display to "omitted" (silent redacted blocks). Request
+    // "summarized" so live thinking_delta progress continues streaming.
+    return { thinking: { type: "adaptive", display: "summarized" } };
   }
   return {};
 }
@@ -92,7 +114,22 @@ export type ClaudeEffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
 export interface ClaudeModelMetadata {
   model: string;
   displayName?: string;
+  description?: string;
   effortLevels: ClaudeEffortLevel[];
+  supportsFastMode?: boolean;
+}
+
+/** Model settings the user selected for a running Claude session. */
+export interface ClaudeSessionSettings {
+  /** Selected model value from the model list (alias or id). */
+  model?: string;
+  effort?: ClaudeEffortLevel;
+  fastMode?: boolean;
+  /**
+   * Claude Code ultracode: standing dynamic-workflow orchestration at any
+   * effort level. Session-scoped; Claude Code never persists it.
+   */
+  ultracode?: boolean;
 }
 
 const CLAUDE_EFFORT_LEVELS = new Set<ClaudeEffortLevel>([
@@ -103,8 +140,24 @@ const CLAUDE_EFFORT_LEVELS = new Set<ClaudeEffortLevel>([
   "max",
 ]);
 
+/**
+ * Drop per-token pricing segments (" · $4/$20 per Mtok") from the SDK model
+ * description. The interactive CLI picker hides them for subscription users,
+ * and Bridge clients never show estimated API cost.
+ */
+export function stripClaudeModelPricing(description: string): string {
+  return description
+    .split(" · ")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && !segment.startsWith("$"))
+    .join(" · ");
+}
+
 function normalizeClaudeModelMetadata(model: ModelInfo): ClaudeModelMetadata | null {
   if (!model.value) return null;
+  const description = typeof model.description === "string"
+    ? stripClaudeModelPricing(model.description)
+    : "";
   const effortLevels = Array.isArray(model.supportedEffortLevels)
     ? model.supportedEffortLevels.filter((level): level is ClaudeEffortLevel =>
         CLAUDE_EFFORT_LEVELS.has(level as ClaudeEffortLevel),
@@ -113,7 +166,9 @@ function normalizeClaudeModelMetadata(model: ModelInfo): ClaudeModelMetadata | n
   return {
     model: model.value,
     ...(model.displayName ? { displayName: model.displayName } : {}),
+    ...(description ? { description } : {}),
     effortLevels: model.supportsEffort === false ? [] : effortLevels,
+    ...(model.supportsFastMode === true ? { supportsFastMode: true } : {}),
   };
 }
 
@@ -139,16 +194,22 @@ export function isClaudeOAuthOptInEnabled(
 export function hasExplicitClaudeCredential(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+  if (isDeepSeekEnabled(env)) return Boolean(env.DEEPSEEK_API_KEY?.trim());
   return Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
 }
 
-function canStartClaudeSdk(env: NodeJS.ProcessEnv = process.env): boolean {
+export function canStartClaudeSdk(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isDeepSeekEnabled(env)) {
+    return hasExplicitClaudeCredential(env);
+  }
   return (
     hasExplicitClaudeCredential(env)
-    // Amazon Bedrock authenticates with AWS credentials on the Bridge host, so
-    // its preflight does not require an Anthropic credential or subscription
-    // opt-in. The resolved SDK auth source is still checked below.
+    // Amazon Bedrock and Vertex AI authenticate with their own cloud
+    // credentials on the Bridge host, so their preflight does not require an
+    // Anthropic credential or subscription opt-in. The resolved SDK auth
+    // source is still checked below.
     || isClaudeBedrockModeEnabled(env)
+    || isClaudeVertexModeEnabled(env)
     || isClaudeOAuthOptInEnabled(env)
   );
 }
@@ -160,6 +221,10 @@ const CLAUDE_AUTH_RESOLUTION_TIMEOUT_MS = 500;
 export async function listAvailableClaudeModels(
   projectPath?: string,
 ): Promise<ClaudeModelMetadata[]> {
+  if (isDeepSeekEnabled()) {
+    deepSeekSdkOptions();
+    return deepSeekModels();
+  }
   if (!canStartClaudeSdk()) {
     throw new Error(CLAUDE_OAUTH_OPT_IN_MESSAGE);
   }
@@ -366,6 +431,10 @@ export interface StartOptions {
   permissionMode?: PermissionMode;
   model?: string;
   effort?: ClaudeEffortLevel;
+  /** Start in Claude Code fast mode (supported models only). */
+  fastMode?: boolean;
+  /** Start with Claude Code ultracode on. */
+  ultracode?: boolean;
   maxTurns?: number;
   maxBudgetUsd?: number;
   fallbackModel?: string;
@@ -381,6 +450,62 @@ export interface StartOptions {
   autoRename?: boolean;
   /** Additional workspace roots Claude may read and edit. */
   additionalDirectories?: string[];
+  /** Bridge tools for talking to other sessions (docs/session-messaging.md). */
+  sessionTools?: SessionToolHost;
+}
+
+/**
+ * The Bridge's own tools as an in-process MCP server, plus the names that
+ * are allowed up front. Pre-allowed tools never reach `canUseTool`, so they
+ * stay outside the permission flow. Built for every query: an instance
+ * cannot be shared between queries.
+ */
+export function buildSessionToolServer(host: SessionToolHost): {
+  mcpServers: Record<string, ReturnType<typeof createSdkMcpServer>>;
+  allowedTools: string[];
+} {
+  const tools = host.definitions.map((definition) => {
+    const shape: Record<string, z.ZodType> = {};
+    for (const [name, param] of Object.entries(definition.params)) {
+      const base = param.type === "boolean" ? z.boolean() : z.string();
+      const described = base.describe(param.description);
+      shape[name] = param.required ? described : described.optional();
+    }
+    return tool(
+      definition.name,
+      definition.description,
+      shape,
+      async (args) => {
+        const result = await host.call(
+          definition.name,
+          args as Record<string, unknown>,
+        );
+        return {
+          content: [{ type: "text" as const, text: result.text }],
+          ...(result.isError ? { isError: true } : {}),
+        };
+      },
+      {
+        // Two small tools: keep them visible instead of behind tool search.
+        alwaysLoad: true,
+        ...(definition.readOnly
+          ? { annotations: { readOnlyHint: true } }
+          : {}),
+      },
+    );
+  });
+  return {
+    mcpServers: {
+      [SESSION_TOOL_SERVER_NAME]: createSdkMcpServer({
+        name: SESSION_TOOL_SERVER_NAME,
+        version: "1.0.0",
+        tools,
+      }),
+    },
+    allowedTools: host.definitions.map(
+      (definition) => `mcp__${SESSION_TOOL_SERVER_NAME}__${definition.name}`,
+    ),
+  };
 }
 
 export interface RewindFilesResult {
@@ -393,6 +518,10 @@ export interface RewindFilesResult {
 
 const CLAUDE_SYSTEM_INJECTED_USER_TEXT =
   /^<(?:local-command-caveat|local-command-std(?:err|out)|task-notification|teammate-message|bash-(?:input|stdout))>/;
+/** Assistant content block types that clients know how to render. */
+const CLIENT_ASSISTANT_BLOCK_TYPES = new Set(["text", "tool_use", "thinking"]);
+/** Marker the CLI records as a user message after an interrupt. */
+const CLAUDE_INTERRUPT_MARKER_TEXT = /^\[Request interrupted by user(?: for tool use)?\]$/;
 
 interface ClaudeAssistantErrorDetails {
   message: string;
@@ -471,55 +600,301 @@ function isInternalClaudeResultError(error: string): boolean {
   );
 }
 
+const CLAUDE_LOCAL_COMMAND_TEXT =
+  /^<local-command-(?:caveat|std(?:err|out))>/;
+
+/**
+ * Local command echoes (e.g. "Set model to …" after setModel) are emitted as
+ * user frames outside any turn; they must not mark the session as running.
+ */
+function isClaudeLocalCommandFrame(msg: SDKMessage): boolean {
+  if (msg.type !== "user") return false;
+  const content = (msg as { message?: { content?: unknown } }).message?.content;
+  const texts: string[] = [];
+  if (typeof content === "string") {
+    texts.push(content);
+  } else if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!block || typeof block !== "object") return false;
+      const typed = block as { type?: unknown; text?: unknown };
+      if (typed.type !== "text" || typeof typed.text !== "string") return false;
+      texts.push(typed.text);
+    }
+  }
+  return (
+    texts.length > 0 &&
+    texts.every((text) => CLAUDE_LOCAL_COMMAND_TEXT.test(text.trimStart()))
+  );
+}
+
 function isClaudeSystemInjectedUserText(text: string): boolean {
   const normalized = text.trimStart();
   return (
     CLAUDE_SYSTEM_INJECTED_USER_TEXT.test(normalized) ||
+    CLAUDE_INTERRUPT_MARKER_TEXT.test(normalized.trimEnd()) ||
     normalized.startsWith("Base directory for this skill:")
   );
 }
+/**
+ * Map the SDK's background_tasks_changed payload (REPLACE semantics) to the
+ * client shape. Ambient tasks are not activity, so they are left out.
+ */
+export function backgroundTasksFromSdk(raw: unknown): BackgroundTaskInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const tasks: BackgroundTaskInfo[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const task = entry as Record<string, unknown>;
+    if (task.ambient === true || task.skip_transcript === true) continue;
+    if (typeof task.task_id !== "string" || task.task_id.length === 0) continue;
+    tasks.push({
+      taskId: task.task_id,
+      taskType: typeof task.task_type === "string" ? task.task_type : "unknown",
+      ...(typeof task.description === "string" && task.description
+        ? { description: task.description }
+        : {}),
+      ...(typeof task.subagent_type === "string" && task.subagent_type
+        ? { subagentType: task.subagent_type }
+        : {}),
+    });
+  }
+  return tasks;
+}
+
+/**
+ * Returns the Agent/Task tool_use id that produced a subagent frame, or null
+ * for main-thread frames. The SDK sets `parent_tool_use_id` on assistant,
+ * user and stream_event frames emitted inside a subagent.
+ */
+export function sdkParentToolUseId(msg: SDKMessage): string | null {
+  if (
+    msg.type !== "assistant" &&
+    msg.type !== "user" &&
+    msg.type !== "stream_event"
+  ) {
+    return null;
+  }
+  const parent = (msg as { parent_tool_use_id?: unknown }).parent_tool_use_id;
+  return typeof parent === "string" && parent.length > 0 ? parent : null;
+}
+
+/**
+ * Subagent frames share the main transcript only as tool activity, which the
+ * app folds into tool_use_summary. Subagent prompts, narration, thinking,
+ * interrupt markers and streaming deltas are not main-thread conversation.
+ */
+function subagentMessageToServerMessages(msg: SDKMessage): ServerMessage[] {
+  if (msg.type === "user") {
+    const content = (msg as { message?: { content?: unknown } }).message?.content;
+    const hasToolResult =
+      Array.isArray(content) &&
+      content.some(
+        (block) =>
+          !!block &&
+          typeof block === "object" &&
+          (block as Record<string, unknown>).type === "tool_result",
+      );
+    return hasToolResult ? convertSdkMessages(msg) : [];
+  }
+  if (msg.type === "assistant") {
+    const ast = msg as unknown as { message: Record<string, unknown> };
+    const content = ast.message?.content;
+    if (!Array.isArray(content)) return [];
+    const toolUses = content.filter(
+      (block) =>
+        !!block &&
+        typeof block === "object" &&
+        (block as Record<string, unknown>).type === "tool_use",
+    );
+    if (toolUses.length === 0) return [];
+    return convertSdkMessages({
+      ...msg,
+      message: { ...ast.message, content: toolUses },
+    } as SDKMessage);
+  }
+  return [];
+}
+
+function stripRecapPrefix(raw: string): string {
+  return raw
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .trim()
+    .replace(/^(?:session\s+)?recap:\s*/i, "")
+    .trim();
+}
+
+function extractLocalCommandParts(msg: SDKMessage): {
+  isRecapCommand: boolean;
+  stdout?: string;
+} {
+  if (msg.type !== "user") return { isRecapCommand: false };
+  const content = (msg as { message?: { content?: unknown } }).message?.content;
+  const texts: string[] = [];
+  if (typeof content === "string") {
+    texts.push(content);
+  } else if (Array.isArray(content)) {
+    for (const block of content) {
+      if (
+        block &&
+        typeof block === "object" &&
+        (block as Record<string, unknown>).type === "text" &&
+        typeof (block as Record<string, unknown>).text === "string"
+      ) {
+        texts.push((block as Record<string, unknown>).text as string);
+      }
+    }
+  }
+  if (texts.length === 0) return { isRecapCommand: false };
+  const combined = texts.join("\n");
+  const isRecapCommand = /<command-name>\s*\/?recap\s*<\/command-name>/i.test(
+    combined,
+  );
+  const stdoutMatch = combined.match(
+    /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/i,
+  );
+  return {
+    isRecapCommand,
+    ...(stdoutMatch ? { stdout: stdoutMatch[1] } : {}),
+  };
+}
+
+export function extractStreamingToolHint(
+  partialJson: string,
+): string | undefined {
+  if (!partialJson) return undefined;
+  const unescape = (val: string): string =>
+    val.replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\n/g, " ").trim();
+
+  const pathMatch = partialJson.match(
+    /"(?:file_path|notebook_path|path)"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/,
+  );
+  if (pathMatch?.[1]) {
+    const rawPath = unescape(pathMatch[1])
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "");
+    const base = rawPath.slice(rawPath.lastIndexOf("/") + 1);
+    if (base) return base;
+  }
+
+  for (const key of ["description", "query", "pattern", "command", "url"]) {
+    const match = partialJson.match(
+      new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`),
+    );
+    if (match?.[1]) {
+      const text = unescape(match[1]);
+      if (text) return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+    }
+  }
+  return undefined;
+}
+
+export function claudeCompactSummaryFromSdkMessage(
+  msg: SDKMessage,
+): string | undefined {
+  if (msg.type !== "user") return undefined;
+  const usr = msg as { isSynthetic?: boolean; message?: { content?: unknown } };
+  if (usr.isSynthetic !== true) return undefined;
+  const content = usr.message?.content;
+  if (typeof content !== "string") return undefined;
+  const summary = cleanClaudeCompactSummary(content);
+  return summary || undefined;
+}
+
+/**
+ * Convert an SDK message into zero or more WebSocket ServerMessages.
+ * A single Claude `user` message after parallel tool calls can contain multiple
+ * `tool_result` blocks; all of them must be emitted so client tool state stays accurate.
+ */
+export function sdkMessageToServerMessages(msg: SDKMessage): ServerMessage[] {
+  if (sdkParentToolUseId(msg) !== null) {
+    return subagentMessageToServerMessages(msg);
+  }
+  return convertSdkMessages(msg);
+}
+
 /**
  * Convert SDK messages to the ServerMessage format used by the WebSocket protocol.
  * Exported for testing.
  */
 export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null {
+  return sdkMessageToServerMessages(msg)[0] ?? null;
+}
+
+function convertSdkMessages(msg: SDKMessage): ServerMessage[] {
   switch (msg.type) {
     case "system": {
       const sys = msg as Record<string, unknown>;
       if (sys.subtype === "init") {
-        return {
+        return [{
           type: "system",
           subtype: "init",
           sessionId: msg.session_id,
           model: sys.model as string,
           ...(sys.slash_commands ? { slashCommands: sys.slash_commands as string[] } : {}),
           ...(sys.skills ? { skills: sys.skills as string[] } : {}),
-        };
+        }];
       }
       if (sys.subtype === "compact_boundary") {
-        return { type: "status", status: "compacting" as ProcessStatus };
+        // Arrives after compaction finished (`status: null`); the compacting
+        // state itself comes from `status: "compacting"` frames.
+        const compaction = normalizeClaudeCompactMetadata(sys.compact_metadata);
+        return [{
+          type: "context_compaction",
+          provider: "claude",
+          ...(typeof sys.uuid === "string" ? { id: sys.uuid } : {}),
+          ...compaction,
+          timestamp: new Date().toISOString(),
+        }];
+      }
+      if (sys.subtype === "away_summary") {
+        const raw =
+          typeof sys.content === "string"
+            ? sys.content
+            : typeof sys.summary === "string"
+              ? sys.summary
+              : "";
+        const cleaned = stripRecapPrefix(raw);
+        if (!cleaned) return [];
+        return [{
+          type: "session_recap",
+          content: cleaned,
+          source: "away_summary",
+          timestamp: new Date().toISOString(),
+        }];
       }
       if (sys.subtype === "status" && sys.compact_result === "failed") {
         const compactError =
           typeof sys.compact_error === "string" ? sys.compact_error.trim() : "";
-        return {
+        return [{
           type: "error",
           message: compactError
             ? `Claude context compaction failed: ${compactError}`
             : "Claude context compaction failed.",
           errorCode: "claude_compaction_failed",
-        };
+        }];
       }
-      return null;
+      return [];
     }
 
     case "assistant": {
-      const ast = msg as unknown as { message: Record<string, unknown>; uuid?: string };
+      const ast = msg as unknown as {
+        message: Record<string, unknown>;
+        uuid?: string;
+        narration_block_indexes?: unknown;
+      };
       const rawContent = ast.message.content;
+      // Narration must be projected before filtering: indexes refer to the raw
+      // content positions.
       const content = Array.isArray(rawContent)
-        ? rawContent.filter((block) => {
-            if (!block || typeof block !== "object") return true;
+        ? projectNarrationBlocks(rawContent, ast.narration_block_indexes).filter((block) => {
+            if (!block || typeof block !== "object") return false;
             const candidate = block as Record<string, unknown>;
+            // Server-side tool blocks (advisor, web search, ...) and redacted
+            // thinking have no client rendering; clients show unknown block
+            // types as raw placeholders.
+            if (!CLIENT_ASSISTANT_BLOCK_TYPES.has(candidate.type as string)) {
+              return false;
+            }
             return !(
               candidate.type === "thinking" &&
               typeof candidate.thinking === "string" &&
@@ -527,15 +902,15 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
             );
           })
         : rawContent;
-      if (Array.isArray(content) && content.length === 0) return null;
-      return {
+      if (Array.isArray(content) && content.length === 0) return [];
+      return [{
         type: "assistant",
         message: {
           ...ast.message,
           content,
         } as ServerMessage extends { type: "assistant" } ? ServerMessage["message"] : never,
         ...(ast.uuid ? { messageUuid: ast.uuid } : {}),
-      } as ServerMessage;
+      } as ServerMessage];
     }
 
     case "user": {
@@ -543,25 +918,27 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
 
       // Filter out meta messages early (e.g., skill loading prompts).
       // Following Happy Coder's approach: isMeta messages are not user-facing.
-      if (usr.isMeta) return null;
+      if (usr.isMeta) return [];
 
       const content = usr.message?.content;
-      if (!Array.isArray(content)) return null;
+      if (!Array.isArray(content)) return [];
 
       const results = content.filter(
         (c: unknown) => (c as Record<string, unknown>).type === "tool_result"
       );
 
       if (results.length > 0) {
-        const first = results[0] as Record<string, unknown>;
-        const rawContent = first.content as string | unknown[];
-        return {
-          type: "tool_result",
-          toolUseId: first.tool_use_id as string,
-          content: normalizeToolResultContent(rawContent),
-          ...(Array.isArray(rawContent) ? { rawContentBlocks: rawContent } : {}),
-          ...(usr.uuid ? { userMessageUuid: usr.uuid } : {}),
-        };
+        return results.map((entry) => {
+          const item = entry as Record<string, unknown>;
+          const rawContent = item.content as string | unknown[];
+          return {
+            type: "tool_result" as const,
+            toolUseId: item.tool_use_id as string,
+            content: normalizeToolResultContent(rawContent),
+            ...(Array.isArray(rawContent) ? { rawContentBlocks: rawContent } : {}),
+            ...(usr.uuid ? { userMessageUuid: usr.uuid } : {}),
+          };
+        });
       }
 
       // User text input (first prompt of each turn)
@@ -572,23 +949,23 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
         const isSynthetic =
           usr.isSynthetic === true ||
           texts.every(isClaudeSystemInjectedUserText);
-        return {
+        return [{
           type: "user_input",
           text: texts.join("\n"),
           ...(usr.uuid ? { userMessageUuid: usr.uuid } : {}),
           ...(isSynthetic ? { isSynthetic: true } : {}),
           ...(usr.isMeta ? { isMeta: true } : {}),
-        } as ServerMessage;
+        } as ServerMessage];
       }
 
-      return null;
+      return [];
     }
 
     case "result": {
       const res = msg as Record<string, unknown>;
       const tokenUsage = extractTokenUsage(res.usage);
       if (res.subtype === "success") {
-        return {
+        return [{
           type: "result",
           subtype: "success",
           result: res.result as string,
@@ -597,7 +974,7 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
           sessionId: msg.session_id,
           stopReason: res.stop_reason as string | undefined,
           ...tokenUsage,
-        };
+        }];
       }
       // Claude Code can misclassify a routine interrupt as
       // error_during_execution and prepend an internal-only EDE diagnostic.
@@ -612,19 +989,19 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
         (error) => !isInternalClaudeResultError(error),
       );
       if (rawErrors.length > 0 && visibleErrors.length === 0) {
-        return null;
+        return [];
       }
       // All other result subtypes are errors
       const errorText =
         visibleErrors.length > 0 ? visibleErrors.join("\n") : "Unknown error";
-      return {
+      return [{
         type: "result",
         subtype: "error",
         error: errorText,
         sessionId: msg.session_id,
         stopReason: res.stop_reason as string | undefined,
         ...tokenUsage,
-      };
+      }];
     }
 
     case "stream_event": {
@@ -633,13 +1010,13 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
       if (event.type === "content_block_delta") {
         const delta = event.delta as Record<string, unknown>;
         if (delta.type === "text_delta" && delta.text) {
-          return { type: "stream_delta", text: delta.text as string };
+          return [{ type: "stream_delta", text: delta.text as string }];
         }
         if (delta.type === "thinking_delta" && delta.thinking) {
-          return { type: "thinking_delta", text: delta.thinking as string };
+          return [{ type: "thinking_delta", text: delta.thinking as string }];
         }
       }
-      return null;
+      return [];
     }
 
     case "tool_use_summary": {
@@ -647,15 +1024,15 @@ export function sdkMessageToServerMessage(msg: SDKMessage): ServerMessage | null
         summary: string;
         preceding_tool_use_ids: string[];
       };
-      return {
+      return [{
         type: "tool_use_summary",
         summary: summary.summary,
         precedingToolUseIds: summary.preceding_tool_use_ids,
-      };
+      }];
     }
 
     default:
-      return null;
+      return [];
   }
 }
 
@@ -665,6 +1042,12 @@ export interface SdkProcessEvents {
   exit: [number | null];
   /** Fired just before "exit" to allow re-persisting session metadata. */
   session_end: [];
+  /**
+   * A turn finished and the idle status was published; the session can take
+   * the next prompt. Not fired for stop/exit.
+   */
+  input_ready: [];
+  usage_limit: [retryAt?: number];
 }
 
 interface PendingPermission {
@@ -702,6 +1085,11 @@ interface SDKUserMsg {
     >;
   };
   parent_tool_use_id: null;
+  /**
+   * Claude Code delivery priority. `next` injects a message into the running
+   * turn at the next safe point (between tool calls) without interrupting it.
+   */
+  priority?: "now" | "next" | "later";
 }
 
 export class SdkProcess extends EventEmitter<SdkProcessEvents> {
@@ -715,6 +1103,9 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
   get permissionMode(): PermissionMode | undefined { return this._permissionMode; }
   private _model: string | undefined;
   get model(): string | undefined { return this._model; }
+  private _settings: ClaudeSessionSettings = {};
+  /** User-selected model/effort/fast mode (not the resolved model id). */
+  get settings(): ClaudeSessionSettings { return { ...this._settings }; }
   private authClassification: ClaudeAuthClassification = "unknown";
   private authGeneration = 0;
   private authResolution: Promise<void> = Promise.resolve();
@@ -729,11 +1120,74 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
   private stopped = false;
 
   private pendingInputQueue: Array<{ text: string; images?: Array<{ base64: string; mimeType: string }> }> = [];
+  /** Mid-turn messages waiting for the SDK to pull the next prompt. */
+  private pendingSteerQueue: SDKUserMsg[] = [];
   private _projectPath: string | null = null;
   private toolCallsSinceLastResult = 0;
   private fileEditsSinceLastResult = 0;
   private pendingAssistantError: ServerMessage | null = null;
+  private pendingCompaction: ContextCompactionMessage | null = null;
+  /**
+   * Tool use ids that already received a tool_result. Frames from a subagent
+   * whose Agent/Task call has returned belong to a background agent.
+   */
+  private completedToolUseIds = new Set<string>();
+  /** Last cumulative query cost reported by a result (SDK total_cost_usd). */
+  private lastCumulativeCostUsd: number | null = null;
+  /** Live background tasks from the SDK's background_tasks_changed level. */
+  private _backgroundTasks: BackgroundTaskInfo[] = [];
+  get backgroundTasks(): BackgroundTaskInfo[] {
+    return this._backgroundTasks;
+  }
+  private taskProgressById = new Map<
+    string,
+    { summary?: string; lastToolName?: string }
+  >();
+  private taskSummaryDetail: string | null = null;
+  private streamingToolBlock: {
+    id: string;
+    name: string;
+    inputJsonBuffer: string;
+  } | null = null;
+  private activeToolProgress: {
+    toolUseId: string;
+    toolName: string;
+    elapsedSeconds: number;
+  } | null = null;
+  private foregroundTaskSummary: {
+    toolUseId?: string;
+    summary?: string;
+    description?: string;
+    lastToolName?: string;
+  } | null = null;
+  private thinkingTokensEstimate: number | null = null;
+  private isRequestingModel = false;
+  private pendingRecapCommand = false;
+  private lastEmittedActivityJson = "null";
   private launchStartedAt = 0;
+
+  private usageLimitResetAt?: number;
+
+  /**
+   * Raw plan usage through this session's control channel. Works mid-turn.
+   * Resolves to undefined when the session has no live query or the SDK no
+   * longer exposes the experimental API.
+   */
+  async readPlanUsage(): Promise<unknown> {
+    const query = this.queryInstance;
+    if (!query || this.stopped) return undefined;
+    const read = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof read !== "function") return undefined;
+    return read.call(query, { skipBehaviors: true });
+  }
+
+  async readUsageLimitResetAt(): Promise<number | undefined> {
+    const query = this.queryInstance;
+    if (!query) throw new Error("Claude session is unavailable");
+    const usage = await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.({ skipBehaviors: true });
+    if (!usage?.rate_limits_available || !usage.rate_limits) throw new Error("Claude usage is unavailable");
+    return claudeUsageResetAt(usage, this._model);
+  }
 
   get status(): ProcessStatus {
     return this._status;
@@ -741,6 +1195,46 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
 
   get isWaitingForInput(): boolean {
     return this.userMessageResolve !== null;
+  }
+
+  /** True while a turn is in progress and new prompts cannot start a turn. */
+  get isTurnActive(): boolean {
+    return (
+      this._status === "running" ||
+      this._status === "compacting" ||
+      this._status === "waiting_approval"
+    );
+  }
+
+  /**
+   * Inject input into the running turn without interrupting it (Claude Code
+   * `priority: "next"`). When no turn is active the input is sent normally.
+   * Returns whether the input was steered into an active turn.
+   */
+  steerInput(
+    text: string,
+    images?: Array<{ base64: string; mimeType: string }>,
+  ): boolean {
+    if (!this.isTurnActive) {
+      if (images && images.length > 0) this.dispatchInputWithImages(text, images);
+      else this.dispatchInput(text);
+      return false;
+    }
+    const message: SDKUserMsg = {
+      ...this.buildUserMessage(text, images),
+      priority: "next",
+    };
+    const resolve = this.userMessageResolve;
+    if (resolve) {
+      this.userMessageResolve = null;
+      resolve(message);
+    } else {
+      this.pendingSteerQueue.push(message);
+    }
+    console.log(
+      `[sdk-process] Steered input into running turn${images?.length ? ` with ${images.length} image(s)` : ""}`,
+    );
+    return true;
   }
 
   get sessionId(): string | null {
@@ -773,7 +1267,7 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     this.authResolution = Promise.resolve();
     this.authResolutionPending = false;
     this.sessionEndEmitted = false;
-    this.pendingPermissions.clear();
+    this.denyAllPendingPermissions("Session restarted");
     this.permissionModeGeneration += 1;
     this.permissionModeUpdates = Promise.resolve();
     this._permissionMode = resolvePermissionMode(
@@ -784,6 +1278,12 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     this.toolCallsSinceLastResult = 0;
     this.fileEditsSinceLastResult = 0;
     this.pendingAssistantError = null;
+    this.completedToolUseIds.clear();
+    this.taskProgressById.clear();
+    this.resetLiveActivity(false);
+    this.pendingRecapCommand = false;
+    this.setBackgroundTasks([]);
+    this.lastCumulativeCostUsd = null;
     this.launchStartedAt = Date.now();
     if (options?.initialInput) {
       this.pendingInputQueue.push({ text: options.initialInput });
@@ -798,8 +1298,12 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         if (this.stopped) return;
         this.emitMessage({
           type: "error",
-          message: CLAUDE_OAUTH_OPT_IN_MESSAGE,
-          errorCode: CLAUDE_OAUTH_OPT_IN_ERROR_CODE,
+          message: isDeepSeekEnabled()
+            ? "DeepSeek requires DEEPSEEK_API_KEY on the Bridge host"
+            : CLAUDE_OAUTH_OPT_IN_MESSAGE,
+          errorCode: isDeepSeekEnabled()
+            ? "deepseek_api_key_required"
+            : CLAUDE_OAUTH_OPT_IN_ERROR_CODE,
         });
         this.stop();
         this.emit("exit", 1);
@@ -818,6 +1322,7 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
   }
 
   private startSdkQuery(projectPath: string, options?: StartOptions): void {
+    const model = deepSeekModel(options?.model);
     console.log(`[sdk-process] Starting SDK query (cwd: ${projectPath}, mode: ${this._permissionMode ?? "default"}${options?.sessionId ? `, resume: ${options.sessionId}` : ""}${options?.continueMode ? ", continue: true" : ""})`);
 
     // In -p mode with --input-format stream-json, Claude CLI won't emit
@@ -833,22 +1338,30 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
       this.initTimeoutId = null;
     }, 3000);
 
+    const thinkingOptions = isDeepSeekEnabled() ? {} : buildThinkingOptions(model);
     this.queryInstance = query({
       prompt: this.createUserMessageStream(),
       options: {
         cwd: projectPath,
+        // Without this the SDK sends an empty system prompt, so the session
+        // misses the Claude Code instructions the `claude` CLI runs with.
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        ...deepSeekSdkOptions(),
         ...(options?.additionalDirectories?.length
           ? { additionalDirectories: options.additionalDirectories }
           : {}),
         resume: options?.sessionId,
         continue: options?.continueMode,
         permissionMode: this._permissionMode ?? "default",
-        ...(options?.model ? { model: options.model } : {}),
-        ...buildThinkingOptions(options?.model),
-        ...(options?.effort ? { effort: options.effort } : {}),
+        ...(model ? { model } : {}),
+        ...thinkingOptions,
+        ...(isDeepSeekEnabled() || thinkingOptions.thinking?.display
+          ? {}
+          : { extraArgs: { "thinking-display": "summarized" } }),
+        ...(options?.effort && !isDeepSeekEnabled() ? { effort: options.effort } : {}),
         ...(options?.maxTurns != null ? { maxTurns: options.maxTurns } : {}),
         ...(options?.maxBudgetUsd != null ? { maxBudgetUsd: options.maxBudgetUsd } : {}),
-        ...(options?.fallbackModel ? { fallbackModel: options.fallbackModel } : {}),
+        ...(options?.fallbackModel ? { fallbackModel: deepSeekModel(options.fallbackModel) } : {}),
         ...(options?.forkSession != null ? { forkSession: options.forkSession } : {}),
         ...(options?.persistSession != null ? { persistSession: options.persistSession } : {}),
         hooks: {
@@ -860,7 +1373,11 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
           }],
         },
         includePartialMessages: true,
+        agentProgressSummaries: true,
         canUseTool: this.handleCanUseTool.bind(this),
+        ...(options?.sessionTools
+          ? buildSessionToolServer(options.sessionTools)
+          : {}),
         settingSources: ["user", "project", "local"],
         enableFileCheckpointing: true,
         ...(options?.resumeSessionAt ? { resumeSessionAt: options.resumeSessionAt } : {}),
@@ -878,6 +1395,31 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         },
       },
     });
+
+    this._settings = {
+      ...(model ? { model } : {}),
+      ...(!isDeepSeekEnabled() && options?.effort ? { effort: options.effort } : {}),
+      ...(!isDeepSeekEnabled() && options?.fastMode ? { fastMode: true } : {}),
+      ...(!isDeepSeekEnabled() && options?.ultracode ? { ultracode: true } : {}),
+    };
+    if (options?.fastMode && !isDeepSeekEnabled()) {
+      this.queryInstance
+        .applyFlagSettings({ fastMode: true })
+        .catch((err) => {
+          console.warn(`[sdk-process] Failed to enable fast mode: ${err}`);
+          this._settings = { ...this._settings, fastMode: false };
+        });
+    }
+    if (options?.ultracode && !isDeepSeekEnabled()) {
+      // Claude Code rejects ultracode when the model or account cannot use
+      // dynamic workflows; the session then continues without it.
+      this.queryInstance
+        .applyFlagSettings({ ultracode: true })
+        .catch((err) => {
+          console.warn(`[sdk-process] Failed to enable ultracode: ${err}`);
+          this._settings = { ...this._settings, ultracode: false };
+        });
+    }
 
     const queryInstance = this.queryInstance;
     const authGeneration = this.authGeneration;
@@ -915,12 +1457,13 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     this.authResolution = Promise.resolve();
     this.authResolutionPending = false;
     this.pendingInputQueue = [];
+    this.pendingSteerQueue = [];
     if (this.queryInstance) {
       console.log("[sdk-process] Stopping query");
       this.queryInstance.close();
       this.queryInstance = null;
     }
-    this.pendingPermissions.clear();
+    this.denyAllPendingPermissions("Session stopped");
     this.userMessageResolve = null;
     this.toolCallsSinceLastResult = 0;
     this.fileEditsSinceLastResult = 0;
@@ -931,10 +1474,24 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     // causes the iterator to throw and the error is suppressed.
     this.emitSessionEnd();
 
+    // The CLI's background tasks end with its process.
+    this.taskProgressById.clear();
+    this.resetLiveActivity(true);
+    this.setBackgroundTasks([]);
     this.setStatus("idle");
   }
 
   interrupt(): void {
+    if (
+      this.queryInstance &&
+      !this.isTurnActive &&
+      this._backgroundTasks.length > 0
+    ) {
+      // Between turns there is nothing to interrupt; stopping the session
+      // means stopping the background work that keeps it busy.
+      this.stopBackgroundTasks();
+      return;
+    }
     if (this.queryInstance) {
       console.log("[sdk-process] Interrupting query");
       // NOTE: Do NOT clear pendingInputQueue here — queued messages should
@@ -942,7 +1499,28 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
       this.queryInstance.interrupt().catch((err) => {
         console.error("[sdk-process] Interrupt error:", err);
       });
-      this.pendingPermissions.clear();
+      // Unlike result, stop and restart, an interrupt does not move the
+      // session to idle or starting by itself, so say here that the requests
+      // are gone.
+      const denied = [...this.pendingPermissions.keys()];
+      this.denyAllPendingPermissions("Interrupted by user");
+      if (denied.length > 0 && this._status === "waiting_approval") {
+        this.setStatus("running");
+      }
+      for (const toolUseId of denied) {
+        this.emitMessage({ type: "permission_resolved", toolUseId });
+      }
+    }
+  }
+
+  private stopBackgroundTasks(): void {
+    const query = this.queryInstance;
+    if (!query) return;
+    for (const task of this._backgroundTasks) {
+      console.log(`[sdk-process] Stopping background task ${task.taskId}`);
+      query.stopTask(task.taskId).catch((err) => {
+        console.error(`[sdk-process] stopTask(${task.taskId}) error:`, err);
+      });
     }
   }
 
@@ -955,7 +1533,16 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     return this.pendingInputQueue.length > 0;
   }
 
+  /**
+   * True while a steered input has not been handed to the SDK. One that is
+   * left when its turn ends starts the next turn by itself.
+   */
+  get hasPendingSteer(): boolean {
+    return this.pendingSteerQueue.length > 0;
+  }
+
   dispatchInput(text: string): { queued: boolean; shouldInterrupt: boolean } {
+    if (!this.queryInstance) return this.dropInputWithoutQuery();
     const shouldInterrupt =
       this._status === "running" || this._status === "compacting";
     const mustQueue = shouldInterrupt || this._status === "waiting_approval";
@@ -973,6 +1560,15 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     return { queued: false, shouldInterrupt: false };
   }
 
+  /**
+   * Nothing reads the input stream once the query is gone. Queueing here
+   * would report the input as accepted and hand it to the next start().
+   */
+  private dropInputWithoutQuery(): { queued: boolean; shouldInterrupt: boolean } {
+    console.log("[sdk-process] Dropped input: no running query");
+    return { queued: false, shouldInterrupt: false };
+  }
+
   sendInput(text: string): boolean {
     return this.dispatchInput(text).queued;
   }
@@ -986,6 +1582,7 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     text: string,
     images: Array<{ base64: string; mimeType: string }>,
   ): { queued: boolean; shouldInterrupt: boolean } {
+    if (!this.queryInstance) return this.dropInputWithoutQuery();
     const shouldInterrupt =
       this._status === "running" || this._status === "compacting";
     const mustQueue = shouldInterrupt || this._status === "waiting_approval";
@@ -1171,8 +1768,67 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     }
   }
 
+  /**
+   * Change model, effort, fast mode or ultracode for subsequent responses.
+   * Values that are undefined are left unchanged. Takes effect from the next
+   * request; a running turn keeps its current model.
+   */
+  async updateSettings(next: ClaudeSessionSettings): Promise<ClaudeSessionSettings> {
+    const queryInstance = this.queryInstance;
+    if (!queryInstance) throw new Error("No active Claude session.");
+    if (isDeepSeekEnabled()) {
+      // DeepSeek supports model changes, but Claude-only account flags do not
+      // apply to this API backend (including persisted mobile preferences).
+      if (next.model !== undefined) {
+        const model = deepSeekModel(next.model)!;
+        if (model !== this._settings.model) await queryInstance.setModel(model);
+        this._settings = { model };
+      }
+      return this.settings;
+    }
+    const modelChanged =
+      next.model !== undefined && next.model !== this._settings.model;
+    if (modelChanged) {
+      await queryInstance.setModel(next.model === "default" ? undefined : next.model);
+      // The model is in effect even if a later flag update fails.
+      this._settings = { ...this._settings, model: next.model };
+    }
+    const flags: {
+      effortLevel?: ClaudeEffortLevel;
+      fastMode?: boolean;
+      ultracode?: boolean;
+    } = {};
+    if (next.effort !== undefined && (modelChanged || next.effort !== this._settings.effort)) {
+      flags.effortLevel = next.effort;
+    }
+    if (next.fastMode !== undefined && next.fastMode !== (this._settings.fastMode ?? false)) {
+      flags.fastMode = next.fastMode;
+    }
+    const ultracode = next.ultracode ?? this._settings.ultracode ?? false;
+    // An effortLevel sent without an ultracode key turns ultracode off, so
+    // keep it on explicitly whenever the model or effort changes.
+    if (
+      ultracode !== (this._settings.ultracode ?? false) ||
+      (ultracode && (modelChanged || flags.effortLevel !== undefined))
+    ) {
+      flags.ultracode = ultracode;
+    }
+    if (Object.keys(flags).length > 0) {
+      await queryInstance.applyFlagSettings(flags);
+    }
+    this._settings = {
+      ...this._settings,
+      ...(next.model !== undefined ? { model: next.model } : {}),
+      ...(next.effort !== undefined ? { effort: next.effort } : {}),
+      ...(next.fastMode !== undefined ? { fastMode: next.fastMode } : {}),
+      ...(next.ultracode !== undefined ? { ultracode: next.ultracode } : {}),
+    };
+    return this.settings;
+  }
+
   async listAvailableModels(): Promise<ClaudeModelMetadata[]> {
     if (!this.queryInstance) return [];
+    if (isDeepSeekEnabled()) return deepSeekModels();
     const models = await this.queryInstance.supportedModels();
     return models
       .map(normalizeClaudeModelMetadata)
@@ -1273,6 +1929,19 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         this._status === "running" ||
         this._status === "compacting" ||
         this._status === "waiting_approval";
+      const steered = this.pendingSteerQueue.shift();
+      if (steered) {
+        if (turnInProgress) {
+          yield steered;
+        } else {
+          // The turn ended before the SDK pulled the steer; send it as a
+          // normal prompt so it starts the next turn.
+          const { priority: _priority, ...prompt } = steered;
+          this.setStatus("running");
+          yield prompt;
+        }
+        continue;
+      }
       if (this.pendingInputQueue.length > 0 && !turnInProgress) {
         const { text, images } = this.pendingInputQueue.shift()!;
         console.log(`[sdk-process] Sending queued input${images ? ` with ${images.length} image(s)` : ""} (remaining: ${this.pendingInputQueue.length})`);
@@ -1389,62 +2058,144 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         return;
       }
 
-      // Convert SDK message to ServerMessage
-      let serverMsg = sdkMessageToServerMessage(message);
+      this.recordCompletedToolUses(message);
+      this.updateLiveActivityFromSdkMessage(message);
+      if (
+        message.type === "system" &&
+        (message as Record<string, unknown>).subtype === "background_tasks_changed"
+      ) {
+        this.setBackgroundTasks(
+          this.mergeTaskProgressIntoBackgroundTasks(
+            backgroundTasksFromSdk((message as Record<string, unknown>).tasks),
+          ),
+        );
+        continue;
+      }
+      const parentToolUseId = sdkParentToolUseId(message);
+      if (parentToolUseId !== null) {
+        // Subagent frames never drive the main turn state. Background agents
+        // keep streaming after the main turn's result; treating those frames
+        // as main activity marks an idle session as running, so new input is
+        // queued behind an interrupt that has no turn to end.
+        if (this.isForegroundSubagent(parentToolUseId)) {
+          for (const subagentMsg of sdkMessageToServerMessages(message)) {
+            this.emitMessage(subagentMsg);
+          }
+        }
+        continue;
+      }
+
+      this.flushPendingCompaction(message);
+
+      if (message.type === "user") {
+        const localCmd = extractLocalCommandParts(message);
+        if (localCmd.isRecapCommand) {
+          this.pendingRecapCommand = true;
+        }
+        if (localCmd.stdout !== undefined) {
+          const rawStdout = localCmd.stdout;
+          const looksLikeRecap = /^(?:\x1b\[[0-9;]*m)*\s*(?:session\s+)?recap:/i.test(
+            rawStdout,
+          );
+          if (this.pendingRecapCommand || looksLikeRecap) {
+            this.pendingRecapCommand = false;
+            const cleaned = stripRecapPrefix(rawStdout);
+            if (cleaned) {
+              this.emitMessage({
+                type: "session_recap",
+                content: cleaned,
+                source: "recap_command",
+                timestamp: new Date().toISOString(),
+              });
+            }
+          }
+        }
+      }
+
+      if (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected") {
+        const info = message.rate_limit_info;
+        this.usageLimitResetAt = futureResetAt(info.resetsAt) ?? futureResetAt(info.overageResetsAt);
+        this.emit("usage_limit", this.usageLimitResetAt);
+      }
+      if (message.type === "assistant" && message.error === "rate_limit") {
+        // Install the wait synchronously, before result/input_ready can drain it.
+        this.emit("usage_limit");
+        const query = this.queryInstance;
+        if (!this.usageLimitResetAt || this.usageLimitResetAt <= Date.now()) {
+          void this.readUsageLimitResetAt().then((reset) => {
+            if (reset && !this.stopped && this.queryInstance === query) this.emit("usage_limit", reset);
+          }).catch(() => { /* Unknown reset: keep the queue until usage can be read. */ });
+        }
+      }
+
+      // Convert SDK message to ServerMessages
+      const convertedMsgs = sdkMessageToServerMessages(message);
       if (message.type === "assistant" && this.pendingAssistantError === null) {
         this.pendingAssistantError = claudeAssistantErrorMessage(
           (message as Record<string, unknown>).error,
         );
       }
-      if (serverMsg?.type === "result") {
-        if (this.authClassification !== "subscription") {
-          await authResolution;
+      for (const rawServerMsg of convertedMsgs) {
+        let serverMsg: ServerMessage | null = rawServerMsg;
+        if (serverMsg.type === "context_compaction") {
+          // Held until the following summary frame so it is emitted once.
+          this.pendingCompaction = serverMsg;
+          continue;
         }
-        if (this.stopped || authGeneration !== this.authGeneration) return;
-        if (
-          this.authClassification !== "api_key" ||
-          this.authResolutionPending
-        ) {
-          const { cost: _estimatedApiCost, ...withoutCost } = serverMsg;
-          serverMsg = withoutCost as ServerMessage;
-        }
-        if (this.toolCallsSinceLastResult > 0 || this.fileEditsSinceLastResult > 0) {
-          serverMsg = {
-            ...serverMsg,
-            ...(this.toolCallsSinceLastResult > 0
-              ? { toolCalls: this.toolCallsSinceLastResult }
-              : {}),
-            ...(this.fileEditsSinceLastResult > 0
-              ? { fileEdits: this.fileEditsSinceLastResult }
-              : {}),
-          };
-        }
-        this.toolCallsSinceLastResult = 0;
-        this.fileEditsSinceLastResult = 0;
-      }
-
-      if (message.type === "result" && this.pendingAssistantError) {
-        const result = message as Record<string, unknown>;
-        const hasRealResultError =
-          serverMsg?.type === "result" &&
-          serverMsg.subtype === "error" &&
-          Array.isArray(result.errors) &&
-          result.errors.some(
-            (error) =>
-              typeof error === "string" &&
-              !isInternalClaudeResultError(error),
-          );
-        if (!hasRealResultError) {
-          this.flushPendingAssistantError();
-          if (serverMsg?.type === "result" && serverMsg.subtype === "error") {
-            serverMsg = null;
+        if (serverMsg.type === "result") {
+          if (this.authClassification !== "subscription") {
+            await authResolution;
           }
-        } else {
-          this.pendingAssistantError = null;
+          if (this.stopped || authGeneration !== this.authGeneration) return;
+          serverMsg = this.withPerTurnCost(serverMsg);
+          if (
+            this.authClassification !== "api_key" ||
+            this.authResolutionPending
+          ) {
+            const { cost: _estimatedApiCost, ...withoutCost } = serverMsg;
+            serverMsg = withoutCost as ServerMessage;
+          }
+          if (this.toolCallsSinceLastResult > 0 || this.fileEditsSinceLastResult > 0) {
+            serverMsg = {
+              ...serverMsg,
+              ...(this.toolCallsSinceLastResult > 0
+                ? { toolCalls: this.toolCallsSinceLastResult }
+                : {}),
+              ...(this.fileEditsSinceLastResult > 0
+                ? { fileEdits: this.fileEditsSinceLastResult }
+                : {}),
+            };
+          }
+          this.toolCallsSinceLastResult = 0;
+          this.fileEditsSinceLastResult = 0;
+        }
+
+        if (message.type === "result" && this.pendingAssistantError) {
+          const result = message as Record<string, unknown>;
+          const hasRealResultError =
+            serverMsg.type === "result" &&
+            serverMsg.subtype === "error" &&
+            Array.isArray(result.errors) &&
+            result.errors.some(
+              (error) =>
+                typeof error === "string" &&
+                !isInternalClaudeResultError(error),
+            );
+          if (!hasRealResultError) {
+            this.flushPendingAssistantError();
+            if (serverMsg.type === "result" && serverMsg.subtype === "error") {
+              serverMsg = null;
+            }
+          } else {
+            this.pendingAssistantError = null;
+          }
+        }
+        if (serverMsg) {
+          this.emitMessage(serverMsg);
         }
       }
-      if (serverMsg) {
-        this.emitMessage(serverMsg);
+      if (message.type === "result" && convertedMsgs.length === 0 && this.pendingAssistantError) {
+        this.flushPendingAssistantError();
       }
       // Extract session ID and model from system/init
       if (message.type === "system" && "subtype" in message && (message as Record<string, unknown>).subtype === "init") {
@@ -1457,7 +2208,10 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         if (typeof initModel === "string" && initModel) {
           this._model = initModel;
         }
-        this.setStatus("idle");
+        // The CLI emits init at the start of every turn in streaming-input
+        // mode. Only the first one ends startup; later ones arrive after a
+        // user message was sent, so the turn is already running.
+        if (this._status === "starting") this.setStatus("idle");
       }
 
       // Detect permission mode changes from SDK status messages (SSOT).
@@ -1485,6 +2239,7 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
       this.updateStatusFromMessage(message);
     }
 
+    this.flushPendingCompaction();
     await authResolution;
     if (this.stopped || authGeneration !== this.authGeneration) return;
 
@@ -1498,11 +2253,22 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     this.authResolutionPending = false;
     this.authResolution = Promise.resolve();
     this.queryInstance = null;
+    // Nothing of the finished query can be answered or delivered any more.
+    // A request left behind is never settled, and a leftover resolver would
+    // feed the next start()'s first input to this dead stream.
+    this.denyAllPendingPermissions("Session ended");
+    this.pendingInputQueue = [];
+    this.pendingSteerQueue = [];
+    this.userMessageResolve = null;
 
     // Emit session_end before exit so listeners can re-persist metadata
     // (e.g. customTitle) that the CLI may have overwritten during shutdown.
     this.emitSessionEnd();
 
+    // The CLI's background tasks end with its process.
+    this.taskProgressById.clear();
+    this.resetLiveActivity(true);
+    this.setBackgroundTasks([]);
     this.setStatus("idle");
     this.emit("exit", 0);
   }
@@ -1550,6 +2316,13 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     input: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<PermissionResult> {
+    // Already cancelled: answer without announcing a request nobody can act on.
+    if (signal.aborted) {
+      return Promise.resolve({
+        behavior: "deny",
+        message: "Permission request aborted",
+      });
+    }
     return new Promise<PermissionResult>((resolve) => {
       const pending: PendingPermission = {
         resolve,
@@ -1572,20 +2345,32 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         this.emitMessage(event);
       }
 
-      // Handle abort (timeout)
-      if (signal.aborted) {
-        this.pendingPermissions.delete(toolUseId);
-        resolve({ behavior: "deny", message: "Permission request aborted" });
-        return;
-      }
 
+      // The SDK withdrew the request. Settle it the same way as a user
+      // decision so the status and the client's card follow.
       signal.addEventListener("abort", () => {
-        if (this.pendingPermissions.has(toolUseId)) {
-          this.pendingPermissions.delete(toolUseId);
-          resolve({ behavior: "deny", message: "Permission request timed out" });
-        }
+        this.resolvePendingPermission(toolUseId, pending, {
+          behavior: "deny",
+          message: "Permission request timed out",
+        });
       }, { once: true });
     });
+  }
+
+  /**
+   * Settle every outstanding canUseTool promise with a deny and forget it.
+   * The SDK awaits these promises without racing an abort, so dropping them
+   * would leak the request. Emits no messages or status changes: result,
+   * stop and restart move the session to idle or starting, which clears the
+   * requests on clients, and interrupt() reports them itself.
+   */
+  private denyAllPendingPermissions(message: string): void {
+    if (this.pendingPermissions.size === 0) return;
+    const pending = [...this.pendingPermissions.values()];
+    this.pendingPermissions.clear();
+    for (const entry of pending) {
+      entry.resolve({ behavior: "deny", message });
+    }
   }
 
   private resolvePendingPermission(
@@ -1614,11 +2399,411 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     }
   }
 
+  /**
+   * total_cost_usd is a running total for the query() call, while clients
+   * show and sum cost per result. Report the spend since the previous result;
+   * a smaller total means the CLI reset it (e.g. /clear).
+   */
+  private withPerTurnCost<T extends Extract<ServerMessage, { type: "result" }>>(
+    msg: T,
+  ): T {
+    if (typeof msg.cost !== "number") return msg;
+    const cumulative = msg.cost;
+    if (!Number.isFinite(cumulative) || cumulative <= 0) return msg;
+    const previous = this.lastCumulativeCostUsd;
+    this.lastCumulativeCostUsd = cumulative;
+    const perTurn =
+      previous !== null && cumulative >= previous
+        ? cumulative - previous
+        : cumulative;
+    return { ...msg, cost: Math.round(perTurn * 1e6) / 1e6 };
+  }
+
+  private mergeTaskProgressIntoBackgroundTasks(
+    tasks: BackgroundTaskInfo[],
+  ): BackgroundTaskInfo[] {
+    if (tasks.length === 0) return tasks;
+    const activeIds = new Set(tasks.map((t) => t.taskId));
+    for (const key of this.taskProgressById.keys()) {
+      if (!activeIds.has(key)) this.taskProgressById.delete(key);
+    }
+    return tasks.map((task) => {
+      const progress = this.taskProgressById.get(task.taskId);
+      if (!progress) return task;
+      return {
+        ...task,
+        ...(progress.summary ? { summary: progress.summary } : {}),
+        ...(progress.lastToolName ? { lastToolName: progress.lastToolName } : {}),
+      };
+    });
+  }
+
+  private resetLiveActivity(emitClear: boolean): void {
+    this.taskSummaryDetail = null;
+    this.streamingToolBlock = null;
+    this.activeToolProgress = null;
+    this.foregroundTaskSummary = null;
+    this.thinkingTokensEstimate = null;
+    this.isRequestingModel = false;
+    if (emitClear) {
+      this.publishLiveActivity();
+    } else {
+      this.lastEmittedActivityJson = "null";
+    }
+  }
+
+  private buildLiveActivityState(): AgentActivityState | null {
+    if (this.streamingToolBlock) {
+      const hint = extractStreamingToolHint(
+        this.streamingToolBlock.inputJsonBuffer,
+      );
+      return {
+        toolName: this.streamingToolBlock.name,
+        toolUseId: this.streamingToolBlock.id,
+        preparingTool: true,
+        ...(hint ? { toolHint: hint } : {}),
+        ...(this.taskSummaryDetail ? { summary: this.taskSummaryDetail } : {}),
+      };
+    }
+    if (this.foregroundTaskSummary) {
+      const text =
+        this.foregroundTaskSummary.summary ??
+        this.foregroundTaskSummary.description;
+      if (text || this.foregroundTaskSummary.lastToolName) {
+        return {
+          ...(text ? { summary: text } : {}),
+          ...(this.foregroundTaskSummary.lastToolName
+            ? { toolName: this.foregroundTaskSummary.lastToolName }
+            : {}),
+          ...(this.activeToolProgress?.elapsedSeconds
+            ? { elapsedSeconds: this.activeToolProgress.elapsedSeconds }
+            : {}),
+        };
+      }
+    }
+    if (this.activeToolProgress) {
+      return {
+        toolName: this.activeToolProgress.toolName,
+        toolUseId: this.activeToolProgress.toolUseId,
+        ...(this.activeToolProgress.elapsedSeconds >= 1
+          ? { elapsedSeconds: this.activeToolProgress.elapsedSeconds }
+          : {}),
+        ...(this.taskSummaryDetail ? { summary: this.taskSummaryDetail } : {}),
+      };
+    }
+    if (
+      this.thinkingTokensEstimate !== null &&
+      this.thinkingTokensEstimate > 0
+    ) {
+      return {
+        thinkingTokens: this.thinkingTokensEstimate,
+        ...(this.taskSummaryDetail ? { summary: this.taskSummaryDetail } : {}),
+      };
+    }
+    if (this.taskSummaryDetail) {
+      return { summary: this.taskSummaryDetail };
+    }
+    if (this.isRequestingModel) {
+      return { phase: "requesting" };
+    }
+    return null;
+  }
+
+  private publishLiveActivity(): void {
+    const activity = this.buildLiveActivityState();
+    const serialized = JSON.stringify(activity);
+    if (serialized === this.lastEmittedActivityJson) return;
+    this.lastEmittedActivityJson = serialized;
+    this.emitMessage({ type: "agent_activity", activity });
+  }
+
+  private updateLiveActivityFromSdkMessage(msg: SDKMessage): void {
+    const parentId = sdkParentToolUseId(msg);
+    if (parentId !== null && !this.isForegroundSubagent(parentId)) {
+      return;
+    }
+
+    switch (msg.type) {
+      case "system": {
+        const sys = msg as Record<string, unknown>;
+        if (sys.subtype === "task_summary") {
+          const detail =
+            typeof sys.detail === "string" && sys.detail.trim()
+              ? sys.detail.trim()
+              : null;
+          this.taskSummaryDetail = detail;
+          this.publishLiveActivity();
+          return;
+        }
+        if (sys.subtype === "thinking_tokens") {
+          const estimated = toFiniteNumber(sys.estimated_tokens);
+          if (estimated !== undefined && estimated > 0) {
+            this.isRequestingModel = false;
+            // Quantize to 50-token steps to keep live frames compact.
+            this.thinkingTokensEstimate = Math.max(
+              50,
+              Math.round(estimated / 50) * 50,
+            );
+            this.publishLiveActivity();
+          }
+          return;
+        }
+        if (sys.subtype === "status") {
+          if (sys.status === "requesting") {
+            this.isRequestingModel = true;
+            this.publishLiveActivity();
+          } else if (sys.status === "compacting" || sys.status === null) {
+            this.isRequestingModel = false;
+            this.publishLiveActivity();
+          }
+          return;
+        }
+        if (sys.subtype === "task_progress") {
+          const taskId =
+            typeof sys.task_id === "string" ? sys.task_id : undefined;
+          const toolUseId =
+            typeof sys.tool_use_id === "string" ? sys.tool_use_id : undefined;
+          const summary =
+            typeof sys.summary === "string" && sys.summary.trim()
+              ? sys.summary.trim()
+              : undefined;
+          const description =
+            typeof sys.description === "string" && sys.description.trim()
+              ? sys.description.trim()
+              : undefined;
+          const lastToolName =
+            typeof sys.last_tool_name === "string" && sys.last_tool_name.trim()
+              ? sys.last_tool_name.trim()
+              : undefined;
+          if (taskId) {
+            this.taskProgressById.set(taskId, { summary, lastToolName });
+            if (this._backgroundTasks.some((t) => t.taskId === taskId)) {
+              this.setBackgroundTasks(
+                this.mergeTaskProgressIntoBackgroundTasks(
+                  this._backgroundTasks,
+                ),
+              );
+            }
+          }
+          const isBackgroundTask =
+            taskId !== undefined &&
+            this._backgroundTasks.some((t) => t.taskId === taskId);
+          if (
+            !isBackgroundTask &&
+            (!toolUseId || !this.completedToolUseIds.has(toolUseId))
+          ) {
+            this.foregroundTaskSummary = {
+              toolUseId,
+              summary,
+              description,
+              lastToolName,
+            };
+            this.publishLiveActivity();
+          }
+          return;
+        }
+        if (sys.subtype === "task_notification") {
+          const taskId =
+            typeof sys.task_id === "string" ? sys.task_id : undefined;
+          const toolUseId =
+            typeof sys.tool_use_id === "string" ? sys.tool_use_id : undefined;
+          if (taskId) this.taskProgressById.delete(taskId);
+          if (
+            this.foregroundTaskSummary &&
+            toolUseId &&
+            this.foregroundTaskSummary.toolUseId === toolUseId
+          ) {
+            this.foregroundTaskSummary = null;
+            this.publishLiveActivity();
+          }
+          return;
+        }
+        return;
+      }
+
+      case "tool_progress": {
+        const tp = msg as Record<string, unknown>;
+        const toolUseId =
+          typeof tp.tool_use_id === "string" ? tp.tool_use_id : "";
+        const toolName =
+          typeof tp.tool_name === "string" ? tp.tool_name : "";
+        const elapsed = toFiniteNumber(tp.elapsed_time_seconds) ?? 0;
+        if (toolUseId && toolName && !this.completedToolUseIds.has(toolUseId)) {
+          const parentTool =
+            typeof tp.parent_tool_use_id === "string" && tp.parent_tool_use_id
+              ? tp.parent_tool_use_id
+              : null;
+          if (parentTool && !this.isForegroundSubagent(parentTool)) {
+            return;
+          }
+          this.isRequestingModel = false;
+          this.streamingToolBlock = null;
+          this.thinkingTokensEstimate = null;
+          this.activeToolProgress = {
+            toolUseId,
+            toolName,
+            elapsedSeconds: Math.max(0, Math.floor(elapsed)),
+          };
+          this.publishLiveActivity();
+        }
+        return;
+      }
+
+      case "stream_event": {
+        // Subagent stream events should not overwrite main-thread streaming tool state
+        // unless no foreground task summary is active.
+        if (parentId !== null) return;
+        const stream = msg as unknown as { event?: Record<string, unknown> };
+        const event = stream.event;
+        if (!event || typeof event !== "object") return;
+        this.isRequestingModel = false;
+        if (event.type === "content_block_start") {
+          const block = event.content_block as
+            | Record<string, unknown>
+            | undefined;
+          const blockType = typeof block?.type === "string" ? block.type : "";
+          if (blockType === "tool_use" || blockType === "server_tool_use") {
+            const id = typeof block?.id === "string" ? block.id : "";
+            const rawName = typeof block?.name === "string" ? block.name : "";
+            const name =
+              blockType === "server_tool_use" && rawName === "web_search"
+                ? "WebSearch"
+                : rawName;
+            if (name) {
+              this.thinkingTokensEstimate = null;
+              this.streamingToolBlock = { id, name, inputJsonBuffer: "" };
+              this.publishLiveActivity();
+            }
+          } else if (blockType === "text" || blockType === "thinking") {
+            if (blockType === "text") {
+              this.thinkingTokensEstimate = null;
+              this.publishLiveActivity();
+            }
+          }
+          return;
+        }
+        if (event.type === "content_block_delta") {
+          const delta = event.delta as Record<string, unknown> | undefined;
+          if (!delta) return;
+          if (delta.type === "thinking_delta" && delta.thinking) {
+            if (this.thinkingTokensEstimate !== null) {
+              this.thinkingTokensEstimate = null;
+              this.publishLiveActivity();
+            }
+            return;
+          }
+          if (delta.type === "text_delta" && delta.text) {
+            if (this.thinkingTokensEstimate !== null) {
+              this.thinkingTokensEstimate = null;
+              this.publishLiveActivity();
+            }
+            return;
+          }
+          if (
+            delta.type === "input_json_delta" &&
+            typeof delta.partial_json === "string" &&
+            this.streamingToolBlock &&
+            this.streamingToolBlock.inputJsonBuffer.length < 1024
+          ) {
+            this.streamingToolBlock.inputJsonBuffer += delta.partial_json.slice(
+              0,
+              1024 - this.streamingToolBlock.inputJsonBuffer.length,
+            );
+            this.publishLiveActivity();
+          }
+          return;
+        }
+        if (event.type === "content_block_stop") {
+          if (this.streamingToolBlock) {
+            this.streamingToolBlock = null;
+            this.publishLiveActivity();
+          }
+        }
+        return;
+      }
+
+      case "assistant": {
+        this.isRequestingModel = false;
+        this.thinkingTokensEstimate = null;
+        if (parentId === null && this.streamingToolBlock) {
+          this.streamingToolBlock = null;
+        }
+        this.publishLiveActivity();
+        return;
+      }
+
+      case "user": {
+        if (
+          this.activeToolProgress &&
+          this.completedToolUseIds.has(this.activeToolProgress.toolUseId)
+        ) {
+          this.activeToolProgress = null;
+        }
+        if (
+          this.foregroundTaskSummary?.toolUseId &&
+          this.completedToolUseIds.has(this.foregroundTaskSummary.toolUseId)
+        ) {
+          this.foregroundTaskSummary = null;
+        }
+        this.publishLiveActivity();
+        return;
+      }
+
+      case "result": {
+        this.resetLiveActivity(true);
+        return;
+      }
+
+      default:
+        return;
+    }
+  }
+
+  private setBackgroundTasks(tasks: BackgroundTaskInfo[]): void {
+    if (JSON.stringify(tasks) === JSON.stringify(this._backgroundTasks)) return;
+    this._backgroundTasks = tasks;
+    this.emitMessage({ type: "background_tasks", tasks });
+  }
+
+  private recordCompletedToolUses(msg: SDKMessage): void {
+    if (msg.type !== "user") return;
+    const content = (msg as { message?: { content?: unknown } }).message?.content;
+    if (!Array.isArray(content)) return;
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      const candidate = block as Record<string, unknown>;
+      if (
+        candidate.type === "tool_result" &&
+        typeof candidate.tool_use_id === "string"
+      ) {
+        this.completedToolUseIds.add(candidate.tool_use_id);
+      }
+    }
+  }
+
+  /**
+   * A subagent is foreground while the main turn is active and its Agent/Task
+   * call has not returned yet. Backgrounded agents return a placeholder
+   * tool_result immediately and report completion via task_notification.
+   */
+  private isForegroundSubagent(parentToolUseId: string): boolean {
+    if (this.completedToolUseIds.has(parentToolUseId)) return false;
+    return (
+      this._status === "running" ||
+      this._status === "waiting_approval" ||
+      this._status === "compacting"
+    );
+  }
+
+
   private updateStatusFromMessage(msg: SDKMessage): void {
     switch (msg.type) {
       case "system": {
         const system = msg as Record<string, unknown>;
-        if (system.subtype === "status") {
+        // Like assistant and user frames, a status frame must not take the
+        // session out of waiting_approval: clients drop a request they are
+        // not told is still waiting.
+        if (system.subtype === "status" && this.pendingPermissions.size === 0) {
           if (system.status === "compacting") {
             this.setStatus("compacting");
           } else if (system.status === "requesting") {
@@ -1635,14 +2820,18 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
         }
         break;
       case "user":
+        if (isClaudeLocalCommandFrame(msg)) break;
         if (this.pendingPermissions.size === 0) {
           this.setStatus("running");
         }
         break;
       case "result":
-        this.pendingPermissions.clear();
+        this.denyAllPendingPermissions("Turn ended before a response");
         this.setStatus("idle");
         this.deliverQueuedInputIfWaiting();
+        if (!this.stopped && this.queryInstance && !this.isTurnActive) {
+          this.emit("input_ready");
+        }
         break;
     }
   }
@@ -1688,6 +2877,9 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     text: string,
     images?: Array<{ base64: string; mimeType: string }>,
   ): void {
+    if (/^\/recap(?:\s|$)/i.test(text.trim())) {
+      this.pendingRecapCommand = true;
+    }
     this.setStatus("running");
     resolve(this.buildUserMessage(text, images));
   }
@@ -1720,6 +2912,19 @@ export class SdkProcess extends EventEmitter<SdkProcessEvents> {
     if (this.sessionEndEmitted) return;
     this.sessionEndEmitted = true;
     this.emit("session_end");
+  }
+
+  /**
+   * Emits a held compaction boundary. Claude follows `compact_boundary` with
+   * a synthetic user frame whose string content is the summary prompt; that
+   * frame supplies [ContextCompactionMessage.summary].
+   */
+  private flushPendingCompaction(next?: SDKMessage): void {
+    const pending = this.pendingCompaction;
+    if (!pending) return;
+    this.pendingCompaction = null;
+    const summary = next ? claudeCompactSummaryFromSdkMessage(next) : undefined;
+    this.emitMessage(summary ? { ...pending, summary } : pending);
   }
 
   private emitMessage(msg: ServerMessage): void {

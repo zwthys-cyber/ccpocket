@@ -29,6 +29,25 @@ class GitToolPaneData extends WorkspaceToolPaneData {
   String get title => 'Git';
 }
 
+/// Issues and pull requests of a project. What is picked in the pane belongs
+/// to the chat of [sessionId] that opened it.
+class GitHubToolPaneData extends WorkspaceToolPaneData {
+  final String projectPath;
+  @override
+  final String sessionId;
+
+  const GitHubToolPaneData({
+    required this.projectPath,
+    required this.sessionId,
+  });
+
+  @override
+  String get id => 'github:$projectPath:$sessionId';
+
+  @override
+  String get title => 'Issues / PRs';
+}
+
 class ExploreToolPaneData extends WorkspaceToolPaneData {
   @override
   final String sessionId;
@@ -63,6 +82,24 @@ class GalleryToolPaneData extends WorkspaceToolPaneData {
 
   @override
   String get title => 'Gallery';
+}
+
+class WorkspaceTerminalPaneData {
+  final String? projectPath;
+  final String? sessionId;
+
+  const WorkspaceTerminalPaneData({this.projectPath, this.sessionId});
+
+  String get id => 'terminal:${projectPath ?? ''}:${sessionId ?? ''}';
+
+  @override
+  bool operator ==(Object other) =>
+      other is WorkspaceTerminalPaneData &&
+      other.projectPath == projectPath &&
+      other.sessionId == sessionId;
+
+  @override
+  int get hashCode => Object.hash(projectPath, sessionId);
 }
 
 class WorkspaceSessionSelection {

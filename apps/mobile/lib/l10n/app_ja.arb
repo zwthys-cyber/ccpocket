@@ -5,23 +5,20 @@
   "notifyGoalBudgetLimited": "トークン予算に達したため停止しました",
   "notifyGoalUsageLimited": "利用上限に達したため停止しました",
   "@@locale": "ja",
-
-  "appTitle": "CC Pocket",
-
-  "projects": "プロジェクト",
+  "appTitle": "Sozoro",
+  "projects": "マルチプロジェクト",
   "manageProjects": "管理",
-  "createProject": "プロジェクトを作成",
-  "editProject": "プロジェクトを編集",
-  "projectName": "プロジェクト名",
+  "createProject": "マルチプロジェクトを作成",
+  "editProject": "マルチプロジェクトを編集",
+  "projectName": "マルチプロジェクト名",
   "sourceFolders": "ソースフォルダ",
   "primary": "プライマリ",
   "makePrimary": "プライマリにする",
   "removeFolder": "フォルダを削除",
   "addFolder": "フォルダを追加",
-  "removeWorkspaceProject": "プロジェクトを削除",
-  "noProjectsYet": "プロジェクトはまだありません",
+  "removeWorkspaceProject": "マルチプロジェクトを削除",
+  "noProjectsYet": "マルチプロジェクトはまだありません",
   "unavailable": "利用できません",
-
   "cancel": "キャンセル",
   "save": "保存",
   "delete": "削除",
@@ -30,6 +27,7 @@
   "removeProjectConfirm": "「{name}」を最近のプロジェクトから削除しますか？",
   "rename": "名前を変更",
   "renameSession": "セッション名を変更",
+  "unnamedSession": "名前なし",
   "pin": "セッションをピン留め",
   "unpin": "セッションのピン留めを解除",
   "pinProject": "プロジェクトをピン留め",
@@ -38,16 +36,35 @@
   "clearName": "名前をクリア",
   "connect": "接続",
   "protocolIncompatibleTitle": "App と Bridge のバージョンに互換性がありません",
-  "protocolUpdateAppBody": "CC Pocket をインストール元から更新してから、もう一度接続してください。",
+  "protocolUpdateAppBody": "Sozoro をインストール元から更新してから、もう一度接続してください。",
+  "bridgeAuthRequiredTitle": "接続に API キーが必要です",
+  "bridgeAuthRequiredBody": "{host} に接続するには API キーが必要です。接続先の Mac / PC で次のコマンドを実行し、表示された QR コードを読み取るか、API キーを入力してください。",
+  "@bridgeAuthRequiredBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "machineApiKeyRequired": "API キーが必要です。QR コードを読み直してください",
+  "bridgeAuthEnterApiKey": "API キーを入力",
   "protocolUpdateBridgeBody": "Bridge を互換性のあるリリースへ更新してから、もう一度接続してください。",
-  "protocolUpdateBothBody": "プロトコル情報が不正または不足しています。CC Pocket と Bridge の両方を更新してから再接続してください。",
+  "protocolUpdateBothBody": "プロトコル情報が不正または不足しています。Sozoro と Bridge の両方を更新してから再接続してください。",
   "protocolRangeDetails": "App プロトコル {appMin}–{appMax}、Bridge プロトコル {bridgeMin}–{bridgeMax}",
   "@protocolRangeDetails": {
     "placeholders": {
-      "appMin": { "type": "int" },
-      "appMax": { "type": "int" },
-      "bridgeMin": { "type": "int" },
-      "bridgeMax": { "type": "int" }
+      "appMin": {
+        "type": "int"
+      },
+      "appMax": {
+        "type": "int"
+      },
+      "bridgeMin": {
+        "type": "int"
+      },
+      "bridgeMax": {
+        "type": "int"
+      }
     }
   },
   "toolSuggestionTitle": "Codex に {toolName} を追加しますか？",
@@ -104,7 +121,7 @@
   "fileTransferPreparing": "ダウンロードを準備中…",
   "fileTransferDownloading": "ダウンロード中…",
   "fileTransferOpeningShareSheet": "共有シートを開いています…",
-  "fileTransferErrorNotAllowed": "このファイルは現在のプロジェクト外にあるか、アクセスが許可されていません。",
+  "fileTransferErrorNotAllowed": "このファイルは許可されたフォルダ外にあるか、アクセスが許可されていません。",
   "fileTransferErrorNotFound": "ファイルが見つかりません。",
   "fileTransferErrorNotFile": "通常のファイルのみダウンロードできます。",
   "fileTransferErrorTooLarge": "Bridge のダウンロード上限を超えています。",
@@ -129,7 +146,9 @@
   "galleryWithCount": "ギャラリー ({count})",
   "@galleryWithCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "disconnect": "切断",
@@ -142,46 +161,47 @@
   "all": "すべて",
   "none": "なし",
   "dismissKeyboard": "キーボードを閉じる",
-
   "serverUnreachable": "サーバーに接続できません",
-  "serverUnreachableBody": "Bridge サーバーに到達できません:",
+  "serverUnreachableBody": "Mac / PC に到達できません:",
   "setupSteps": "セットアップ手順:",
-  "setupStep1Title": "Bridge Server を起動",
+  "setupStep1Title": "Mac / PC で Bridge を起動",
   "setupStep1Command": "npx --yes @ccpocket/bridge@latest",
   "setupStep2Title": "常時起動したい場合はサービス登録",
   "setupStep2Command": "npx --yes @ccpocket/bridge@1 setup",
   "setupNetworkHint": "両方のデバイスが同じネットワーク上にあることを確認してください（または Tailscale を使用）。",
   "connectAnyway": "接続を続行",
-
   "stopSession": "セッションを停止",
   "stopSessionConfirm": "このセッションを停止しますか？ Claude プロセスが終了します。",
-
   "startNewWithSameSettings": "同じ設定で新規開始",
   "copyResumeCommand": "再開コマンドをコピー",
   "copyResumeCommandSubtitle": "mac / Linuxに引き継ぎ",
   "resumeCommandCopied": "再開コマンドをコピーしました",
   "editSettingsThenStart": "設定を変更して開始",
-
   "serverRequiresApiKey": "このサーバーには API キーが必要です",
   "bridgeServerUpdated": "Bridge Server を更新しました",
-  "bridgeUpdateStarted": "Bridge を更新しています。接続を閉じてマシン一覧に戻ります。",
-  "bridgeUpdateReconnectHint": "Bridge Server を更新しました。マシン一覧から再接続してください。",
+  "bridgeUpdateStarted": "Bridge を更新しています。接続を閉じて Mac / PC の一覧に戻ります。",
+  "bridgeUpdateReconnectHint": "Bridge を更新しました。Mac / PC の一覧から再接続してください。",
   "failedToUpdateServer": "サーバーの更新に失敗しました",
   "bridgeServerStarted": "Bridge Server を起動しました",
   "failedToStartServer": "サーバーの起動に失敗しました",
   "bridgeServerStopped": "Bridge Server を停止しました",
   "failedToStopServer": "サーバーの停止に失敗しました",
-
   "sshPassword": "SSH パスワード",
   "sshPasswordPrompt": "{machineName} の SSH パスワードを入力",
   "@sshPasswordPrompt": {
     "placeholders": {
-      "machineName": { "type": "String" }
+      "machineName": {
+        "type": "String"
+      }
     }
   },
   "password": "パスワード",
-  "machineEditAddTitle": "マシンを追加",
-  "machineEditEditTitle": "マシンを編集",
+  "machineDeviceKindLabel": "アイコン",
+  "machineDeviceKindLaptop": "ノート",
+  "machineDeviceKindDesktop": "デスクトップ",
+  "machineDeviceKindServer": "サーバー",
+  "machineEditAddTitle": "Mac / PC を追加",
+  "machineEditEditTitle": "Mac / PC を編集",
   "machineEditDismissKeyboardTooltip": "キーボードを閉じる",
   "machineEditBasicInfo": "基本情報",
   "machineEditName": "名前",
@@ -202,10 +222,10 @@
   "machineEditConnectionModeSecureOnlySubtitle": "TLS接続を必須にし、WSへ自動的に切り替えません",
   "machineEditConnectionModeStandardOnly": "標準（WS）",
   "machineEditConnectionModeStandardOnlySubtitle": "ローカルネットワークまたはTailscaleなどのVPN内で使用してください",
-  "machineErrorBridgeNotFound": "Bridgeが見つかりません。起動状態と同じネットワークまたはVPNへの接続を確認してください",
+  "machineErrorBridgeNotFound": "Mac / PC が見つかりません。Bridge が起動しているか、同じネットワークまたは VPN に接続しているか確認してください",
   "machineErrorSecureConnectionUnavailable": "セキュア接続を確立できません。TLSの設定を確認するか、意図する場合のみ「標準（WS）」を選択してください",
   "machineAutomaticWsApiKeyWarningTitle": "標準接続（WS）が見つかりました",
-  "machineAutomaticWsApiKeyWarningBody": "このBridgeは暗号化されていないWSで見つかりました。APIキーは通信の暗号化なしで送信されます。信頼できるローカルネットワークまたはVPN内の場合のみ続けてください。",
+  "machineAutomaticWsApiKeyWarningBody": "この接続先は暗号化されていない WS で見つかりました。API キーは通信の暗号化なしで送信されます。信頼できるローカルネットワークまたは VPN 内の場合のみ続けてください。",
   "machineAutomaticWsApiKeyWarningConnect": "WSで接続",
   "machineEditSshConfiguration": "SSH 設定",
   "machineEditEnableSshRemoteStartup": "SSH リモート起動を有効にする",
@@ -238,16 +258,16 @@
   "machineEditConnectionSuccessful": "接続に成功しました",
   "machineEditFillSshCredentials": "SSH 認証情報を入力してください",
   "machineEditAddAndConnect": "追加して接続",
-
-  "deleteMachine": "マシンを削除",
+  "deleteMachine": "Mac / PC を削除",
   "deleteMachineConfirm": "\"{displayName}\" を削除しますか？保存された認証情報もすべて削除されます。",
   "@deleteMachineConfirm": {
     "placeholders": {
-      "displayName": { "type": "String" }
+      "displayName": {
+        "type": "String"
+      }
     }
   },
-
-  "connectToBridgeServer": "Bridge Server に接続",
+  "connectToBridgeServer": "Mac や PC に接続",
   "orConnectManually": "または手動で接続",
   "serverUrl": "サーバー URL",
   "serverUrlHint": "ws://<host-ip>:8765",
@@ -259,7 +279,7 @@
   "hideSessions": "左ペインを隠す",
   "workspaceLandingSelectSessionMessage": "左ペインでセッションを選択してください。",
   "workspaceLandingCreateSessionMessage": "左ペインの New からセッションを作成してください。",
-  "workspaceLandingDisconnectedMessage": "Bridge に接続されていません。左ペインから接続するか、セットアップガイドを開いてマシンを設定してください。",
+  "workspaceLandingDisconnectedMessage": "Mac / PC に接続されていません。左ペインから接続するか、セットアップガイドを開いて設定してください。",
   "running": "実行中",
   "recentSessions": "最近のセッション",
   "search": "検索",
@@ -270,33 +290,37 @@
   "allAiTools": "すべての AI ツール",
   "allProjects": "すべてのプロジェクト",
   "named": "名前付き",
-  "machines": "マシン",
+  "machines": "Mac / PC",
   "refreshStatus": "状態を更新",
   "add": "追加",
-  "noSavedMachinesDescription": "保存済みのマシンはありません。\n追加すると、すばやく接続したり Bridge Server をリモート起動したりできます。",
-
+  "noSavedMachinesDescription": "保存済みの Mac / PC はありません。\n追加すると、すばやく接続したり Bridge をリモート起動したりできます。",
   "readyToStart": "準備完了",
   "readyToStartDescription": "+ ボタンを押してセッションを作成し、Claude でコーディングを始めましょう。",
   "newSession": "新規セッション",
-
   "neverConnected": "未接続",
   "justNow": "たった今",
   "minutesAgo": "{minutes}分前",
   "@minutesAgo": {
     "placeholders": {
-      "minutes": { "type": "int" }
+      "minutes": {
+        "type": "int"
+      }
     }
   },
   "hoursAgo": "{hours}時間前",
   "@hoursAgo": {
     "placeholders": {
-      "hours": { "type": "int" }
+      "hours": {
+        "type": "int"
+      }
     }
   },
   "daysAgo": "{days}日前",
   "@daysAgo": {
     "placeholders": {
-      "days": { "type": "int" }
+      "days": {
+        "type": "int"
+      }
     }
   },
   "unfavorite": "お気に入り解除",
@@ -309,46 +333,93 @@
   "bridgeVersionCurrentExpected": "現在 v{current}、推奨 v{expected}以上",
   "@bridgeVersionCurrentExpected": {
     "placeholders": {
-      "current": { "type": "String" },
-      "expected": { "type": "String" }
+      "current": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
     }
   },
   "bridgeVersionCurrentLatest": "現在 v{current}、最新版 v{latest}",
   "@bridgeVersionCurrentLatest": {
     "placeholders": {
-      "current": { "type": "String" },
-      "latest": { "type": "String" }
+      "current": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
     }
   },
   "bridgeLatestVersionChecking": "Bridge の最新版を確認中...",
   "bridgeLatestVersionUnavailable": "Bridge の最新版を確認できません",
   "bridgeLatestVersionRetry": "最新版の確認を再試行",
   "bridgeUpdateSetupTitle": "Bridge 更新の準備",
-  "bridgeUpdateSetupDescription": "このマシンで Bridge の更新機能を使うには、SSH 接続と Bridge の自動起動セットアップが必要です。",
+  "bridgeUpdateSetupDescription": "この Mac / PC で Bridge の更新機能を使うには、SSH 接続と Bridge の自動起動セットアップが必要です。",
   "bridgeUpdateSetupEnableSsh": "Bridge 接続設定で SSH を有効にします。",
-  "bridgeUpdateSetupRunCommand": "接続先マシンでセットアップコマンドを実行しておきます。",
+  "bridgeUpdateSetupRunCommand": "接続先の Mac / PC でセットアップコマンドを実行しておきます。",
   "bridgeUpdateSetupCommand": "npx @ccpocket/bridge@1 setup",
+  "bridgeUpdateFromDesktopApp": "Mac の Sozoro から再起動すると更新されます",
+  "bridgeUpdateRestartHere": "「このMacのBridge」から再起動すると更新されます",
+  "bridgeUpdateVersionRestartHint": "v{current} → v{target}（再起動で更新）",
+  "@bridgeUpdateVersionRestartHint": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "bridgeUpdateVersionManualRestartHint": "v{current} → v{target}（手動で再起動すると更新されます）",
+  "@bridgeUpdateVersionManualRestartHint": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "bridgeUpdateShortRestartHint": "v{version} あり・再起動で更新",
+  "@bridgeUpdateShortRestartHint": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "bridgeUpdateDesktopTitle": "デスクトップ版から更新",
+  "bridgeUpdateDesktopDescription": "この Bridge は Mac の Sozoro が起動しています。そちらで再起動すると最新版になります。",
+  "bridgeUpdateDesktopStepOpen": "Bridge が動いている Mac で Sozoro を開きます。",
+  "bridgeUpdateDesktopStepRestart": "設定の「このMacのBridge」を開き、「再起動」を押します。",
+  "bridgeUpdateDesktopNoSetup": "この Bridge ではセットアップコマンドを実行しないでください。同じポートで Bridge がもう1つ起動します。",
+  "bridgeUpdateSetupDesktopNote": "Mac の Sozoro（デスクトップ版）で Bridge を起動している場合、この準備は不要です。セットアップコマンドは実行せず、Mac のアプリの「このMacのBridge」から再起動すると更新されます。",
   "stopServer": "サーバーを停止",
   "update": "更新",
   "download": "ダウンロード",
   "appUpdateAvailable": "v{version} が利用可能です",
   "@appUpdateAvailable": {
     "placeholders": {
-      "version": { "type": "String" }
+      "version": {
+        "type": "String"
+      }
     }
   },
   "macosNativeAppBannerTitle": "macOS ネイティブ版をおすすめします",
-  "macosNativeAppBannerSubtitle": "Mac では、macOS に最適化された CC Pocket ネイティブ版を GitHub Releases からインストールできます。",
+  "macosNativeAppBannerSubtitle": "Mac では、macOS に最適化された Sozoro ネイティブ版を sozoro.k9i.app/mac からダウンロードできます。",
   "openGitHubReleases": "GitHub Releases を開く",
   "macosNativeAppSettingsTitle": "macOS ネイティブ版",
   "macosNativeAppSettingsSubtitle": "macOS に最適化されているため、Mac ではネイティブ版がおすすめです。",
-  "supportBannerTitle": "CC Pocketが役に立っていたら",
+  "supportBannerTitle": "Sozoroが役に立っていたら",
   "supportBannerSubtitle": "サポートで継続開発を後押しできます",
   "supportBannerAction": "サポートを見る",
   "offline": "オフライン",
   "unreachable": "接続不可",
   "checking": "確認中...",
-
   "recentProjects": "最近のプロジェクト",
   "orEnterPath": "またはパスを入力",
   "projectPath": "プロジェクトパス",
@@ -376,29 +447,32 @@
   "reasoning": "Reasoning",
   "webSearch": "Web Search",
   "networkAccess": "ネットワークアクセス",
-  "additionalWritableRootsTitle": "追加で利用できるディレクトリ",
+  "additionalWritableRootsTitle": "追加で利用できるフォルダ",
   "additionalWritableRootsDescription": "このセッションでは、Codex の config.toml の writable_roots に加えて有効になります。",
   "additionalWritableRootsTooltip": "選択中のプロジェクトに加えて、別プロジェクトのファイルも読み書きしたいときに使います。",
   "additionalWritableRootsSuggestions": "最近のプロジェクト",
-  "addDirectory": "ディレクトリを追加",
-  "directoryPath": "ディレクトリパス",
-  "directoryPathOutsideAllowedRoots": "ディレクトリパスが許可されたルートの外側です",
-  "browseDirectory": "ディレクトリを参照",
-  "selectDirectory": "ディレクトリを選択",
-  "noSubdirectories": "サブディレクトリはありません",
-  "directoryBrowserRoots": "許可されたディレクトリ",
+  "addDirectory": "フォルダを追加",
+  "directoryPath": "フォルダのパス",
+  "directoryPathOutsideAllowedRoots": "許可されたフォルダの外側のパスです",
+  "browseDirectory": "フォルダを参照",
+  "selectDirectory": "選択",
+  "noSubdirectories": "サブフォルダはありません",
+  "directoryBrowserRoots": "許可されたフォルダ",
+  "directoryBrowserFilterHint": "フォルダ名で絞り込み",
+  "directoryBrowserNoMatches": "一致するフォルダはありません",
   "directoryBrowserBridgeUpdateRequired": "この機能には新しい Bridge Server が必要です。Bridge を更新して、もう一度お試しください。",
   "worktreeNew": "新規",
   "worktreeExisting": "既存 ({count})",
   "@worktreeExisting": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "branchOptional": "ブランチ（任意）",
   "branchHint": "feature/...",
   "noExistingWorktrees": "既存の worktree はありません",
-
   "planApprovalSummary": "上のプランを確認して、承認するか計画を続けてください",
   "planApprovalSummaryCard": "プランを確認して、承認するか計画を続けてください",
   "toolApprovalSummary": "ツール実行には承認が必要です",
@@ -427,6 +501,12 @@
   "approveSessionSub": "",
   "permissionDefaultDescription": "標準の承認フローです",
   "permissionAutoDescription": "Claude が安全チェック付きで承認を自動処理します",
+  "permissionAutoDescriptionAntigravity": "Antigravity が承認の要否を自動で判断します",
+  "antigravityModelAfterStartNote": "モデルはセッション開始後に切り替えられます。",
+  "antigravityUsagePlanNote": "プランの残量は Antigravity 側で確認してください。コンテキスト使用量は各セッションに表示されます。",
+  "antigravityUsageRefreshHint": "更新ボタンを押すと、プランの残量（5時間・週）を取得します。",
+  "antigravityUsageApiKeyNote": "APIキーでの利用にはプランの枠がありません。コンテキスト使用量は各セッションに表示されます。",
+  "showAntigravityTabSubtitle": "接続先の Mac / PC に Antigravity CLI（agy）があるときだけ表示されます",
   "permissionAcceptEditsDescription": "ファイル編集を自動で承認します",
   "permissionPlanDescription": "変更を実行する前に分析と計画を行います",
   "permissionBypassDescription": "ほとんどの承認確認なしで実行します",
@@ -437,19 +517,19 @@
   "sandboxRestrictedDescription": "制限された環境でコマンドを実行します",
   "sandboxNativeDescription": "ネイティブ環境でコマンドを実行します",
   "sandboxNativeCautionDescription": "ネイティブ環境でコマンドを実行します（注意）",
-
   "sheetSubtitleApproval": "どの操作に承認が必要かを制御します",
   "sheetSubtitleSandboxCodex": "Codex は安全のためデフォルトで Sandbox が有効です。無効にするとシステムへのフルアクセスが可能になります。",
   "sheetSubtitleSandboxClaude": "Claude はデフォルトでネイティブ実行です。Sandbox を有効にするとアクセスが制限されます。",
   "sheetSubtitleModel": "モデルによって速度・能力・コストが異なります。",
   "sheetSubtitleEffort": "高い Effort はより丁寧な分析を行いますが、時間とコストが増えます。",
-
   "claudeEffortLowDesc": "高速な応答、分析は少なめ",
   "claudeEffortMediumDesc": "速度と品質のバランス",
   "claudeEffortHighDesc": "より丁寧な分析",
   "claudeEffortXHighDesc": "複雑な作業向けの拡張推論",
   "claudeEffortMaxDesc": "最も丁寧、最も遅い",
-
+  "claudeUltracodeDesc": "すべてのタスクをマルチエージェントのワークフローで進める。トークン消費が大幅に増える",
+  "claudeUltracodeOn": "オン",
+  "claudeUltracodeOff": "オフ",
   "reasoningEffortNoneDesc": "推論なし",
   "reasoningEffortMinimalDesc": "最速、分析は最小限",
   "reasoningEffortLowDesc": "高速な応答、分析は少なめ",
@@ -459,7 +539,6 @@
   "reasoningEffortMaxDesc": "最も難しい問題向けの最大推論",
   "reasoningEffortUltraDesc": "最大推論と自動タスク委譲",
   "reasoningEffortModelSpecificDesc": "モデル固有の推論レベル",
-
   "changePermissionModeTitle": "Permission Mode を変更",
   "changePermissionModeBody": "{mode} に切り替えるとセッションが再起動します。会話は保持されます。",
   "@changePermissionModeBody": {
@@ -503,7 +582,9 @@
   "guardianApprovalAuthorization": "承認レベル: {authorization}",
   "@guardianApprovalAuthorization": {
     "placeholders": {
-      "authorization": {"type": "String"}
+      "authorization": {
+        "type": "String"
+      }
     }
   },
   "enablePlanModeTitle": "Plan Mode を有効化",
@@ -519,70 +600,91 @@
       }
     }
   },
-
   "messagePlaceholder": "Claude にメッセージ...",
   "codexMessagePlaceholder": "Codex にメッセージ...",
+  "antigravityMessagePlaceholder": "Antigravity にメッセージ...",
   "queuedInputForReconnect": "再接続待ちキュー",
   "queuedInputPendingDelivery": "送信確認中",
+  "queuedInputWaitingForUsageLimit": "利用上限の解除待ち · 解除時刻を確認中",
+  "queuedInputForUsageLimit": "利用上限の解除待ち · {time} に送信予定",
+  "@queuedInputForUsageLimit": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "queuedInputForNextTurn": "次のターンに送信予定",
   "sessionCardQueuedInput": "キュー中",
   "queuedInputImageCount": "{count, plural, other{画像{count}枚}}",
   "@queuedInputImageCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "tooltipSteerQueuedMessage": "キュー中のメッセージを指示として送信",
   "tooltipMoveQueuedMessageToInput": "キュー中のメッセージを入力欄へ移動",
   "tooltipCancelQueuedMessage": "キュー中のメッセージをキャンセル",
-  "reconnecting": "Bridge との接続が一時的に切れました。自動で再接続しています...",
-  "reconnectingQueuedMessages": "Bridge との接続が一時的に切れました。自動で再接続しています。待機中のメッセージは保持されています。",
-  "disconnectedMessagesQueued": "Bridge に接続できません。操作は端末に保存され、再接続後に送信されます。",
+  "reconnecting": "Mac / PC との接続が一時的に切れました。自動で再接続しています...",
+  "reconnectingQueuedMessages": "Mac / PC との接続が一時的に切れました。自動で再接続しています。待機中のメッセージは保持されています。",
+  "disconnectedMessagesQueued": "Mac / PC に接続できません。操作はこの端末に保存され、再接続後に送信されます。",
   "sessionQueuedForReconnect": "セッションを再接続待ちキューに追加しました",
   "resumeAlreadyQueued": "再開はすでにキューに入っています",
   "resumeQueuedForReconnect": "再開を再接続待ちキューに追加しました",
-  "pendingActionWillCreateOnReconnect": "Bridge 再接続後に作成します",
-  "pendingActionWillResumeOnReconnect": "Bridge 再接続後に再開します",
+  "pendingActionWillCreateOnReconnect": "再接続後に作成します",
+  "pendingActionWillResumeOnReconnect": "再接続後に再開します",
   "pendingActionStatus": "待機中",
   "pendingActionProcessingStatus": "復元中",
   "pendingActionProcessingStartStatus": "準備中",
-  "pendingActionProcessingStartDescription": "Bridge でセッションを準備しています",
+  "pendingActionProcessingStartDescription": "Mac / PC でセッションを準備しています",
   "pendingActionProcessingResumeDescription": "画像が多いセッションは時間がかかることがあります",
   "pendingActionProcessingStartTitle": "新規セッションを作成中",
   "pendingActionProcessingResumeTitle": "セッション履歴を読み込んでいます",
   "tooltipCancelPendingAction": "待機中の操作をキャンセル",
   "queuedLocally": "ローカルでキュー中",
-  "processingOnBridge": "Bridge で処理中",
+  "processingOnBridge": "Mac / PC で処理中",
   "offlinePendingNewSessionTitle": "新規セッション待機中",
   "offlinePendingResumeTitle": "再開待機中",
   "diffLines": "{count} 行の diff",
   "@diffLines": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "changedLines": "変更{count}行",
   "@changedLines": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "hunkCount": "{count}ハンク",
   "@hunkCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "fileCount": "{count}ファイル",
   "@fileCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "tapInterruptHoldStop": "タップ: 中断, 長押し: 停止",
-
   "rewind": "巻き戻す",
   "rewindToHere": "ここまで巻き戻す",
+  "editMessage": "メッセージを編集",
+  "restoreFilesToHere": "この時点のファイルに戻す",
+  "copyMessage": "メッセージをコピー",
   "rewindModeConversationAndCode": "会話とコードを復元",
   "rewindModeConversationOnly": "会話のみ復元",
   "rewindModeCodeOnly": "コードのみ復元",
@@ -594,25 +696,29 @@
   "fork": "分岐",
   "forkConversation": "会話を分岐",
   "forkConversationTitle": "会話を分岐しますか？",
-  "forkConversationBody": "この応答時点から新しいCodexセッションを作成します。現在のセッションは変更されません。",
+  "forkConversationBody": "この応答時点から新しいセッションを作成します。現在のセッションは変更されません。",
   "forkTargetNotFound": "分岐元のユーザー発言が見つかりません",
   "tapToRetry": "タップしてリトライ",
-
   "diffSummaryAddedRemoved": "+{added}/-{removed} 行",
   "@diffSummaryAddedRemoved": {
     "placeholders": {
-      "added": { "type": "int" },
-      "removed": { "type": "int" }
+      "added": {
+        "type": "int"
+      },
+      "removed": {
+        "type": "int"
+      }
     }
   },
   "lineCountSummary": "{count} 行",
   "@lineCountSummary": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "toolResult": "ツール結果",
-
   "answered": "回答済み",
   "agentIsAsking": "{agent} が質問しています",
   "@agentIsAsking": {
@@ -624,22 +730,27 @@
   "submitWithCount": "送信 ({count} 件選択)",
   "@submitWithCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "selectOptionsToSubmit": "オプションを選択してください",
   "typeYourAnswer": "回答を入力...",
   "orTypeCustomAnswer": "またはカスタム回答を入力...",
   "otherAnswer": "その他の回答...",
+  "questionLabel": "質問",
+  "answerHidden": "プライバシー保護のため非表示",
   "selectAllThatApply": "該当するものをすべて選択",
-
   "noScreenshotsYet": "スクリーンショットはまだありません",
   "screenshotButtonHint": "チャットツールバーのスクリーンショットボタンで画面をキャプチャできます。",
   "screenshotsWillAppearHere": "Claude セッションのスクリーンショットがここに表示されます。",
   "allWithCount": "すべて ({count})",
   "@allWithCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "noImages": "画像がありません",
@@ -648,7 +759,6 @@
   "failedToShareImage": "画像の共有に失敗しました",
   "deleteScreenshot": "スクリーンショットを削除しますか？",
   "cannotBeUndone": "この操作は取り消せません。",
-
   "changes": "変更",
   "refresh": "更新",
   "diffCompareSideBySide": "並べて比較",
@@ -662,84 +772,67 @@
   "diffNoImage": "画像なし",
   "noChanges": "変更なし",
   "showAll": "すべて表示",
-
   "setupGuideTitle": "セットアップガイド",
-
-  "guideAboutTitle": "CC Pocket とは",
-  "guideAboutDescription": "Bridge Server 経由で Codex や Claude をスマートフォンから使えるモバイルクライアントです。",
+  "guideAboutTitle": "PC のエージェントを、\nポケットから。",
+  "guideAboutDescription": "自分の Mac / PC で動く Codex・Claude・Antigravity に、スマホからチャットや承認ができるクライアントです。",
   "guideAboutSdkNoteTitle": "Claude Agent SDK について",
   "guideAboutSdkNoteBody": "Claude Code のライブラリ版です。履歴や .claude、CLAUDE.md などの設定ファイルを共有でき、承認フローもおおよそ同じ感覚で使えます。",
   "guideAboutDiagramTitle": "しくみ",
-  "guideAboutDiagramPhone": "iPhone",
+  "guideAboutDiagramPhone": "この端末",
   "guideAboutDiagramBridge": "Bridge Server",
-  "guideAboutDiagramClaude": "Codex CLI\n/ Claude Agent SDK",
-  "guideAboutDiagramCaption": "PC の Bridge Server が Codex CLI や Claude Agent SDK に接続し、\nスマホからその Bridge に接続して使います。",
-
-  "guideBridgeTitle": "Bridge Server の\nセットアップ",
-  "guideBridgeDescription": "PC で Bridge Server を起動します。Claude にはAPIキー、またはサブスクリプション認証の明示的な有効化が必要です。",
+  "guideAboutDiagramClaude": "Codex · Claude\nAntigravity",
+  "guideAboutDiagramCaption": "コードや設定はあなたの Mac / PC の中にとどまります。Bridge がアプリと各エージェントをつなぎます。",
+  "guideBridgeTitle": "Mac / PC で\nBridge を起動する",
+  "guideBridgeDescription": "Mac や PC のターミナルで Bridge を起動して、このアプリやスマホから接続します。",
   "guideBridgePrerequisites": "必要なもの",
-  "guideBridgePrereq1": "Node.js がインストールされた Mac / PC",
+  "guideBridgePrereq1": "Node.js 22.19 以上がインストールされた Mac / PC",
   "guideBridgePrereq2": "Claudeには ANTHROPIC_API_KEY または BRIDGE_ALLOW_CLAUDE_OAUTH=1 を設定",
-  "guideBridgePrereq3": "Codex を使う場合は Codex の認証を完了",
-  "guideBridgeStep1": "npx で実行（推奨）",
+  "guideBridgePrereq3": "Codex / Antigravity を使う場合は各 CLI でログイン済み",
+  "guideBridgeStep1": "npx で実行（おすすめ）",
   "guideBridgeStep1Command": "npx --yes @ccpocket/bridge@latest",
   "guideBridgeStep2": "またはグローバルインストール",
-  "guideBridgeStep2Command": "npm install -g @ccpocket/bridge\nccpocket-bridge",
-  "guideBridgeQrNote": "起動するとターミナルに QR コードが表示されます",
-
-  "guideConnectionTitle": "接続方法",
-  "guideConnectionDescription": "同じ Wi-Fi ネットワーク内なら、すぐに接続できます。",
+  "guideBridgeStep2Command": "npm install -g @ccpocket/bridge\n@ccpocket/bridge",
+  "guideBridgeQrNote": "起動するとターミナルに QR コードと接続 URL が表示されます",
+  "guideConnectionTitle": "接続する",
+  "guideConnectionDescription": "Bridge を起動したら、QR コードを読み取るだけですぐに使い始められます。",
   "guideConnectionQr": "QR コードスキャン",
-  "guideConnectionQrDescription": "ターミナルに表示された QR コードを読み取るだけ。一番簡単です。",
-  "guideConnectionMdns": "自動検出 (mDNS)",
-  "guideConnectionMdnsDescription": "同一 LAN 内の Bridge Server を自動で見つけて表示します。",
-  "guideConnectionManual": "手動入力",
-  "guideConnectionManualDescription": "ws://<IP アドレス>:8765 の形式で直接入力します。",
+  "guideConnectionQrDescription": "macOS アプリまたはターミナルの QR コードを読み取ると、URL と API キーが自動で設定されます。",
+  "guideConnectionManual": "手動入力 / SSH",
+  "guideConnectionManualDescription": "ws://<IP アドレス>:8765 と API キーを手動登録できます。SSH 経由での Bridge 起動にも対応しています。",
   "guideConnectionRecommended": "おすすめ",
-
   "guideTailscaleTitle": "外出先からの接続",
-  "guideTailscaleDescription": "自宅の外からも使いたい場合は、Tailscale（VPN の一種）を使えば安全にリモート接続できます。",
-  "guideTailscaleStep1": "Mac と iPhone の両方に Tailscale をインストール",
+  "guideTailscaleDescription": "自宅の外からも使いたい場合は、Tailscale（VPN）を使えば安全にリモート接続できます。",
+  "guideTailscaleStep1": "Mac / PC とスマホの両方に Tailscale をインストール",
   "guideTailscaleStep2": "同じアカウントでログイン",
-  "guideTailscaleStep3": "Bridge URL に Tailscale IP を使用\n(例: ws://100.x.x.x:8765)",
+  "guideTailscaleStep3": "Tailscale の IP（ws://100.x.x.x:8765）または Tailscale 用 QR コードで接続",
   "guideTailscaleWebsite": "Tailscale 公式サイト",
   "guideTailscaleWebsiteHint": "詳しいセットアップ方法は公式サイトをご覧ください。",
-
   "guideLaunchdTitle": "常時起動の設定",
-  "guideLaunchdDescription": "毎回手動で Bridge Server を起動するのが面倒な場合、マシンの起動時に自動で立ち上がるよう設定できます。",
+  "guideLaunchdDescription": "毎回手動で Bridge を起動するのが面倒な場合、Mac / PC の起動時に自動で立ち上がるよう設定できます。",
   "guideLaunchdCommand": "セットアップコマンド",
   "guideLaunchdCommandValue": "npx --yes @ccpocket/bridge@1 setup",
   "guideLaunchdRecommendation": "まずは手動起動で動作確認してから、安定したらサービス登録がおすすめです。",
   "guideAutostartMacDescription": "launchd に登録。シェル環境（nvm、Homebrew 等）が自動で引き継がれます。",
   "guideAutostartLinuxDescription": "systemd ユーザーサービスを作成。Raspberry Pi 等の Linux ホストに対応。",
-
-  "guideReadyTitle": "準備完了!",
-  "guideReadyDescription": "Bridge Server を起動して、\nQR コードをスキャンするところから\n始めましょう。",
+  "guideReadyTitle": "準備完了！",
+  "guideReadyDescription": "Mac / PC で Bridge を起動したら、QR コードをスキャンして始めましょう。まだ準備前ならデモモードも試せます。",
   "guideReadyStart": "さっそく始める",
-  "guideReadyHint": "このガイドは設定画面からいつでも確認できます",
-
+  "guideReadyHint": "このガイドは設定画面からいつでも見返せます",
   "creatingSession": "セッション作成中...",
   "resolvingLinkedSession": "リンク先のセッションを検索しています...",
   "resumingLinkedSession": "セッションを再開しています...",
   "sessionUnavailableTitle": "セッションを利用できません",
-  "sessionUnavailableDescription": "このセッションは現在の Bridge では利用できません。最近のセッションから開いてください。",
+  "sessionUnavailableDescription": "このセッションは接続中の Mac / PC では利用できません。最近のセッションから開いてください。",
   "openRecentSessions": "最近のセッションを開く",
   "copyForAgent": "エージェント用にコピー",
   "messageHistory": "メッセージ履歴",
   "viewChanges": "変更を確認",
   "screenshot": "スクリーンショット",
-
   "debug": "デバッグ",
   "logs": "ログ",
   "viewApplicationLogs": "アプリケーションログを表示",
   "mockPreview": "モックプレビュー",
   "viewMockChatScenarios": "モックチャットシナリオを表示",
-  "updateTrack": "アップデートトラック",
-  "updateTrackDescription": "変更後にアプリを再起動すると反映されます",
-  "updateTrackStable": "Stable（安定版）",
-  "updateTrackStaging": "Staging（テスト）",
-  "updateDownloaded": "アップデートをダウンロードしました。アプリを再起動すると反映されます。",
-
   "promptHistory": "プロンプト履歴",
   "frequent": "頻度順",
   "recent": "新しい順",
@@ -749,50 +842,57 @@
   "promptHistoryFilters": "フィルター",
   "promptHistoryFilterThisDevice": "この端末で使った履歴",
   "promptHistoryFilterThisProject": "開いているプロジェクト",
-  "promptHistoryFilterThisBridge": "接続中のBridge",
+  "promptHistoryFilterThisBridge": "接続中の Mac / PC",
   "promptHistoryFilterFavorites": "お気に入り",
   "promptHistoryFilterCommands": "コマンドとスキル",
   "promptHistoryOpenProjectEmptyHint": "開いているプロジェクトのフィルターは、新しいアプリで記録した履歴にのみ有効です。",
   "promptHistorySectionTitle": "プロンプト履歴",
   "promptHistorySyncTitle": "プロンプト履歴を同期",
-  "promptHistoryReplaceTitle": "旧方式履歴でBridgeを上書き",
-  "promptHistoryReplaceSubtitle": "旧方式履歴はアプリ側で管理されていました。新方式ではBridge側で履歴を管理します。メイン端末で移行済みの場合は通常不要です。サブ端末でBridgeの履歴を初期化してしまった場合に、接続中のBridge履歴をこの端末の旧方式履歴で上書きします。",
-  "promptHistoryReplaceConfirmAction": "上書き",
-  "promptHistoryReplaceDismissAction": "移行済みとして非表示",
   "promptHistoryNotSyncedYet": "まだ同期していません",
   "promptHistoryLatestSync": "最終同期: {time}",
   "@promptHistoryLatestSync": {
     "placeholders": {
-      "time": { "type": "String" }
+      "time": {
+        "type": "String"
+      }
     }
   },
-  "promptHistorySyncedBridges": "{count}件のBridgeを同期済み",
+  "promptHistorySyncedBridges": "{count}台の Mac / PC を同期済み",
   "@promptHistorySyncedBridges": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "promptHistorySyncSummaryWithFailures": "{synced}件同期、{failed}件失敗",
   "@promptHistorySyncSummaryWithFailures": {
     "placeholders": {
-      "synced": { "type": "int" },
-      "failed": { "type": "int" }
+      "synced": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
     }
   },
   "promptHistoryBridgeId": "Bridge ID: {id}",
   "@promptHistoryBridgeId": {
     "placeholders": {
-      "id": { "type": "String" }
+      "id": {
+        "type": "String"
+      }
     }
   },
   "promptHistoryOtherBridgeRegistrations": "他の登録: {registrations}",
   "@promptHistoryOtherBridgeRegistrations": {
     "placeholders": {
-      "registrations": { "type": "String" }
+      "registrations": {
+        "type": "String"
+      }
     }
   },
   "promptHistoryNoSyncTime": "同期時刻なし",
-
   "approvalQueue": "承認キュー",
   "resetQueue": "キューをリセット",
   "swipeSkip": "スキップ",
@@ -804,13 +904,17 @@
   "itemsProcessed": "{count} 件処理しました",
   "@itemsProcessed": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "bestStreak": "最高連続: {count}",
   "@bestStreak": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "tryAgain": "もう一度",
@@ -821,8 +925,39 @@
   "waitingForApprovalRequests": "エージェントからの承認リクエストを待っています。",
   "noActiveSessions": "実行中のセッションはありません",
   "startSessionToBegin": "セッションを開始して承認リクエストの受信を始めましょう。",
-
   "settingsTitle": "設定",
+  "settingsCategoryConnection": "接続",
+  "settingsCategoryAppearance": "外観",
+  "settingsCategoryInput": "チャット",
+  "settingsCategoryAgents": "エージェント",
+  "settingsCategoryGit": "Gitと差分",
+  "settingsCategoryNotifications": "通知",
+  "settingsCategoryUsage": "利用状況",
+  "settingsCategoryUsageSummary": "Claude・Codexのプラン利用量",
+  "settingsCategorySupport": "応援・シェア",
+  "settingsCategorySupportSummary": "サポーター・レビュー・シェア",
+  "settingsCategoryAbout": "このアプリについて",
+  "settingsCategoryAboutSummary": "バージョン・変更履歴・ライセンス",
+  "settingsGroupDisplay": "表示",
+  "settingsGroupCode": "コード表示",
+  "settingsGroupSending": "メッセージ送信",
+  "settingsGroupAttachments": "添付",
+  "settingsGroupPerformance": "パフォーマンス",
+  "settingsGroupSessions": "セッション",
+  "settingsGroupFilesAndApps": "ファイルとアプリ連携",
+  "settingsGroupDiffView": "差分ビュー",
+  "settingsEnabledAgents": "使うエージェント",
+  "settingsBridgeMachine": "接続先の Mac / PC",
+  "settingsNotConnected": "未接続",
+  "settingsStatusOnline": "オンライン",
+  "settingsStatusOffline": "オフライン",
+  "settingsStatusChecking": "確認中",
+  "settingsStatusDisconnectedTitle": "Mac / PC に未接続",
+  "settingsStatusDisconnectedBody": "Mac / PC に接続すると、状態や利用状況がここに表示されます。",
+  "settingsSearchHint": "設定を検索",
+  "settingsSearchNoResults": "一致する設定がありません",
+  "settingsOn": "オン",
+  "settingsOff": "オフ",
   "sectionGeneral": "一般",
   "sectionConnectionAccounts": "接続とアカウント",
   "sectionNotifications": "通知",
@@ -830,6 +965,47 @@
   "sectionEditor": "エディタ",
   "textDensity": "表示密度",
   "textDensityDescription": "OSの文字サイズ設定に、このアプリ倍率をさらに掛けます。100%はOS設定のままです。",
+  "multiPaneBreakpoint": "分割表示の幅",
+  "multiPaneBreakpointDescription": "ウィンドウの幅がこの値以上のとき、セッション一覧と会話を並べて表示します。{threePaneWidth}pt未満でツールを開くと、一覧の位置に表示されます。",
+  "@multiPaneBreakpointDescription": {
+    "placeholders": {
+      "threePaneWidth": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaneBreakpointCurrentSplit": "現在の幅 {width}pt · 分割表示",
+  "@multiPaneBreakpointCurrentSplit": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaneBreakpointCurrentSingle": "現在の幅 {width}pt · 1画面表示",
+  "@multiPaneBreakpointCurrentSingle": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaneBreakpointMatchCurrent": "現在の幅で分割（{width}pt）",
+  "@multiPaneBreakpointMatchCurrent": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      }
+    }
+  },
+  "multiPaneBreakpointReset": "デフォルト（{width}pt）に戻す",
+  "@multiPaneBreakpointReset": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      }
+    }
+  },
   "codeFontSize": "コード文字サイズ",
   "codeFontFamily": "コードフォント",
   "codeFontPreview": "プレビュー",
@@ -854,29 +1030,35 @@
   "themeSystem": "システム",
   "themeLight": "ライト",
   "themeDark": "ダーク",
+  "logoStyleTitle": "ロゴ",
+  "logoStyleDescription": "一覧画面の左上に出るロゴの描き方です。",
+  "logoStyleStandard": "標準",
+  "logoStyleThemeColor": "テーマ色",
+  "logoStyleMono": "単色",
   "appIconTitle": "アプリアイコン",
   "appIconMonthlySupporterPerk": "月額サポーター特典です。",
   "appIconSettingsSubtitle": "{device}のホーム画面に表示されるアイコンを変更できます。",
   "@appIconSettingsSubtitle": {
     "placeholders": {
-      "device": {"type": "String"}
+      "device": {
+        "type": "String"
+      }
     }
   },
   "appIconSupporterDialogTitle": "月額サポーター特典",
   "appIconSupporterSectionLabel": "月額サポーター特典",
   "appIconPickerTitle": "アプリアイコンを選ぶ",
   "appIconPickerSubtitle": "ホーム画面に表示するアイコンを選べます。",
-  "appIconOptionDefaultTitle": "ダーク",
-  "appIconOptionDefaultSubtitle": "通常の CC Pocket アイコンです。",
-  "appIconOptionLightOutlineTitle": "ライト",
-  "appIconOptionLightOutlineSubtitle": "軽やかなラインが映える明るめのバリエーション。",
-  "appIconOptionCopperEmeraldTitle": "メタリック",
-  "appIconOptionCopperEmeraldSubtitle": "光沢感のある特別版。",
+  "appIconOptionDefaultTitle": "ダーク・グロー",
+  "appIconOptionLightThemeTitle": "ライト・テーマ色",
+  "appIconOptionDarkThemeTitle": "ダーク・テーマ色",
+  "appIconOptionLightMonoTitle": "ライト・単色",
+  "appIconOptionDarkMonoTitle": "ダーク・単色",
   "language": "言語",
   "languageSystem": "端末の設定に従う",
   "voiceInput": "音声入力",
   "pushNotifications": "プッシュ通知",
-  "pushNotificationsSubtitle": "Bridge 経由でセッション通知を受け取ります",
+  "pushNotificationsSubtitle": "Mac / PC で動くセッションの通知を受け取ります",
   "pushNotificationsUnavailable": "Firebase 設定後に利用できます",
   "version": "バージョン",
   "loading": "読み込み中...",
@@ -888,29 +1070,35 @@
   "changelogTitle": "変更履歴",
   "showAllMain": "すべて表示 (main)",
   "changelogFetchError": "変更履歴の取得に失敗しました",
-
   "fcmBridgeNotInitialized": "Bridge が未初期化です",
   "fcmTokenFailed": "FCM token を取得できませんでした",
-  "fcmRegistrationFailed": "Bridge への通知登録に失敗しました",
+  "fcmRegistrationFailed": "通知の登録に失敗しました",
   "fcmEnabled": "通知を有効化しました",
-  "fcmEnabledPending": "Bridge 再接続後に通知登録します",
+  "fcmEnabledPending": "再接続後に通知登録します",
   "fcmDisabled": "通知を無効化しました",
-  "fcmDisabledPending": "Bridge 再接続後に通知解除します",
+  "fcmDisabledPending": "再接続後に通知解除します",
   "pushPrivacyMode": "プライバシーモード",
   "pushPrivacyModeSubtitle": "通知にプロジェクト名や内容を含めない",
   "updateNotificationLanguage": "通知言語を更新",
   "notificationLanguageUpdated": "通知言語を更新しました",
-
   "defaultNotRecommended": "Default（非推奨）",
-
   "imageAttached": "画像添付",
-
-  "usageConnectToView": "Bridge に接続すると利用量を表示できます",
+  "usageConnectToView": "Mac / PC に接続すると利用量を表示できます",
   "usageFetchFailed": "取得に失敗しました",
   "usageFiveHour": "5時間",
   "usageSevenDay": "7日間",
   "settingsUsageSectionTitle": "利用量",
-  "settingsUsageNoCodexData": "Codex の利用量データが見つかりませんでした。",
+  "settingsUsageNoData": "利用量データが見つかりませんでした。",
+  "settingsUsageAllHidden": "すべての利用量項目が非表示になっています。",
+  "usageVisibilityTitle": "表示する利用量",
+  "usageVisibilityDescription": "セッション一覧と設定画面に表示するツール・枠を選びます。",
+  "usageVisibilityButtonTooltip": "表示項目の設定",
+  "usageSummaryItemsTitle": "セッション一覧の表示項目",
+  "usageSummaryItemsDescription": "セッション一覧のヘッダーに表示する枠を選びます。ツールの並び順は新規セッションシートに合わせます。",
+  "usageSummaryPreviewLabel": "プレビュー",
+  "usageSummaryItemsReset": "既定に戻す",
+  "usageSummarySmartTitle": "スマート表示",
+  "usageSummarySmartDescription": "週の枠を使い切ったツールは 1w だけを表示します。",
   "usageDisplayModeRemaining": "残量",
   "usageDisplayModeUsed": "使用量",
   "usageOpenSettingsHint": "利用量の詳細を開く",
@@ -924,46 +1112,72 @@
   "usagePaceExpected": "目安 {percent}% 使用",
   "@usagePaceExpected": {
     "placeholders": {
-      "percent": {"type": "int"}
+      "percent": {
+        "type": "int"
+      }
     }
   },
   "usagePaceWillLast": "このペースならリセットまで持つ見込み",
   "usagePaceRunsOutIn": "このペースだと約 {duration} で上限の見込み",
   "@usagePaceRunsOutIn": {
     "placeholders": {
-      "duration": {"type": "String"}
+      "duration": {
+        "type": "String"
+      }
     }
   },
   "usagePaceAtLimit": "上限に到達しています",
-  "settingsClaudeUsageDescription": "Claude の公式課金ページをブラウザで開きます。",
-  "settingsClaudeApiBilling": "API キーの課金",
-  "settingsClaudeSubscriptionUsage": "サブスクリプション利用状況",
+  "usageCompactResetIn": "{duration}後にリセット",
+  "@usageCompactResetIn": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "usageCompactRunsOutIn": "{duration}で上限",
+  "@usageCompactRunsOutIn": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "settingsNewSessionTabs": "新規セッションタブ",
-  "settingsNewSessionTabsDescription": "新規セッションで表示する AI ツールの選択肢と並び順を変更できます。",
-  "showHiddenDirectories": "隠しディレクトリを表示",
-  "showHiddenDirectoriesSubtitle": "新規セッションのディレクトリブラウザに「.」で始まるフォルダを表示します。",
-  "showBridgeNameInSessionList": "Bridge名を表示",
-  "showBridgeNameInSessionListSubtitle": "複数のBridgeが登録されているとき、接続中のBridge名をセッション一覧に表示します。",
+  "settingsNewSessionTabsDescription": "新規セッションで表示する AI ツールの並び順を変更できます。",
+  "showHiddenDirectories": "隠しフォルダを表示",
+  "showHiddenDirectoriesSubtitle": "新規セッションのフォルダ選択に「.」で始まるフォルダを表示します。",
+  "bridgeStatusLocal": "この端末に接続中",
+  "bridgeStatusLan": "LAN で接続中",
+  "bridgeStatusTailscale": "Tailscale で接続中",
+  "bridgeStatusSsh": "SSH で接続中",
+  "bridgeStatusConnected": "接続中",
+  "bridgeStatusReconnecting": "再接続中…",
+  "showBridgeNameInSessionList": "接続先の名前を表示",
+  "showBridgeNameInSessionListSubtitle": "接続中の Mac / PC の名前をセッション一覧のヘッダーに表示します。",
+  "prioritizePinnedRunningSessions": "ピン留めした実行中セッションを上に表示",
+  "prioritizePinnedRunningSessionsSubtitle": "ピン留めしたセッションと、ピン留めしたプロジェクトのセッションを実行中セッションの先頭に並べます。オフにすると、ピン留めしても並び順は変わりません。",
   "autoRenameCodexSessions": "自動Rename (Codex)",
   "autoRenameCodexSessionsSubtitle": "最初のエージェント応答後に Codex セッションへ自動で名前を付ける",
   "showExtendedCodexEfforts": "Effortスライダーに Max / Ultra を表示",
   "showExtendedCodexEffortsSubtitle": "選択した Codex モデルが対応している場合、スライダーに Max と Ultra を追加します",
-  "autoRenameClaudeSessions": "自動Rename (Claude)",
-  "autoRenameClaudeSessionsSubtitle": "最初のエージェント応答後に Claude セッションへ自動で名前を付ける。API Key 利用時は追加の従量課金が発生します。",
   "newSessionTabCodex": "Codex",
   "newSessionTabClaudeCode": "Claude",
   "usageResetAt": "リセット: {time}",
   "@usageResetAt": {
     "placeholders": {
-      "time": {"type": "String"}
+      "time": {
+        "type": "String"
+      }
     }
   },
   "usageAlreadyReset": "リセット済み",
-
   "attachedImages": "添付画像 ({count})",
   "@attachedImages": {
     "placeholders": {
-      "count": {"type": "int"}
+      "count": {
+        "type": "int"
+      }
     }
   },
   "attachedImagesNoCount": "添付画像",
@@ -972,12 +1186,21 @@
   "failedToFetchImagesWithError": "画像の取得に失敗しました: {error}",
   "@failedToFetchImagesWithError": {
     "placeholders": {
-      "error": {"type": "String"}
+      "error": {
+        "type": "String"
+      }
     }
   },
   "retry": "リトライ",
   "codexWriterConflictGuidance": "Codex Desktop または Codex App を閉じてから、もう一度お試しください。",
-
+  "resumePathNotAllowed": "「{path}」はBridgeの許可フォルダ外です。BRIDGE_ALLOWED_DIRS（カンマ区切り）に追加してBridgeを再起動してください。",
+  "@resumePathNotAllowed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "clipboardNotAvailable": "クリップボードにアクセスできません",
   "failedToLoadImage": "画像の読み込みに失敗しました",
   "generatedImagePromptLabel": "プロンプト",
@@ -990,8 +1213,12 @@
   "generatedImagePositionLabel": "生成画像 {current} / {total}",
   "@generatedImagePositionLabel": {
     "placeholders": {
-      "current": {"type": "int"},
-      "total": {"type": "int"}
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
     }
   },
   "noImageInClipboard": "クリップボードに画像がありません",
@@ -999,26 +1226,30 @@
   "imageLimitReached": "画像は最大{max}枚までです",
   "@imageLimitReached": {
     "placeholders": {
-      "max": {"type": "int"}
+      "max": {
+        "type": "int"
+      }
     }
   },
   "imageLimitTruncated": "最初の{max}枚のみ添付しました（{dropped}枚を除外）",
   "@imageLimitTruncated": {
     "placeholders": {
-      "max": {"type": "int"},
-      "dropped": {"type": "int"}
+      "max": {
+        "type": "int"
+      },
+      "dropped": {
+        "type": "int"
+      }
     }
   },
   "selectFromGallery": "ギャラリーから選択",
   "pasteFromClipboard": "クリップボードから貼付",
   "pasteImage": "画像をペースト",
-
   "voiceInputLanguage": "音声入力の言語",
   "hideVoiceInput": "音声入力ボタンを非表示",
   "hideVoiceInputSubtitle": "サードパーティの音声入力キーボードを利用する場合に便利",
   "openGalleryDirectly": "画像ボタンでギャラリーを直接開く",
   "openGalleryDirectlySubtitle": "すぐに画像選択を開始します。長押しで添付メニューを開けます",
-
   "archive": "アーカイブ",
   "archiveConfirm": "このセッションをアーカイブしますか？",
   "archiveConfirmMessage": "セッションは一覧から非表示になります。Claude Codeからは引き続きアクセスできます。",
@@ -1027,13 +1258,14 @@
   "archiveFailedWithError": "セッションのアーカイブに失敗しました: {error}",
   "@archiveFailedWithError": {
     "placeholders": {
-      "error": {"type": "String"}
+      "error": {
+        "type": "String"
+      }
     }
   },
   "noRecentSessions": "最近のセッションはありません",
   "noSessionsMatchFilters": "現在のフィルター条件に一致するセッションがありません",
   "adjustFiltersAndSearch": "フィルター条件や検索語を変更してください",
-
   "tooltipDisplayMode": "カードに表示するメッセージを切替",
   "tooltipProviderFilter": "AIツールで絞り込み",
   "tooltipProjectFilter": "プロジェクトで絞り込み",
@@ -1043,27 +1275,35 @@
   "tooltipSlashCommand": "コマンド・スキルを入力",
   "tooltipMention": "ファイル・プラグインをメンション",
   "tooltipDollarMention": "スキル・アプリを入力",
+  "tooltipSkill": "スキルを入力",
   "tooltipPermissionMode": "パーミッションモード",
   "tooltipAttachImage": "画像を添付",
+  "promptHistorySearchHint": "履歴を検索",
+  "promptHistoryNoSearchResults": "一致するプロンプトがありません",
+  "promptHistoryKeyboardHint": "↑↓ で選択 · Enter で挿入 · Esc で閉じる",
+  "promptHistoryUndo": "元に戻す",
+  "promptHistoryDeleted": "プロンプトを削除しました",
+  "promptHistoryClearFilters": "フィルターを解除",
+  "promptHistoryClearSearch": "検索をクリア",
+  "optionPaletteKeyboardHint": "数字キーで即決 · ↑↓ で選択 · Enter で決定 · Esc で閉じる",
+  "shortcutRecallPrompt": "以前のプロンプトを呼び出す（入力欄が空のとき）",
   "tooltipPromptHistory": "プロンプト履歴を開く",
   "tooltipVoiceInput": "音声入力を開始",
   "tooltipStopRecording": "録音を停止",
+  "voiceInputUnavailable": "音声入力を利用できません。設定でマイクと音声認識へのアクセスを許可してください。",
   "tooltipSendMessage": "メッセージを送信",
   "tooltipRemoveImage": "画像を削除",
   "tooltipClearDiff": "Diff選択を解除",
-
   "showMore": "もっと見る",
   "showLess": "閉じる",
-
   "authErrorTitle": "Claudeの再ログインが必要です",
-  "authErrorBody": "BridgeマシンでClaudeに再ログインしてください。",
+  "authErrorBody": "接続先の Mac / PC で Claude に再ログインしてください。",
   "authErrorPrimaryCommandLabel": "手順1",
   "authErrorSecondaryCommandLabel": "手順2",
   "authErrorAlternativeLabel": "シェルから実行する場合",
   "claudeOAuthOptInTitle": "サブスクリプション認証には明示的な有効化が必要です",
-  "claudeOAuthOptInBody": "Anthropicはホストされた未改変のClaude Codeへのユーザー自身のログインを認める一方、Agent SDKガイドでは第三者製品にAPIキーを案内しています。そのためCC Pocketではサブスクリプション認証をデフォルトで無効にしています。",
-  "claudeOAuthOptInHint": "詳細を確認し、Bridgeマシンで設定して再起動してください。不確実性を避ける場合はAPIキーを利用できます:",
-
+  "claudeOAuthOptInBody": "Anthropicはホストされた未改変のClaude Codeへのユーザー自身のログインを認める一方、Agent SDKガイドでは第三者製品にAPIキーを案内しています。そのためSozoroではサブスクリプション認証をデフォルトで無効にしています。",
+  "claudeOAuthOptInHint": "詳細を確認し、接続先の Mac / PC で設定して再起動してください。不確実性を避ける場合はAPIキーを利用できます:",
   "authHelpTitle": "認証トラブルシューティング",
   "authHelpFetchError": "トラブルシューティングガイドを読み込めませんでした",
   "authHelpButton": "手順を見る",
@@ -1071,7 +1311,6 @@
   "authHelpLanguageEn": "English",
   "authHelpLanguageZhHans": "简体中文",
   "authHelpLanguageKo": "한국어",
-
   "terminalApp": "ターミナルアプリ",
   "terminalAppSubtitle": "外部ターミナルアプリでプロジェクトを開く",
   "terminalAppNone": "未設定",
@@ -1080,20 +1319,21 @@
   "terminalUrlTemplate": "URL テンプレート",
   "terminalUrlTemplateHint": "変数: host, user, port, project_path",
   "terminalSshUser": "SSH ユーザー",
-  "terminalSshUserHint": "未入力時はマシンの SSH ユーザーを使用",
+  "terminalSshUserHint": "未入力時は接続先の SSH ユーザーを使用",
   "openInTerminal": "ターミナルで開く",
   "terminalAppNotInstalled": "ターミナルアプリを開けませんでした",
   "terminalAppExperimental": "プレビュー",
   "terminalAppExperimentalNote": "この機能はプレビュー版です。プリセットはアプリや環境によって動作しない場合があります。新しいプリセットの追加は GitHub で歓迎しています！",
-
-  "sectionSpread": "CC Pocket を広める",
-  "spreadAppealMessage": "CC Pocket はまだ利用者が少なく、このままだと開発を続けるのが難しい状況です。気に入っていたら、ストア評価（星だけでOK）や知り合いへの紹介で応援してください。",
+  "sectionSpread": "Sozoro を広める",
+  "spreadAppealMessage": "Sozoro はまだ利用者が少なく、このままだと開発を続けるのが難しい状況です。気に入っていたら、ストア評価（星だけでOK）や知り合いへの紹介で応援してください。",
   "shareApp": "SNSでシェア",
   "shareAppSubtitle": "同僚や友人に紹介する",
-  "shareText": "CC Pocket: Claude & Codex\nスマホからコーディングエージェントを操作できるアプリ \ud83d\udcf1\n#ccpocket\n{url}",
+  "shareText": "Sozoro: Claude & Codex\nスマホからコーディングエージェントを操作できるアプリ 📱\n#Sozoro\n{url}",
   "@shareText": {
     "placeholders": {
-      "url": { "type": "String" }
+      "url": {
+        "type": "String"
+      }
     }
   },
   "starOnGithub": "GitHub にスターする",
@@ -1105,18 +1345,20 @@
   "supporterSnackTitle": "おやつで応援",
   "supporterCoffeeTitle": "ドリンクで応援",
   "supporterLunchTitle": "ランチで応援",
-  "supporterStatusActive": "CC Pocket を応援してくれてありがとうございます。",
+  "supporterStatusActive": "Sozoro を応援してくれてありがとうございます。",
   "supporterStatusInactive": "アプリは無料のまま。継続開発を応援できます。",
   "supporterStatusLoading": "応援状態を確認しています...",
   "supportEntryInactiveTitle": "応援する",
-  "supportEntryInactiveSubtitle": "CC Pocket が気に入ったら、継続開発を応援してもらえるとうれしいです。",
+  "supportEntryInactiveSubtitle": "Sozoro が気に入ったら、継続開発を応援してもらえるとうれしいです。",
   "supportEntryOneTimeTitle": "応援ありがとう",
   "supportEntryOneTimeSubtitle": "これまでの応援、ありがとうございます。",
   "supportEntryActiveTitle": "応援中",
   "supportEntryActiveSubtitle": "いつもありがとうございます。{date}から応援中です。",
   "@supportEntryActiveSubtitle": {
     "placeholders": {
-      "date": { "type": "String" }
+      "date": {
+        "type": "String"
+      }
     }
   },
   "supporterMonthlyDescription": "継続的な開発を後押し",
@@ -1136,44 +1378,58 @@
   "supporterSummarySinceChip": "{date}から応援中",
   "@supporterSummarySinceChip": {
     "placeholders": {
-      "date": { "type": "String" }
+      "date": {
+        "type": "String"
+      }
     }
   },
   "supporterSummaryStreakChip": "継続 {duration}",
   "@supporterSummaryStreakChip": {
     "placeholders": {
-      "duration": { "type": "String" }
+      "duration": {
+        "type": "String"
+      }
     }
   },
   "supporterSummaryOneTimeCount": "単発 ×{count}",
   "@supporterSummaryOneTimeCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "supporterSummarySnackCount": "おやつ ×{count}",
   "@supporterSummarySnackCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "supporterSummaryCoffeeCount": "ドリンク ×{count}",
   "@supporterSummaryCoffeeCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "supporterSummaryLunchCount": "ランチ ×{count}",
   "@supporterSummaryLunchCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "supporterSummaryLessThanMonth": "1か月未満",
   "supporterSummaryDurationMonths": "{count}か月",
   "@supporterSummaryDurationMonths": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "supporterSummarySinceLabel": "応援開始",
@@ -1181,7 +1437,7 @@
   "supporterSummaryOngoingLabel": "継続中",
   "supporterSummarySupportPeriodLabel": "応援期間",
   "supporterImpactTitle": "応援でできること",
-  "supporterImpactBody": "CC Pocket が気に入ったら、継続開発を応援してもらえるとうれしいです。アプリはこれからも無料の OSS として続けていきます。",
+  "supporterImpactBody": "Sozoro が気に入ったら、継続開発を応援してもらえるとうれしいです。アプリはこれからも無料の OSS として続けていきます。",
   "supporterImpactAiTitle": "開発と運用のコスト",
   "supporterImpactAiBody": "AI 利用料、実機確認、テスト、配布まわりなどの継続コストを支えます。",
   "supporterImpactDevicesTitle": "端末とテスト",
@@ -1201,19 +1457,23 @@
   "supporterLearnMoreTitle": "購入と応援について",
   "supporterLearnMoreBody": "無料で提供し続ける考え方や、購入の復元の仕組みを確認できます。",
   "supporterOpenLinkFailed": "案内ページを開けませんでした。",
-  "supporterPurchaseSuccess": "CC Pocket を応援してくれてありがとうございます。",
+  "supporterPurchaseSuccess": "Sozoro を応援してくれてありがとうございます。",
   "supporterPurchaseCancelled": "購入をキャンセルしました。",
   "supporterPurchaseFailed": "購入に失敗しました: {message}",
   "@supporterPurchaseFailed": {
     "placeholders": {
-      "message": { "type": "String" }
+      "message": {
+        "type": "String"
+      }
     }
   },
   "supporterRestoreSuccess": "購入情報を復元しました。",
   "supporterRestoreFailed": "復元に失敗しました: {message}",
   "@supporterRestoreFailed": {
     "placeholders": {
-      "message": { "type": "String" }
+      "message": {
+        "type": "String"
+      }
     }
   },
   "gitDiscardAllChangesTitle": "すべての変更を破棄しますか",
@@ -1222,8 +1482,9 @@
   "gitDiscardFileUnstagedChangesMessage": "このファイルの未ステージ変更をすべて破棄します。",
   "gitDiscardHunkUnstagedChangesMessage": "このハンクの未ステージ変更を破棄します。",
   "googleSearchSelectionAction": "Google で検索",
-  "approvalQuestionNotificationTitle": "質問があります - ccpocket",
-  "approvalRequiredNotificationTitle": "承認待ち - ccpocket",
+  "copyAsMarkdownSelectionAction": "Markdown でコピー",
+  "approvalQuestionNotificationTitle": "質問があります - Sozoro",
+  "approvalRequiredNotificationTitle": "承認待ち - Sozoro",
   "exitPlanModeNotificationBody": "作成したプランの確認が必要です",
   "renderErrorFallback": "このコンテンツを表示できませんでした",
   "localUrlTitle": "ローカルURLの開き方",
@@ -1271,6 +1532,9 @@
   "savedToPhotos": "写真に保存しました",
   "saveToPhotosFailed": "写真に保存できませんでした。非対応の形式の可能性があります。",
   "photosPermissionDenied": "画像・動画を保存するには、設定で写真の追加を許可してください。",
+  "saveToFile": "ファイルに保存",
+  "savedToFile": "保存しました",
+  "saveToFileFailed": "ファイルを保存できませんでした。",
   "browserTitle": "ファイル",
   "browserSearch": "ファイル名・パスで検索",
   "browserBack": "戻る",
@@ -1295,6 +1559,7 @@
   "finderRevealLocalOnly": "このMacのBridgeであることを確認できませんでした。接続先を確認して、もう一度お試しください。",
   "finderRevealUpdateBridge": "Finderで表示するにはBridgeを更新してください。",
   "finderRevealFailed": "Finderで表示できませんでした。ファイルとBridgeの接続を確認してください。",
+  "finderRevealNotAllowed": "この場所はBridgeが許可したフォルダの外にあります。Bridge設定の「閲覧のみ許可するフォルダ」に追加すると表示できます。",
   "performanceModeBridgeUpdate": "通信量を減らすにはBridgeの更新が必要です。現在は画面上の非表示のみ対応しています。",
   "liteMode": "パフォーマンスモード",
   "liteModeDescription": "Bridgeから送るツール履歴や途中の画像を削減します。生成画像・添付画像・Explorerの画像は表示します。",
@@ -1323,7 +1588,7 @@
     }
   },
   "demoTry": "接続せずに試す",
-  "demoTitle": "CC Pocketを体験",
+  "demoTitle": "Sozoroを体験",
   "demoExit": "体験を終了",
   "demoRestart": "もう一度試す",
   "demoDisclaimer": "オフライン体験 · 応答はサンプルです。AIの利用やファイルの変更は行いません。",
@@ -1340,8 +1605,8 @@
   "demoCompleted": "サンプルの編集が完了しました。下の差分で追加・削除された行を確認できます。実際のファイルは変更していません。",
   "demoRejected": "編集を拒否しました。変更はありません。ツールの操作は自分で判断できます。",
   "demoDiffSummary": "サンプル差分 · 1行追加、1行削除",
-  "demoFinish": "自分のBridgeに接続すると、実際のプロジェクトとAIエージェントで作業できます。",
-  "demoConnect": "自分のBridgeを設定する",
+  "demoFinish": "自分の Mac / PC に接続すると、実際のプロジェクトとAIエージェントで作業できます。",
+  "demoConnect": "自分の Mac / PC を設定する",
   "liteModeDurationSeconds": "{seconds}秒",
   "@liteModeDurationSeconds": {
     "placeholders": {
@@ -1380,6 +1645,991 @@
       },
       "hours": {
         "type": "int"
+      }
+    }
+  },
+  "mediaFeedbackComments": "素材への指示",
+  "mediaFeedbackAtTime": "この時刻にコメント",
+  "mediaFeedbackWhole": "全体",
+  "mediaFeedbackVideoHint": "動画への指示…",
+  "mediaFeedbackImageHint": "この画像への指示…",
+  "mediaFeedbackDone": "完了",
+  "mediaFeedbackSendHint": "自動保存 · チャット送信時に末尾へ追加",
+  "mediaFeedbackSendError": "素材を添付できませんでした。接続と画像の枚数を確認してください（最大5枚）。指示は下書きに残っています。",
+  "mediaFeedbackSourceChanged": "この素材はコメント作成後に更新されています。内容と時刻を確認してください。",
+  "mediaFeedbackConfirmSource": "更新後の素材に適用",
+  "diffCommentHint": "{line} へのコメント…",
+  "@diffCommentHint": {
+    "placeholders": {
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "diffCommentOutdated": "変更されたためコメント元の行が見つかりません",
+  "newProject": "新しいプロジェクトを作る",
+  "existingProject": "既存のプロジェクトで始める",
+  "multiProjectStart": "マルチプロジェクトで始める",
+  "multiProjectHint": "アプリとAPIなど、複数のプロジェクトをまとめてAIに扱わせます。フォルダやGitリポジトリは別々のまま、同じセッションで作業できます。",
+  "newProjectName": "フォルダ名",
+  "newProjectParent": "保存先フォルダ",
+  "newProjectDescription": "作りたいもの（任意）",
+  "newProjectGit": "Gitで変更を管理する",
+  "newProjectSettingsSource": "AI設定の引き継ぎ元",
+  "newProjectNoSource": "引き継がない",
+  "newProjectSettingsHint": "CLAUDE.md・AGENTS.md・共有AI設定・スキルなどを下書きとしてコピーします。認証情報・ローカル専用設定・履歴は対象外です。最初のメッセージで新プロジェクト向けの調整を依頼します。",
+  "newProjectCreate": "プロジェクトを作成",
+  "projectSetupWorking": "準備しています…",
+  "projectSetupCreated": "作成済み",
+  "projectSetupUpdateHint": "応答を確認できませんでした。Bridgeの接続とバージョンを確認してください。古いBridgeの場合は更新が必要です。作成済みのフォルダは既存プロジェクトから開けます。",
+  "projectSetupAdaptPrompt": "まず .ccpocket-bootstrap 内のAI設定の下書きを確認し、この新プロジェクト向けに調整してください。元プロジェクト固有のパス・構成・リリース手順を取り除き、使える開発規約とスキルを適切な場所へ配置してください。参照元は変更しないでください。hooks・外部コマンド・MCPなどの実行設定は、内容と参照先を説明し確認を得てから有効にしてください。調整内容を説明した後、依頼したプロジェクトの作成を進めてください。",
+  "trustProject": "このプロジェクトをCodexで信頼する",
+  "trustProjectHint": "このフォルダのCodex設定・hooks・rulesの読み込みを許可します。コマンドの実行権限とは別の設定です。",
+  "initializeGit": "Gitを初期化する",
+  "projectSetupDone": "設定を保存しました",
+  "gitNoCommits": "まだコミットがありません",
+  "gitHistoryTitle": "履歴",
+  "gitHistoryTooltip": "コミット履歴",
+  "gitHistoryErrorTitle": "履歴を読み込めませんでした",
+  "gitHistoryErrorUnsupportedBody": "このBridgeはコミット履歴の表示に対応していません。Bridgeを最新版に更新してから、再度お試しください。",
+  "gitHistoryErrorTooLargeBody": "このコミットは差分が大きすぎて表示できません。",
+  "gitHistoryCopyHash": "ハッシュをコピー",
+  "sessionProject": "プロジェクト",
+  "createProjectShort": "作成",
+  "multiProjectShort": "マルチ",
+  "changeProjectLocation": "変更",
+  "chooseExistingFolder": "既存フォルダを選択",
+  "defaultInputDelivery": "実行中に送るメッセージ",
+  "defaultInputDeliverySubtitle": "送信ボタンの既定動作です。長押しでもう一方を選べます。",
+  "skillTriggerStyle": "スキル呼び出し記号",
+  "skillTriggerStyleSubtitle": "/ と $ のどちらでもスキル候補を出せます。送信時は Claude なら /、Codex なら $ に自動で変換します。",
+  "skillTriggerStyleBoth": "両方",
+  "skillTriggerStyleSlash": "常に /",
+  "skillTriggerStyleDollar": "常に $",
+  "inputDeliverySteer": "差し込む",
+  "inputDeliveryQueue": "キュー",
+  "inputDeliverySteerDescription": "実行中のターンを止めずに指示を追加します",
+  "inputDeliveryQueueDescription": "現在のターンが終わってから送信します",
+  "sendAsSteer": "今のターンに差し込む",
+  "sendAsQueue": "次のターンにキュー",
+  "backgroundTasksRunning": "バックグラウンドで実行中",
+  "backgroundTasksMore": "他{count}件",
+  "@backgroundTasksMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionCardBackgroundTasks": "バックグラウンド {count}",
+  "@sessionCardBackgroundTasks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionCardTerminals": "{count, plural, =1{ターミナル起動中} other{ターミナル {count} 個が起動中}}",
+  "@sessionCardTerminals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "liteModeBackground": "バックグラウンド実行中",
+  "sessionCardBackgroundAgents": "サブエージェント {count}",
+  "@sessionCardBackgroundAgents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backgroundTasksStop": "バックグラウンドタスクを停止",
+  "recentFilterPinnedOnly": "ピン留め",
+  "recentFilterProjectsSummary": "{name} +{count}",
+  "@recentFilterProjectsSummary": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recentFilterPeriod": "期間",
+  "recentDateToday": "今日",
+  "recentDateYesterday": "昨日",
+  "recentDateDayBeforeYesterday": "一昨日",
+  "recentDateLast7Days": "過去7日",
+  "recentDateLast30Days": "過去30日",
+  "recentDateCustom": "期間を指定…",
+  "recentDateAnyTime": "すべての期間",
+  "recentFilterClear": "クリア",
+  "recentAdvancedSearch": "高度な検索",
+  "recentAdvancedConditions": "詳細条件 {count}",
+  "@recentAdvancedConditions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recentDisplaySettings": "表示設定",
+  "recentLayout": "レイアウト",
+  "recentLayoutList": "リスト",
+  "recentLayoutGrouped": "プロジェクトごと",
+  "recentCardText": "カードに表示する発言",
+  "recentPinnedSection": "ピン留め",
+  "recentFavoriteProjects": "お気に入り",
+  "recentOtherProjects": "その他のプロジェクト",
+  "recentSelectFavorites": "お気に入りをすべて選択",
+  "recentNoFavoriteProjects": "☆ をタップするとお気に入りに追加できます",
+  "recentProjectPickerTitle": "プロジェクトで絞り込み",
+  "recentApply": "適用",
+  "recentReset": "リセット",
+  "recentKeywords": "キーワード",
+  "recentKeywordsHint": "名前・発言・要約・プロジェクト・ブランチ",
+  "recentSearchContent": "会話の本文も検索",
+  "recentSearchContentHint": "時間がかかります。ユーザーとAIのメッセージが対象です",
+  "recentDateField": "基準にする日時",
+  "recentDateFieldModified": "最終更新",
+  "recentDateFieldCreated": "作成",
+  "recentNamedOnly": "名前付きのみ",
+  "recentPinnedOnly": "ピン留めのみ",
+  "recentAiTool": "AI ツール",
+  "recentRequiresBridgeUpdate": "Bridge を更新すると使えます",
+  "recentMatchedIn": "一致: {field}",
+  "@recentMatchedIn": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "recentMatchName": "名前",
+  "recentMatchFirstPrompt": "最初の発言",
+  "recentMatchLastPrompt": "最後の発言",
+  "recentMatchSummary": "要約",
+  "recentMatchProject": "プロジェクト",
+  "recentMatchBranch": "ブランチ",
+  "recentMatchContent": "本文",
+  "recentFavoriteTooltip": "お気に入り",
+  "contextCompactionTitle": "コンテキストを圧縮しました",
+  "contextCompactionManual": "手動",
+  "contextCompactionAuto": "自動",
+  "contextCompactionTokens": "{before} → {after} tokens",
+  "@contextCompactionTokens": {
+    "placeholders": {
+      "before": {
+        "type": "String"
+      },
+      "after": {
+        "type": "String"
+      }
+    }
+  },
+  "contextCompactionShowSummary": "要約を表示",
+  "contextCompactionHideSummary": "要約を隠す",
+  "contextCompactionOpenTranscript": "以前のやり取りを見る",
+  "contextCompactionInProgress": "コンテキストを圧縮中…",
+  "olderHistoryTitle": "古いメッセージは省略されています",
+  "transcriptTitle": "以前のやり取り",
+  "transcriptLoadOlder": "さらに古いメッセージを読み込む",
+  "transcriptEmpty": "表示できるメッセージがありません",
+  "transcriptLoadFailed": "メッセージを読み込めませんでした",
+  "transcriptBridgeUpdate": "以前のやり取りを表示するにはBridgeの更新が必要です。",
+  "githubIssuesAndPrs": "Issue / PR",
+  "githubTabIssues": "Issue",
+  "githubTabPrs": "PR",
+  "githubDraft": "Draft",
+  "githubFilterHideDrafts": "Draftを隠す",
+  "githubFilterDependabotOnly": "dependabotのみ",
+  "githubFilterLabel": "ラベル",
+  "githubFilterAllLabels": "すべてのラベル",
+  "githubEmptyPrs": "オープンなPRはありません",
+  "githubEmptyIssues": "オープンなIssueはありません",
+  "githubEmptyFiltered": "条件に合う項目がありません",
+  "githubOpenOnGitHub": "GitHubで開く",
+  "githubRecentComments": "最近のコメント",
+  "githubNoComments": "コメントはまだありません",
+  "githubNoDescription": "説明はありません",
+  "githubSelectAll": "すべて選択",
+  "githubStartFromIssueOrPr": "Issue / PR から始める",
+  "githubSelect": "選択",
+  "githubDeselect": "選択を解除",
+  "githubClearSelection": "選択をすべて解除",
+  "githubSelectAllSkipsDrafts": "Draftは除外されます。含めるには個別にタップしてください。",
+  "githubSelectedCount": "{count}件を選択中",
+  "@githubSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "githubErrorGhMissingTitle": "GitHub CLIが見つかりません",
+  "githubErrorGhMissingBody": "接続先の Mac / PC に GitHub CLI（gh）をインストールしてから、再度お試しください。",
+  "githubErrorUnauthenticatedTitle": "GitHub CLIがログインしていません",
+  "githubErrorUnauthenticatedBody": "接続先の Mac / PC で次のコマンドを実行してから、再度お試しください。",
+  "githubErrorNotGithubTitle": "GitHubリポジトリではありません",
+  "githubErrorNotGithubBody": "このプロジェクトのoriginリモートはGitHubを指していません。",
+  "githubErrorFailedTitle": "GitHubから読み込めませんでした",
+  "githubErrorTimeoutBody": "接続先から応答がありません。接続を確認して再度お試しください。",
+  "githubErrorUnsupportedTitle": "Bridgeの更新が必要です",
+  "githubErrorUnsupportedBody": "このBridgeはIssue / PRの表示に対応していません。Bridgeを最新版に更新してから、再度お試しください。",
+  "githubChecksSuccess": "CI成功",
+  "githubChecksFailure": "CI失敗",
+  "githubChecksPending": "CI実行中",
+  "githubScreenTitle": "GitHub",
+  "githubTabActions": "Actions",
+  "githubOpen": "Open",
+  "githubAuthorBadge": "Author",
+  "githubCommentsCount": "{count}件のコメント",
+  "@githubCommentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "githubLatestCommentsShown": "全{total}件中、最新の{shown}件を表示",
+  "@githubLatestCommentsShown": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "githubFilesChanged": "{count}ファイル",
+  "@githubFilesChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "githubFilterWorkflow": "ワークフロー",
+  "githubFilterAllWorkflows": "すべてのワークフロー",
+  "githubEmptyRuns": "ワークフローの実行履歴はありません",
+  "githubAutoRefreshing": "自動更新中",
+  "githubRunJobs": "ジョブ",
+  "githubNoJobs": "ジョブはまだありません",
+  "githubRunStatusQueued": "待機中",
+  "githubRunStatusInProgress": "実行中",
+  "githubRunStatusSuccess": "成功",
+  "githubRunStatusFailure": "失敗",
+  "githubRunStatusCancelled": "キャンセル",
+  "githubRunStatusSkipped": "スキップ",
+  "settingsEnabledModels": "利用するモデル",
+  "settingsEnabledModelsDescription": "モデル選択に表示するモデルを絞り込みます。すべて選択すると制限なしで表示されます。",
+  "settingsEnabledModelsAll": "すべて表示",
+  "settingsEnabledModelsSelectAll": "すべて選択",
+  "settingsEnabledModelsClearAll": "すべて解除",
+  "settingsEnabledModelsAtLeastOne": "1つ以上のモデルを選択してください",
+  "settingsEnabledModelsLoading": "モデル一覧を読み込み中…",
+  "settingsEnabledModelsUnavailable": "Mac / PC に接続すると利用可能なモデル一覧を取得できます",
+  "settingsModelPickerStyle": "モデルの選択方法",
+  "settingsModelPickerStyleSubtitle": "モデル名をタップしたときの表示方法。メニューにするとシートを重ねずその場で選べます。",
+  "modelPickerStyleBottomSheet": "シート",
+  "modelPickerStylePopupMenu": "メニュー",
+  "handoffTo": "{agent}に引き継ぐ",
+  "@handoffTo": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "handoffConfirmBody": "{source}が引き継ぎメモを書いたあと、このセッションを停止し、{agent}が同じディレクトリで続きを行います。実行中のターンは中断されます。",
+  "@handoffConfirmBody": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "handoffInstructionLabel": "{agent}への指示（任意）",
+  "@handoffInstructionLabel": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "handoffInstructionHint": "空欄なら作業の続きを任せます",
+  "handoffConfirmAction": "引き継ぐ",
+  "handoffStarted": "{agent}への引き継ぎを開始しました",
+  "@handoffStarted": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "handoffCardFrom": "{source}から引き継ぎ",
+  "@handoffCardFrom": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "handoffCardNoteRequest": "{agent}への引き継ぎメモを依頼",
+  "@handoffCardNoteRequest": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMessageFrom": "{name}からのメッセージ",
+  "@sessionMessageFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMessageNoticeFrom": "{name}からの連絡",
+  "@sessionMessageNoticeFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMessageReplyFrom": "{name}からの返信",
+  "@sessionMessageReplyFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMessageFailureFrom": "{name}から返信なし",
+  "@sessionMessageFailureFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMessageOpenSender": "送信元のセッションを開く",
+  "sessionMessageSenderGone": "送信元のセッションは終了しています",
+  "sessionSendTo": "{name}へ送信",
+  "@sessionSendTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionSendNoReply": "返信不要",
+  "sessionListChecked": "他のセッションを確認",
+  "sessionReplyPostponed": "返信を保留",
+  "sessionReadChecked": "{name}の発言を確認",
+  "@sessionReadChecked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionInboxWaiting": "他のセッションから{count}件が待機中",
+  "@sessionInboxWaiting": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionInboxHeldByLimit": "自動で始められる回数の上限に達しました。このセッションに入力すると届きます",
+  "sessionInboxWaitingForIdle": "このセッションが空いたら届きます",
+  "sessionInboxOpen": "待機中のメッセージを見る",
+  "sessionInboxSheetTitle": "待機中のメッセージ",
+  "sessionInboxDiscard": "破棄",
+  "sessionInboxDiscardAll": "すべて破棄",
+  "sessionInboxBadge": "受信 {count}",
+  "@sessionInboxBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeTitle": "このMacのBridge",
+  "localBridgeSettingsSubtitle": "状態・ペアリング・設定",
+  "localBridgeStatusRunning": "稼働中",
+  "localBridgeStatusDetail": "v{version}・ポート {port}",
+  "@localBridgeStatusDetail": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeStatusCounts": "セッション {sessions}・接続中の端末 {clients}",
+  "@localBridgeStatusCounts": {
+    "placeholders": {
+      "sessions": {
+        "type": "int"
+      },
+      "clients": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeNotRunningTitle": "Bridgeが起動していません",
+  "localBridgeNotRunningBody": "ポート {port} で応答がありません。ターミナルで次のコマンドを実行して起動してください。",
+  "@localBridgeNotRunningBody": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeSecretUnavailableTitle": "このBridgeは管理できません",
+  "localBridgeSecretUnavailableBody": "Bridgeは動いていますが、ペアリング情報を読み取れません。別のユーザーが起動しているか、Bridgeが古い可能性があります。",
+  "localBridgeUpdateRequiredTitle": "Bridgeの更新が必要です",
+  "localBridgeUpdateRequiredBody": "このBridgeはアプリからの管理に対応していません。最新版に更新して再起動してください。",
+  "localBridgeErrorTitle": "Bridgeの情報を取得できませんでした",
+  "localBridgeRestartRequired": "一部の変更は再起動後に反映されます",
+  "localBridgeRestartNow": "再起動して反映",
+  "localBridgeRestarting": "再起動中…",
+  "localBridgeRestartToUpdate": "再起動して更新",
+  "localBridgeRestartingToUpdate": "再起動して更新中…",
+  "localBridgeRestartConfirmTitle": "Bridgeを再起動しますか？",
+  "localBridgeRestartToUpdateConfirmTitle": "Bridgeを再起動して更新しますか？",
+  "localBridgeRestartToUpdateConfirmVersion": "v{current} → v{target} に更新されます。",
+  "@localBridgeRestartToUpdateConfirmVersion": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgeUpdateRestartBanner": "v{version} があります。再起動すると最新版に更新されます",
+  "@localBridgeUpdateRestartBanner": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgeUpdateManualRestartBanner": "v{version} があります。手動で再起動すると最新版に更新されます",
+  "@localBridgeUpdateManualRestartBanner": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgeRestartConfirmBody": "接続中の端末は自動で再接続します。",
+  "localBridgeRestartConfirmSessions": "実行中のセッション {count} 件が中断されます。",
+  "@localBridgeRestartConfirmSessions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeNotSupervised": "このBridgeは手動で起動されているため、アプリから再起動できません。起動したターミナルで再起動してください。",
+  "localBridgeRestartFailed": "Bridgeが再起動しませんでした",
+  "localBridgeActionFailed": "操作に失敗しました",
+  "localBridgeInvalidSettings": "保存できない設定があります",
+  "localBridgeChangePort": "別のポートのBridgeを管理",
+  "localBridgePairingTitle": "スマホをつなぐ",
+  "localBridgePairingBody": "スマホのSozoroでQRコードを読み取ると接続できます。",
+  "localBridgePairingSensitive": "QRコードにはAPIキーが含まれます。画面共有に注意してください。",
+  "localBridgePairingNoAddress": "他の端末から届くアドレスが見つかりません。Wi-FiかTailscaleに接続してください。",
+  "localBridgeCopyLink": "接続リンクをコピー",
+  "localBridgeShowQr": "QRコードを表示",
+  "localBridgeHideQr": "QRコードを隠す",
+  "localBridgeRotateKey": "APIキーを再生成",
+  "localBridgeRotateKeyConfirmBody": "再起動後、ペアリング済みの端末はQRコードを読み直す必要があります。",
+  "localBridgeRotateKeyDone": "APIキーを再生成しました。再起動後に有効になります。",
+  "localBridgeAuthDisabled": "認証が無効です。このポートに届く人は誰でもエージェントを操作できます。",
+  "localBridgeToolsTitle": "必要なツール",
+  "localBridgeToolsReady": "準備ができています",
+  "localBridgeToolsNotReady": "Node.js・Gitと、エージェントが1つ以上必要です",
+  "localBridgeToolsUnsupported": "ツールの確認にはBridgeの更新が必要です",
+  "localBridgeToolReady": "利用可能",
+  "localBridgeToolNotInstalled": "未インストール",
+  "localBridgeToolNeedsSetup": "セットアップが必要",
+  "localBridgeToolInstall": "インストール",
+  "localBridgeToolSetup": "セットアップ",
+  "localBridgeToolDocs": "公式ガイドを開く",
+  "localBridgeToolRecheck": "再チェック",
+  "localBridgeToolRunInTerminal": "ターミナルで実行してから再チェックしてください。",
+  "localBridgeToolRequired": "必須",
+  "localBridgeToolAgent": "エージェント",
+  "localBridgeToolOptional": "任意",
+  "localBridgeToolDescNode": "Bridgeの実行に必要です",
+  "localBridgeToolDescGit": "差分の表示やブランチ操作に使います",
+  "localBridgeToolDescClaude": "Claude Codeのセッションに使います",
+  "localBridgeToolDescCodex": "Codexのセッションに使います",
+  "localBridgeToolDescAntigravity": "Antigravityのセッションに使います",
+  "localBridgeToolDescGh": "GitHubのIssue・PRの表示に使います",
+  "localBridgeToolDescTailscale": "外出先から安全に接続できます",
+  "localBridgeGroupNetwork": "ネットワーク",
+  "localBridgeGroupAccess": "アクセス範囲",
+  "localBridgeGroupAgents": "エージェント",
+  "localBridgeGroupSecurity": "セキュリティ",
+  "localBridgeSettingPort": "ポート",
+  "localBridgeSettingHost": "待ち受けアドレス",
+  "localBridgeSettingPublicWsUrl": "公開URL",
+  "localBridgeSettingPublicWsUrlDesc": "QRコードに使う ws:// または wss:// のURL",
+  "localBridgeSettingAllowedDirs": "プロジェクトを開けるフォルダ",
+  "localBridgeSettingReadOnlyDirs": "閲覧のみ許可するフォルダ",
+  "localBridgeSettingFileDownloadAllowAllPaths": "すべてのファイルの共有を許可",
+  "localBridgeSettingFileDownloadAllowAllPathsDesc": "プロジェクト外のファイルもダウンロードできるようになります",
+  "localBridgeSettingInsecureNoAuth": "認証を無効にする",
+  "localBridgeSettingInsecureNoAuthDesc": "非推奨。ポートに届く人は誰でも操作できます",
+  "localBridgeSettingAllowClaudeOAuth": "Claudeのサブスクリプションログインを使う",
+  "localBridgeSettingCodexAppServerMode": "Codex app-serverの共有",
+  "localBridgeSettingCodexSharedAppServerUrl": "共有app-serverのURL",
+  "localBridgeSettingCodexAssistModel": "Codexアシストのモデル",
+  "localBridgeSettingCodexAssistReasoningEffort": "Codexアシストの推論強度",
+  "localBridgeSettingNotifyGoalTurnCompleted": "Goalの途中のターンも通知",
+  "localBridgeSettingSessionMessaging": "セッション間メッセージ（実験的）",
+  "localBridgeSettingSessionMessagingDesc": "同じプロジェクトのセッションのエージェント同士が、メッセージを送り合えるようにします。別のセッションからの依頼で、操作していないセッションのターンが始まることがあります。有効にした後に始めたセッションから使えます。無効にするには再起動が必要です",
+  "localBridgeSettingAntigravityApiKey": "AntigravityのAPIキー",
+  "localBridgeCodexModePrivate": "共有しない",
+  "localBridgeCodexModeManaged": "Bridgeが起動する",
+  "localBridgeCodexModeExternal": "外部のapp-serverを使う",
+  "localBridgeSettingLockedByEnv": "環境変数 {env} で指定されています",
+  "@localBridgeSettingLockedByEnv": {
+    "placeholders": {
+      "env": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgeSettingNotSet": "未設定",
+  "localBridgeSettingNeedsRestart": "保存後、再起動すると反映されます",
+  "localBridgeSettingsApplied": "保存して反映しました",
+  "localBridgeSettingConfigured": "設定済み",
+  "localBridgeSettingResetToDefault": "既定に戻す",
+  "localBridgeAllowedDirsAll": "すべてのフォルダ（制限なし）",
+  "localBridgeAddFolder": "フォルダを追加",
+  "localBridgePermissionsTitle": "macOSの権限",
+  "localBridgePermissionsFooter": "フルディスクアクセスと画面収録の一覧では「Sozoro」として表示されます。変更はBridgeを再起動すると反映されます。",
+  "localBridgePermissionsDialogTitle": "macOSの権限を確認",
+  "localBridgePermissionsDialogBody": "Bridgeを起動しました。バックグラウンドでの継続実行や、プロジェクトフォルダ・エージェントのセッションへのスムーズなアクセスのため、以下の権限をシステム設定で許可してください。あとからいつでも変更できます。",
+  "localBridgePermissionLoginItem": "バックグラウンドでの実行",
+  "localBridgePermissionLoginItemDesc": "ログイン時にBridgeを起動し、アプリを閉じても動かし続けます",
+  "localBridgePermissionFullDisk": "フルディスクアクセス",
+  "localBridgePermissionFullDiskDesc": "書類・デスクトップ・ダウンロードや外付けディスクにあるプロジェクトを、Macでの確認ダイアログなしで扱えます",
+  "localBridgePermissionScreenCapture": "画面収録",
+  "localBridgePermissionScreenCaptureDesc": "スマホからこのMacのスクリーンショットを撮る機能に使います",
+  "localBridgePermissionLocalNetwork": "ローカルネットワーク",
+  "localBridgePermissionLocalNetworkDesc": "エージェントが同じネットワークの機器（開発サーバーや実機など）に接続するときに使います",
+  "localBridgePermissionRequired": "必須",
+  "localBridgePermissionRecommended": "推奨",
+  "localBridgePermissionOptional": "任意",
+  "localBridgePermissionGranted": "許可済み",
+  "localBridgePermissionMissing": "許可されていません",
+  "localBridgePermissionUnknown": "状態はシステム設定で確認してください",
+  "localBridgePermissionOpenSettings": "設定を開く",
+  "localBridgePermissionsDialogLater": "あとで設定",
+  "localBridgePermissionsDialogFooter": "フルディスクアクセスの一覧では「Sozoro」として表示されます。変更はBridgeを再起動すると反映されます。",
+  "localBridgeOptionalPermissionsToggle": "オプションの権限",
+  "localBridgeOptionalPermissionsSubtitle": "画面収録・ローカルネットワーク",
+  "localBridgeFirstRunReadyTitle": "このMacのBridgeの準備ができました",
+  "localBridgeFirstRunReadyBody": "このままこのMacで使い始めるか、下のQRコードをスマホのSozoroで読み取って接続できます。",
+  "localBridgeFirstRunConnectHere": "このMacで使い始める",
+  "localBridgeDownloadNodeInstaller": "Node.js インストーラー (.pkg) をダウンロード",
+  "localBridgeDownloadNodeInstallerHint": "Homebrew やターミナルを使わずに、公式の macOS インストーラーからインストールできます。",
+  "guideLocalBridgeStepPermissions": "macOSの権限を許可する",
+  "guideLocalBridgeStepPermissionsDetail": "起動後に出る案内から、フルディスクアクセスなどをシステム設定で有効にします。Bridgeの管理画面でいつでも確認できます。",
+  "localBridgeSettingPortDesc": "スマホなどが接続するポート番号（既定: 8765）",
+  "localBridgeSettingHostDesc": "接続を受け付けるアドレス。0.0.0.0 はすべてのネットワーク、127.0.0.1 はこのMacだけ（既定: 0.0.0.0）",
+  "localBridgeSettingAllowedDirsDesc": "この中にあるフォルダだけをプロジェクトとして開けます（既定: ホームフォルダ）",
+  "localBridgeSettingReadOnlyDirsDesc": "プロジェクトの外でも、ファイルのプレビュー・ダウンロード・Finder表示だけを許可します",
+  "localBridgeSettingAllowClaudeOAuthDesc": "APIキーではなくClaudeのサブスクリプションでClaude Codeを動かします。利用規約上のリスクを確認のうえ有効にしてください",
+  "localBridgeSettingAntigravityApiKeyDesc": "Antigravityで使うGemini APIキー。未設定ならagyのGoogleログインを使います",
+  "localBridgeSettingCodexAppServerModeDesc": "Codexのapp-serverをターミナルのCodexと共有するか（実験的）",
+  "localBridgeSettingCodexSharedAppServerUrlDesc": "共有するapp-serverの ws:// URL。外部のapp-serverを使うときは必須です",
+  "localBridgeSettingCodexAssistModelDesc": "セッション名の自動生成やコミットメッセージ作成に使うモデル",
+  "localBridgeSettingCodexAssistReasoningEffortDesc": "上記の補助機能の推論強度（既定: none）",
+  "localBridgeSettingNotifyGoalTurnCompletedDesc": "CodexのGoalが進行中でも、ターンが終わるたびに通知します",
+  "localBridgeChooseFolder": "フォルダを選ぶ…",
+  "localBridgeFolderPathLabel": "パスを入力して追加",
+  "localBridgeFoldersEmpty": "フォルダはまだ登録されていません",
+  "localBridgeFolderSuggestionsTitle": "よく使われるフォルダ",
+  "localBridgeFolderSuggestionAdded": "追加済み",
+  "localBridgeFolderSuggestionTmpTitle": "一時フォルダ",
+  "localBridgeFolderSuggestionTmpDesc": "エージェントがスクリーンショットや生成したファイルの置き場によく使います",
+  "localBridgeFolderSuggestionAntigravityTitle": "Antigravityの成果物",
+  "localBridgeFolderSuggestionAntigravityDesc": "Antigravityが計画書や生成した画像を保存します",
+  "localBridgeUnsavedChanges": "未保存の変更があります",
+  "localBridgeDiscard": "破棄",
+  "localBridgeSaved": "保存しました",
+  "localBridgeLogsTitle": "ログ",
+  "localBridgeLogsSubtitle": "Bridgeの最近の出力",
+  "localBridgeLogsEmpty": "ログはありません",
+  "localBridgeConnectHere": "このアプリから接続",
+  "localBridgeStart": "Bridgeを起動",
+  "localBridgeStop": "停止",
+  "localBridgeStarting": "起動中…（初回は1分ほどかかることがあります）",
+  "localBridgeStopping": "停止中…",
+  "localBridgeStartBody": "ボタンを押すと、このMacでBridgeが起動します。",
+  "localBridgeManagedNote": "アプリを閉じてもBridgeは動き続け、ログイン時に自動で起動します。",
+  "localBridgeManualStartHint": "ターミナルから起動することもできます。",
+  "localBridgeStopConfirmTitle": "Bridgeを停止しますか？",
+  "localBridgeStopConfirmBody": "接続中の端末は切断され、ログイン時の自動起動も解除されます。",
+  "localBridgeRequiresApproval": "システム設定の「一般 > ログイン項目と機能拡張」で「CC Pocket Bridge」を許可してください。",
+  "localBridgeNodeMissing": "Node.js が見つかりません。インストールすると自動で起動します。",
+  "localBridgeNodeTooOld": "Node.js {version} は古すぎます。22.19 以上に更新すると自動で起動します。",
+  "@localBridgeNodeTooOld": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgePortInUse": "ポート {port} は別のプログラムが使用中です。",
+  "@localBridgePortInUse": {
+    "placeholders": {
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "localBridgeStartFailed": "Bridgeの起動を確認できませんでした",
+  "localBridgeInstallFailed": "npm で Bridge をダウンロードできませんでした。自動で再試行します。ネットワーク接続を確認してください。詳細は ~/.ccpocket/logs/bridge.log にあります。",
+  "localBridgeSafeMode": "保存された設定では起動できなかったため、既定の設定で動いています。設定を見直して再起動してください。",
+  "guideLocalBridgeTitle": "このMacで\nBridgeを動かす",
+  "guideLocalBridgeDescription": "Bridgeは、スマホとこのMacのエージェントをつなぐ小さなサーバーです。macOS版ではアプリから起動・管理できます。",
+  "guideLocalBridgeStep1": "「Bridgeを起動」を押す",
+  "guideLocalBridgeStep1Detail": "アプリを閉じても動き続け、ログイン時に自動で起動します。",
+  "guideLocalBridgeStep2": "必要なツールを確認する",
+  "guideLocalBridgeStep2Detail": "Node.js、Git、Codex・Claude Code・Antigravity などの導入状況と、インストール用コマンドを確認できます。",
+  "guideLocalBridgeStep3": "この Mac で接続・スマホで QR スキャン",
+  "guideLocalBridgeStep3Detail": "「このアプリから接続」ですぐ使い始められます。スマホからも使う場合は、同じ画面の QR コードを読み取ります。",
+  "guideLocalBridgeOpen": "Bridgeの管理を開く",
+  "guideBridgeMacAppNote": "Macをお使いなら、macOS版Sozoroを入れるとアプリからBridgeを起動でき、下のコマンドは不要です。",
+  "bridgeAuthRequiredLocalBody": "{host} の Bridge が API キーを必要としています。このMacのBridgeの管理画面から、このアプリを接続できます。",
+  "@bridgeAuthRequiredLocalBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "localBridgeUnregister": "自動起動を解除",
+  "guideStepProgress": "STEP {current} / {total}",
+  "@guideStepProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "guideCopyLink": "リンクをコピー",
+  "guideSendToMac": "Mac に送る",
+  "guideSendToPc": "PC に送る",
+  "guideOpenWebsite": "ページを開く",
+  "guideShareMacDownloadMessage": "Sozoro for macOS: {url}",
+  "@guideShareMacDownloadMessage": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "guideShareBridgeCommandMessage": "Sozoro Bridge:\n{command}",
+  "@guideShareBridgeCommandMessage": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "guideAboutDesktopTitle": "Sozoro へようこそ",
+  "guideAboutMacDescription": "この Mac の Codex・Claude・Antigravity を快適に操作でき、同じセッションをスマホからもそのまま続けられます。",
+  "guideAboutDesktopDescription": "自分の Mac や PC で動く Codex・Claude・Antigravity を、このアプリやスマホから操作できます。",
+  "guideAboutDiagramDesktop": "Mac / スマホ",
+  "guideAboutHighlightLocal": "コードも認証情報も自分の Mac / PC 内で完結",
+  "guideAboutHighlightMac": "Mac なら専用アプリを入れるだけ（コマンド不要）",
+  "guideAboutHighlightMacLocal": "この Mac アプリから Bridge の起動・管理まで完結",
+  "guideAboutHighlightHandoff": "CLI・Mac・スマホ間でセッションをそのまま継続",
+  "guideHostSetupTitle": "Mac / PC を準備する",
+  "guideHostSetupDescription": "お使いの環境を選んでください。Mac をお使いなら macOS 版アプリが一番かんたんです。",
+  "guideHostTabMac": "Mac（おすすめ）",
+  "guideHostTabCli": "Linux / Windows / CLI",
+  "guideMacRecommendTitle": "macOS 版 Sozoro",
+  "guideMacRecommendSubtitle": "ターミナル操作や常時起動の設定は不要。Mac にアプリを入れるだけで Bridge が動きます。",
+  "guideMacBenefit1": "ボタン 1 つで Bridge 起動・ログイン時自動起動",
+  "guideMacBenefit2": "Node.js や各エージェントの導入状況を自動チェック",
+  "guideMacBenefit3": "アプリ内の QR コードをスマホで読むだけで接続",
+  "guideMacInstallMethodDownload": "ダウンロードページ（.dmg）",
+  "guideMacInstallMethodHomebrew": "Homebrew でインストール",
+  "guideMacAppleSiliconNote": "Apple Silicon Mac（macOS 13 以降）対応。Intel Mac やコマンド派の方は「Linux / Windows / CLI」タブをご利用ください。",
+  "guideMacAfterInstallTitle": "Mac に入れたら 3 ステップ",
+  "guideMacAfterInstallStep1": "Mac で Sozoro を開き「この Mac の Bridge」を押す",
+  "guideMacAfterInstallStep2": "「Bridge を起動」を押し、不足ツールがあれば案内どおりに入れる",
+  "guideMacAfterInstallStep3": "表示された QR コードをこのスマホでスキャン",
+  "guideCliPrerequisitesNote": "Node.js 22.19 以上と、使いたいエージェント CLI（Codex / Claude / Antigravity のいずれか 1 つ以上）が必要です。",
+  "guideCliRunTitle": "ターミナルで Bridge を起動",
+  "guideCliAutostartToggle": "常時起動（自動起動）を設定したい場合",
+  "guideCliAuthToggle": "各エージェントの認証について",
+  "guideCliAuthCodex": "Codex: 事前に codex でログイン（または OPENAI_API_KEY）",
+  "guideCliAuthClaude": "Claude: ANTHROPIC_API_KEY を設定（サブスク利用は BRIDGE_ALLOW_CLAUDE_OAUTH=1）",
+  "guideCliAuthAntigravity": "Antigravity: 事前に agy でログイン（または Gemini API キー）",
+  "guideTailscaleSectionTitle": "外出先から使いたい場合（Tailscale）",
+  "guideReadyScanQr": "QR コードをスキャンして接続",
+  "guideReadyLater": "あとで接続してホームへ",
+  "guideReadyDesktopTitle": "スマホでも続けよう",
+  "guideReadyDesktopDescription": "準備完了です！モバイル版 Sozoro を入れてペアリングすれば、外出先からも同じセッションを操作できます。",
+  "guideMobileAppCardTitle": "モバイル版 Sozoro（iOS / Android）",
+  "guideMobileAppCardBody": "インストールページを開くと App Store / Google Play へ移動します。",
+  "guideDesktopLocalConnectTip": "この PC の Bridge に接続するときは ws://127.0.0.1:8765 と起動時に表示される API キーを使います。",
+  "settingsCategoryLocalBridge": "このMacのBridge",
+  "settingsCategoryShortcuts": "キーボードショートカット",
+  "settingsCategoryShortcutsSummary": "ナビゲーション・セッション・表示のショートカット",
+  "settingsConnectedBridgeSectionTitle": "接続中の Mac / PC",
+  "settingsEditBridgeMachine": "接続設定を編集",
+  "settingsReconnectBridge": "再接続",
+  "settingsCopyBridgeUrl": "URLをコピー",
+  "settingsSwitchBridge": "接続先を切り替え",
+  "settingsBridgeDiagnosticsTitle": "接続中のBridge情報",
+  "settingsBridgeEndpointLabel": "エンドポイント",
+  "settingsBridgeTransportLabel": "通信方式",
+  "settingsBridgeTransportSecure": "WSS（暗号化）",
+  "settingsBridgeTransportStandard": "WS（標準）",
+  "settingsBridgeTransportSshTunnel": "SSHトンネル",
+  "settingsBridgeProtocolLabel": "プロトコル",
+  "settingsBridgeAllowedDirsLabel": "許可されたディレクトリ",
+  "settingsBridgeAllowedDirsAll": "制限なし (*)",
+  "settingsConnectedBridgeToolsTitle": "接続先の Mac / PC のツール",
+  "settingsConnectedBridgeToolsError": "接続先の Mac / PC のツール状態を取得できませんでした",
+  "settingsCheckForUpdates": "アップデートを確認…",
+  "settingsCheckingForUpdates": "アップデートを確認中…",
+  "settingsUpToDate": "最新バージョンです",
+  "settingsUpdateCheckFailed": "アップデートの確認に失敗しました",
+  "shortcutsDialogTitle": "キーボードショートカット",
+  "shortcutsGroupApplication": "アプリケーション",
+  "shortcutsGroupNavigation": "ナビゲーション",
+  "shortcutsGroupSession": "セッション",
+  "shortcutsGroupViewPanes": "表示とペイン",
+  "shortcutsGroupComposer": "入力欄と編集",
+  "shortcutOpenSettings": "設定を開く",
+  "shortcutOpenLocalBridge": "このMacのBridge設定",
+  "shortcutShowShortcuts": "キーボードショートカット一覧",
+  "shortcutNewSession": "新しいセッション",
+  "shortcutQuickSearch": "クイック検索 / セッション切り替え",
+  "shortcutSwitchSessionNumber": "1〜9番目のセッションに切り替え",
+  "shortcutCloseActive": "現在の画面・セッション・ウィンドウを閉じる",
+  "shortcutRefresh": "セッション一覧・履歴を更新",
+  "shortcutApproveTool": "保留中のツール実行を承認",
+  "shortcutPermissionMode": "権限モードメニューを開く",
+  "shortcutStopGeneration": "生成を中断 / 停止",
+  "shortcutToggleSidebar": "サイドバーの表示切替",
+  "shortcutToggleGitPane": "Git差分ペインの開閉",
+  "shortcutToggleExplorerPane": "ファイルエクスプローラーの開閉",
+  "shortcutToggleGalleryPane": "ギャラリーペインの開閉",
+  "shortcutToggleTerminalPane": "ターミナルペインの開閉",
+  "shortcutZoomIn": "文字サイズを拡大",
+  "shortcutZoomOut": "文字サイズを縮小",
+  "shortcutZoomReset": "文字サイズをリセット",
+  "shortcutSendMessage": "メッセージを送信",
+  "shortcutInsertNewline": "改行を挿入",
+  "shortcutFindInBrowser": "ファイル内で検索",
+  "shortcutDismissOverlay": "ポップアップやシートを閉じる",
+  "menuFile": "ファイル",
+  "menuView": "表示",
+  "menuSession": "セッション",
+  "menuNewSession": "新しいセッション",
+  "menuCloseWindow": "ウィンドウを閉じる",
+  "menuCloseSession": "セッションを閉じる",
+  "menuCloseSettings": "設定を閉じる",
+  "menuReconnect": "再接続 / 更新",
+  "menuDisconnect": "切断",
+  "menuToggleSidebar": "サイドバーを切り替え",
+  "menuQuickSearch": "クイック検索",
+  "menuGitDiff": "Git差分",
+  "menuFileExplorer": "ファイルエクスプローラー",
+  "menuGallery": "ギャラリー",
+  "menuActualSize": "実際のサイズ",
+  "menuZoomIn": "拡大",
+  "menuZoomOut": "縮小",
+  "menuStopGeneration": "生成を停止",
+  "menuPermissionMode": "権限モード…",
+  "menuLocalBridgeSettings": "このMacのBridge…",
+  "menuCheckForUpdates": "アップデートを確認…",
+  "menuKeyboardShortcuts": "キーボードショートカット",
+  "menuSetupGuide": "セットアップガイド",
+  "menuChangelog": "変更履歴",
+  "menuGitHubRepo": "GitHubリポジトリ",
+  "plainText": "プレーンテキスト",
+  "resizeSidebar": "サイドバーの幅を変更",
+  "resizeRightPane": "右ペインの幅を変更",
+  "displayPresetAll": "すべて",
+  "displayPresetRecommended": "おすすめ",
+  "displayPresetCustom": "カスタム",
+  "displayPresetCustomSummary": "カスタム ({enabled}/{total})",
+  "@displayPresetCustomSummary": {
+    "placeholders": {
+      "enabled": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "displayPresetAllDescription": "すべてのツール操作・差分・実行結果を表示します。",
+  "displayPresetRecommendedDescription": "Tasks・Thinking・サブエージェントは残しつつ、Bridgeから送るツールログや途中の画像を削減します。",
+  "displayPresetCustomDescription": "表示・受信する項目を個別に設定しています。",
+  "displayItemsSectionTitle": "表示する項目",
+  "displayItemsAlwaysVisibleNote": "メッセージ本文・プラン・承認・質問・生成画像・エラーは常に表示されます。",
+  "displayItemTasks": "Tasks / TODO",
+  "displayItemTasksSubtitle": "タスク一覧・進捗チェックリスト",
+  "displayItemThinking": "Thinking（思考）",
+  "displayItemThinkingSubtitle": "思考プロセスとストリーミング表示",
+  "displayItemSubagents": "サブエージェント / Swarm",
+  "displayItemSubagentsSubtitle": "サブエージェント起動・要約・Swarm会話",
+  "displayItemCodeEdits": "コード編集・差分",
+  "displayItemCodeEditsSubtitle": "ファイルの作成・編集と差分カード",
+  "displayItemOtherTools": "その他のツール操作",
+  "displayItemOtherToolsSubtitle": "コマンド実行・ファイル閲覧・検索・MCPなど",
+  "displayItemToolResults": "ツール結果・付随画像",
+  "displayItemToolResultsSubtitle": "ツールの出力本文やスクショ等の画像",
+  "stopSessionConfirmActive": "このセッションは現在稼働中です。停止してもよろしいですか？",
+  "stopSessionConfirmBackground": "このセッションには実行中のバックグラウンドタスクが残っています。停止してもよろしいですか？",
+  "stopSessionConfirmActiveAndBackground": "このセッションは稼働中で、実行中のバックグラウンドタスクも残っています。停止してもよろしいですか？",
+  "settingsCategoryGallerySummary": "保存された画像とスクリーンショット",
+  "addMachine": "Mac / PC を追加",
+  "openMacDownloadPage": "Mac ダウンロードページを開く",
+  "onboardingWelcomeTitle": "Sozoro へようこそ",
+  "onboardingWelcomeSubtitle": "Mac や PC で動く Codex・Claude・Antigravity を、スマホから快適に操作できます。",
+  "onboardingMacRecommendedBadge": "Mac ならアプリで簡単",
+  "onboardingSetupHostTitle": "Mac / PC を準備する",
+  "onboardingSetupHostSubtitle": "初めての方はこちら。Mac ならアプリを入れるだけ（コマンド不要）、Linux / Windows は CLI で起動できます。",
+  "onboardingOpenSetupGuide": "セットアップガイドを見る",
+  "onboardingAlreadyReadyLabel": "Mac / PC の準備はもう済んでいますか？",
+  "onboardingAddMachineManually": "手動で追加（IP / SSH）",
+  "onboardingMacWelcomeSubtitle": "この Mac で Bridge を起動すると、Mac 本体からもスマホからも Codex・Claude・Antigravity を操作できます。",
+  "onboardingMacHeroTitle": "この Mac ですぐに始める",
+  "onboardingMacHeroSubtitle": "内蔵 Bridge をワンクリックで起動し、スマホと連携するための QR コードを表示します。",
+  "clipboardConnectButton": "コピーしたリンクから接続",
+  "clipboardConnectEmpty": "クリップボードが空です。Mac 版 Sozoro（または Bridge のターミナル）で接続リンクをコピーしてからもう一度お試しください。",
+  "clipboardConnectInvalid": "クリップボードに Sozoro の接続リンクが見つかりませんでした。Mac 版 Sozoro の「リンクをコピー」（ccpocket://connect?...）または Bridge の接続 URL をコピーしてください。",
+  "guideMacHomebrewToggle": "Homebrew で入れたい場合",
+  "guideClipboardHint": "Mac で接続リンクをコピーすれば、ユニバーサルクリップボード経由でそのまま接続できます。",
+  "guideManualConnectToggle": "手動入力・SSH で接続したい場合",
+  "guideOpenDocs": "公式ドキュメントを開く",
+  "guideOpenDocsSubtitle": "セットアップ・エージェント設定・外出先からの接続・トラブル対処",
+  "serverUnreachableMacStepTitle": "macOS 版 Sozoro をお使いの場合",
+  "serverUnreachableMacStepBody": "Mac 版アプリの「この Mac の Bridge」を開き、Bridge が起動中か確認してください。",
+  "openTroubleshootingDocs": "トラブルシューティング",
+  "fileEditorDiscardTitle": "変更を破棄しますか？",
+  "fileEditorDiscardBody": "このファイルへの編集は保存されていません。",
+  "fileEditorDiscard": "破棄",
+  "fileEditorConflictTitle": "ファイルが変更されています",
+  "fileEditorConflictBody": "開いた後にこのファイルが書き換えられました。読み込み直して自分の編集を捨てるか、自分の編集で上書きできます。",
+  "fileEditorReload": "読み込み直す",
+  "fileEditorOverwrite": "上書きする",
+  "fileEditorSaveFailed": "ファイルを保存できませんでした",
+  "fileEditorErrorTitle": "このファイルは編集できません",
+  "fileEditorErrorUnsupportedBody": "この Bridge はまだファイルの編集に対応していません。Bridge を最新版に更新してから、もう一度試してください。",
+  "fileEditorErrorNotAllowedBody": "この Bridge では、このファイルの編集は許可されていません。",
+  "fileEditorErrorTooLargeBody": "1 MB を超えるファイルはここでは編集できません。",
+  "fileEditorErrorNotTextBody": "編集できるのは UTF-8 のテキストファイルだけです。",
+  "fileEditorErrorReadOnlyBody": "このファイルは接続先の Mac / PC 上で読み取り専用です。",
+  "aiSettingsFilesTitle": "AI 設定ファイル",
+  "aiSettingsFilesSubtitle": "Claude Code・Codex のグローバル設定とスキルを編集",
+  "aiSettingsFilesHostNote": "接続先の Mac / PC 上のファイルです。",
+  "aiSettingsFilesEmpty": "設定ファイルが見つかりません。",
+  "aiSettingsFilesTruncated": "一部のファイルは表示されていません。",
+  "aiSettingsFilesErrorTitle": "設定ファイルを読み込めませんでした",
+  "aiSettingsFilesUnsupportedBody": "この Bridge はまだ AI 設定の編集に対応していません。Bridge を最新版に更新してから、もう一度試してください。",
+  "aiSettingsFilesDisconnectedBody": "AI 設定を編集するには Mac / PC に接続してください。",
+  "quickConnectTitle": "Mac / PC に接続",
+  "quickConnectDescription": "接続先の接続リンク、URL、またはアドレスを入力します。",
+  "quickConnectFieldLabel": "接続リンクまたはアドレス",
+  "quickConnectPaste": "貼り付け",
+  "quickConnectLinkWithKey": "API キーを含むリンク",
+  "quickConnectClear": "入力をクリア",
+  "quickConnectInvalid": "接続先を認識できませんでした。接続リンク、URL、または「ホスト名:ポート」の形式で入力してください。",
+  "quickConnectUnreachable": "{target} に接続できませんでした。Bridge が起動しているか、アドレスが正しいか確認してください。",
+  "@quickConnectUnreachable": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "quickConnectKeyRequired": "この接続先は API キーが必要です。キーを入力して、もう一度接続してください。",
+  "quickConnectLinkHint": "リンクは、接続先で Bridge を起動したときにターミナルに表示されます。Mac 版 Sozoro では「接続リンクをコピー」で取得できます。",
+  "quickConnectAdvanced": "SSH での起動などを詳しく設定",
+  "quickConnectChecking": "確認中…",
+  "terminalTitle": "ターミナル",
+  "terminalNewTab": "新しいターミナル",
+  "terminalCloseTab": "ターミナルを閉じる",
+  "terminalRestart": "再起動",
+  "terminalClear": "クリア",
+  "terminalPaste": "貼り付け",
+  "terminalHideKeyboard": "キーボードを閉じる",
+  "terminalCopyCommand": "コマンドをコピー",
+  "terminalCommandCopied": "コマンドをコピーしました",
+  "terminalErrorUnsupportedTitle": "Bridgeの更新が必要です",
+  "terminalErrorUnsupportedBody": "このBridgeはリモートターミナルに対応していません。Bridgeを最新版に更新してから再接続してください。",
+  "terminalErrorDisabledTitle": "ターミナルは無効になっています",
+  "terminalErrorDisabledBody": "このBridgeではリモートターミナルが無効化されています（BRIDGE_DISABLE_TERMINAL=1）。設定を外してBridgeを再起動してください。",
+  "terminalErrorUnavailableTitle": "このBridgeではターミナルを利用できません",
+  "terminalErrorUnavailableBody": "BridgeホストでPTYバックエンドを読み込めませんでした。ホスト側で doctor を実行して環境を確認してください。",
+  "terminalErrorNotAllowedTitle": "許可されていないディレクトリです",
+  "terminalErrorNotAllowedBody": "対象ディレクトリが BRIDGE_ALLOWED_DIRS の範囲外か、存在しません。",
+  "terminalErrorLimitTitle": "ターミナルの上限に達しました",
+  "terminalErrorLimitBody": "新しいターミナルを開く前に、既存のターミナルを閉じてください。",
+  "terminalErrorDisconnectedTitle": "Bridgeとの接続が切れています",
+  "terminalErrorDisconnectedBody": "ターミナルを再開するにはBridgeへ再接続してください。",
+  "terminalErrorFailedTitle": "ターミナルを開始できませんでした",
+  "terminalToggleTooltip": "ターミナルの表示切替",
+  "terminalEmptyHint": "Bridgeホストでシェルを開きます",
+  "frostedGlassEffect": "すりガラス効果",
+  "frostedGlassEffectDescription": "チャットのフローティングバーに背景ぼかしを適用します。AndroidではGPU負荷やバッテリー消費が増えることがあります。",
+  "forkSession": "セッションを分岐",
+  "forkSessionTitle": "セッションを分岐しますか？",
+  "forkSessionBody": "現在の会話の末尾から新しいセッションを作成します。現在のセッションは変更されません。",
+  "autoReviewEscalated": "自動レビュー",
+  "autoReviewEscalatedWithMode": "自動レビュー ({mode})",
+  "@autoReviewEscalatedWithMode": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "autoReviewEscalatedFallback": "手動承認にエスカレーションされました",
+  "autoReviewTriggerDefaultFallback": "このモードでは手動承認が必要です",
+  "autoReviewTriggerOutsideWorkspace": "ワークスペース外へのアクセスです",
+  "autoReviewTriggerHighRisk": "リスクの高い操作として検出されました",
+  "autoReviewTriggerRule": "ルール一致: {rule}",
+  "@autoReviewTriggerRule": {
+    "placeholders": {
+      "rule": {
+        "type": "String"
       }
     }
   },

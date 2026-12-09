@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'app_localizations_en.dart';
@@ -80,8 +80,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -89,9 +88,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -135,13 +132,13 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket'**
+  /// **'Sozoro'**
   String get appTitle;
 
   /// No description provided for @projects.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクト'**
+  /// **'マルチプロジェクト'**
   String get projects;
 
   /// No description provided for @manageProjects.
@@ -153,19 +150,19 @@ abstract class AppLocalizations {
   /// No description provided for @createProject.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクトを作成'**
+  /// **'マルチプロジェクトを作成'**
   String get createProject;
 
   /// No description provided for @editProject.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクトを編集'**
+  /// **'マルチプロジェクトを編集'**
   String get editProject;
 
   /// No description provided for @projectName.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクト名'**
+  /// **'マルチプロジェクト名'**
   String get projectName;
 
   /// No description provided for @sourceFolders.
@@ -201,13 +198,13 @@ abstract class AppLocalizations {
   /// No description provided for @removeWorkspaceProject.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクトを削除'**
+  /// **'マルチプロジェクトを削除'**
   String get removeWorkspaceProject;
 
   /// No description provided for @noProjectsYet.
   ///
   /// In ja, this message translates to:
-  /// **'プロジェクトはまだありません'**
+  /// **'マルチプロジェクトはまだありません'**
   String get noProjectsYet;
 
   /// No description provided for @unavailable.
@@ -264,6 +261,12 @@ abstract class AppLocalizations {
   /// **'セッション名を変更'**
   String get renameSession;
 
+  /// No description provided for @unnamedSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'名前なし'**
+  String get unnamedSession;
+
   /// No description provided for @pin.
   ///
   /// In ja, this message translates to:
@@ -315,8 +318,32 @@ abstract class AppLocalizations {
   /// No description provided for @protocolUpdateAppBody.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket をインストール元から更新してから、もう一度接続してください。'**
+  /// **'Sozoro をインストール元から更新してから、もう一度接続してください。'**
   String get protocolUpdateAppBody;
+
+  /// No description provided for @bridgeAuthRequiredTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続に API キーが必要です'**
+  String get bridgeAuthRequiredTitle;
+
+  /// No description provided for @bridgeAuthRequiredBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'{host} に接続するには API キーが必要です。接続先の Mac / PC で次のコマンドを実行し、表示された QR コードを読み取るか、API キーを入力してください。'**
+  String bridgeAuthRequiredBody(String host);
+
+  /// No description provided for @machineApiKeyRequired.
+  ///
+  /// In ja, this message translates to:
+  /// **'API キーが必要です。QR コードを読み直してください'**
+  String get machineApiKeyRequired;
+
+  /// No description provided for @bridgeAuthEnterApiKey.
+  ///
+  /// In ja, this message translates to:
+  /// **'API キーを入力'**
+  String get bridgeAuthEnterApiKey;
 
   /// No description provided for @protocolUpdateBridgeBody.
   ///
@@ -327,7 +354,7 @@ abstract class AppLocalizations {
   /// No description provided for @protocolUpdateBothBody.
   ///
   /// In ja, this message translates to:
-  /// **'プロトコル情報が不正または不足しています。CC Pocket と Bridge の両方を更新してから再接続してください。'**
+  /// **'プロトコル情報が不正または不足しています。Sozoro と Bridge の両方を更新してから再接続してください。'**
   String get protocolUpdateBothBody;
 
   /// No description provided for @protocolRangeDetails.
@@ -668,7 +695,7 @@ abstract class AppLocalizations {
   /// No description provided for @fileTransferErrorNotAllowed.
   ///
   /// In ja, this message translates to:
-  /// **'このファイルは現在のプロジェクト外にあるか、アクセスが許可されていません。'**
+  /// **'このファイルは許可されたフォルダ外にあるか、アクセスが許可されていません。'**
   String get fileTransferErrorNotAllowed;
 
   /// No description provided for @fileTransferErrorNotFound.
@@ -872,7 +899,7 @@ abstract class AppLocalizations {
   /// No description provided for @serverUnreachableBody.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge サーバーに到達できません:'**
+  /// **'Mac / PC に到達できません:'**
   String get serverUnreachableBody;
 
   /// No description provided for @setupSteps.
@@ -884,7 +911,7 @@ abstract class AppLocalizations {
   /// No description provided for @setupStep1Title.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server を起動'**
+  /// **'Mac / PC で Bridge を起動'**
   String get setupStep1Title;
 
   /// No description provided for @setupStep1Command.
@@ -974,13 +1001,13 @@ abstract class AppLocalizations {
   /// No description provided for @bridgeUpdateStarted.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge を更新しています。接続を閉じてマシン一覧に戻ります。'**
+  /// **'Bridge を更新しています。接続を閉じて Mac / PC の一覧に戻ります。'**
   String get bridgeUpdateStarted;
 
   /// No description provided for @bridgeUpdateReconnectHint.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server を更新しました。マシン一覧から再接続してください。'**
+  /// **'Bridge を更新しました。Mac / PC の一覧から再接続してください。'**
   String get bridgeUpdateReconnectHint;
 
   /// No description provided for @failedToUpdateServer.
@@ -1031,16 +1058,40 @@ abstract class AppLocalizations {
   /// **'パスワード'**
   String get password;
 
+  /// No description provided for @machineDeviceKindLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'アイコン'**
+  String get machineDeviceKindLabel;
+
+  /// No description provided for @machineDeviceKindLaptop.
+  ///
+  /// In ja, this message translates to:
+  /// **'ノート'**
+  String get machineDeviceKindLaptop;
+
+  /// No description provided for @machineDeviceKindDesktop.
+  ///
+  /// In ja, this message translates to:
+  /// **'デスクトップ'**
+  String get machineDeviceKindDesktop;
+
+  /// No description provided for @machineDeviceKindServer.
+  ///
+  /// In ja, this message translates to:
+  /// **'サーバー'**
+  String get machineDeviceKindServer;
+
   /// No description provided for @machineEditAddTitle.
   ///
   /// In ja, this message translates to:
-  /// **'マシンを追加'**
+  /// **'Mac / PC を追加'**
   String get machineEditAddTitle;
 
   /// No description provided for @machineEditEditTitle.
   ///
   /// In ja, this message translates to:
-  /// **'マシンを編集'**
+  /// **'Mac / PC を編集'**
   String get machineEditEditTitle;
 
   /// No description provided for @machineEditDismissKeyboardTooltip.
@@ -1166,7 +1217,7 @@ abstract class AppLocalizations {
   /// No description provided for @machineErrorBridgeNotFound.
   ///
   /// In ja, this message translates to:
-  /// **'Bridgeが見つかりません。起動状態と同じネットワークまたはVPNへの接続を確認してください'**
+  /// **'Mac / PC が見つかりません。Bridge が起動しているか、同じネットワークまたは VPN に接続しているか確認してください'**
   String get machineErrorBridgeNotFound;
 
   /// No description provided for @machineErrorSecureConnectionUnavailable.
@@ -1184,7 +1235,7 @@ abstract class AppLocalizations {
   /// No description provided for @machineAutomaticWsApiKeyWarningBody.
   ///
   /// In ja, this message translates to:
-  /// **'このBridgeは暗号化されていないWSで見つかりました。APIキーは通信の暗号化なしで送信されます。信頼できるローカルネットワークまたはVPN内の場合のみ続けてください。'**
+  /// **'この接続先は暗号化されていない WS で見つかりました。API キーは通信の暗号化なしで送信されます。信頼できるローカルネットワークまたは VPN 内の場合のみ続けてください。'**
   String get machineAutomaticWsApiKeyWarningBody;
 
   /// No description provided for @machineAutomaticWsApiKeyWarningConnect.
@@ -1382,7 +1433,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteMachine.
   ///
   /// In ja, this message translates to:
-  /// **'マシンを削除'**
+  /// **'Mac / PC を削除'**
   String get deleteMachine;
 
   /// No description provided for @deleteMachineConfirm.
@@ -1394,7 +1445,7 @@ abstract class AppLocalizations {
   /// No description provided for @connectToBridgeServer.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server に接続'**
+  /// **'Mac や PC に接続'**
   String get connectToBridgeServer;
 
   /// No description provided for @orConnectManually.
@@ -1466,7 +1517,7 @@ abstract class AppLocalizations {
   /// No description provided for @workspaceLandingDisconnectedMessage.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge に接続されていません。左ペインから接続するか、セットアップガイドを開いてマシンを設定してください。'**
+  /// **'Mac / PC に接続されていません。左ペインから接続するか、セットアップガイドを開いて設定してください。'**
   String get workspaceLandingDisconnectedMessage;
 
   /// No description provided for @running.
@@ -1532,7 +1583,7 @@ abstract class AppLocalizations {
   /// No description provided for @machines.
   ///
   /// In ja, this message translates to:
-  /// **'マシン'**
+  /// **'Mac / PC'**
   String get machines;
 
   /// No description provided for @refreshStatus.
@@ -1550,7 +1601,7 @@ abstract class AppLocalizations {
   /// No description provided for @noSavedMachinesDescription.
   ///
   /// In ja, this message translates to:
-  /// **'保存済みのマシンはありません。\n追加すると、すばやく接続したり Bridge Server をリモート起動したりできます。'**
+  /// **'保存済みの Mac / PC はありません。\n追加すると、すばやく接続したり Bridge をリモート起動したりできます。'**
   String get noSavedMachinesDescription;
 
   /// No description provided for @readyToStart.
@@ -1682,7 +1733,7 @@ abstract class AppLocalizations {
   /// No description provided for @bridgeUpdateSetupDescription.
   ///
   /// In ja, this message translates to:
-  /// **'このマシンで Bridge の更新機能を使うには、SSH 接続と Bridge の自動起動セットアップが必要です。'**
+  /// **'この Mac / PC で Bridge の更新機能を使うには、SSH 接続と Bridge の自動起動セットアップが必要です。'**
   String get bridgeUpdateSetupDescription;
 
   /// No description provided for @bridgeUpdateSetupEnableSsh.
@@ -1694,7 +1745,7 @@ abstract class AppLocalizations {
   /// No description provided for @bridgeUpdateSetupRunCommand.
   ///
   /// In ja, this message translates to:
-  /// **'接続先マシンでセットアップコマンドを実行しておきます。'**
+  /// **'接続先の Mac / PC でセットアップコマンドを実行しておきます。'**
   String get bridgeUpdateSetupRunCommand;
 
   /// No description provided for @bridgeUpdateSetupCommand.
@@ -1702,6 +1753,72 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'npx @ccpocket/bridge@1 setup'**
   String get bridgeUpdateSetupCommand;
+
+  /// No description provided for @bridgeUpdateFromDesktopApp.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac の Sozoro から再起動すると更新されます'**
+  String get bridgeUpdateFromDesktopApp;
+
+  /// No description provided for @bridgeUpdateRestartHere.
+  ///
+  /// In ja, this message translates to:
+  /// **'「このMacのBridge」から再起動すると更新されます'**
+  String get bridgeUpdateRestartHere;
+
+  /// No description provided for @bridgeUpdateVersionRestartHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{current} → v{target}（再起動で更新）'**
+  String bridgeUpdateVersionRestartHint(String current, String target);
+
+  /// No description provided for @bridgeUpdateVersionManualRestartHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{current} → v{target}（手動で再起動すると更新されます）'**
+  String bridgeUpdateVersionManualRestartHint(String current, String target);
+
+  /// No description provided for @bridgeUpdateShortRestartHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{version} あり・再起動で更新'**
+  String bridgeUpdateShortRestartHint(String version);
+
+  /// No description provided for @bridgeUpdateDesktopTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'デスクトップ版から更新'**
+  String get bridgeUpdateDesktopTitle;
+
+  /// No description provided for @bridgeUpdateDesktopDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Bridge は Mac の Sozoro が起動しています。そちらで再起動すると最新版になります。'**
+  String get bridgeUpdateDesktopDescription;
+
+  /// No description provided for @bridgeUpdateDesktopStepOpen.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridge が動いている Mac で Sozoro を開きます。'**
+  String get bridgeUpdateDesktopStepOpen;
+
+  /// No description provided for @bridgeUpdateDesktopStepRestart.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定の「このMacのBridge」を開き、「再起動」を押します。'**
+  String get bridgeUpdateDesktopStepRestart;
+
+  /// No description provided for @bridgeUpdateDesktopNoSetup.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Bridge ではセットアップコマンドを実行しないでください。同じポートで Bridge がもう1つ起動します。'**
+  String get bridgeUpdateDesktopNoSetup;
+
+  /// No description provided for @bridgeUpdateSetupDesktopNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac の Sozoro（デスクトップ版）で Bridge を起動している場合、この準備は不要です。セットアップコマンドは実行せず、Mac のアプリの「このMacのBridge」から再起動すると更新されます。'**
+  String get bridgeUpdateSetupDesktopNote;
 
   /// No description provided for @stopServer.
   ///
@@ -1736,7 +1853,7 @@ abstract class AppLocalizations {
   /// No description provided for @macosNativeAppBannerSubtitle.
   ///
   /// In ja, this message translates to:
-  /// **'Mac では、macOS に最適化された CC Pocket ネイティブ版を GitHub Releases からインストールできます。'**
+  /// **'Mac では、macOS に最適化された Sozoro ネイティブ版を sozoro.k9i.app/mac からダウンロードできます。'**
   String get macosNativeAppBannerSubtitle;
 
   /// No description provided for @openGitHubReleases.
@@ -1760,7 +1877,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportBannerTitle.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocketが役に立っていたら'**
+  /// **'Sozoroが役に立っていたら'**
   String get supportBannerTitle;
 
   /// No description provided for @supportBannerSubtitle.
@@ -1958,7 +2075,7 @@ abstract class AppLocalizations {
   /// No description provided for @additionalWritableRootsTitle.
   ///
   /// In ja, this message translates to:
-  /// **'追加で利用できるディレクトリ'**
+  /// **'追加で利用できるフォルダ'**
   String get additionalWritableRootsTitle;
 
   /// No description provided for @additionalWritableRootsDescription.
@@ -1982,44 +2099,56 @@ abstract class AppLocalizations {
   /// No description provided for @addDirectory.
   ///
   /// In ja, this message translates to:
-  /// **'ディレクトリを追加'**
+  /// **'フォルダを追加'**
   String get addDirectory;
 
   /// No description provided for @directoryPath.
   ///
   /// In ja, this message translates to:
-  /// **'ディレクトリパス'**
+  /// **'フォルダのパス'**
   String get directoryPath;
 
   /// No description provided for @directoryPathOutsideAllowedRoots.
   ///
   /// In ja, this message translates to:
-  /// **'ディレクトリパスが許可されたルートの外側です'**
+  /// **'許可されたフォルダの外側のパスです'**
   String get directoryPathOutsideAllowedRoots;
 
   /// No description provided for @browseDirectory.
   ///
   /// In ja, this message translates to:
-  /// **'ディレクトリを参照'**
+  /// **'フォルダを参照'**
   String get browseDirectory;
 
   /// No description provided for @selectDirectory.
   ///
   /// In ja, this message translates to:
-  /// **'ディレクトリを選択'**
+  /// **'選択'**
   String get selectDirectory;
 
   /// No description provided for @noSubdirectories.
   ///
   /// In ja, this message translates to:
-  /// **'サブディレクトリはありません'**
+  /// **'サブフォルダはありません'**
   String get noSubdirectories;
 
   /// No description provided for @directoryBrowserRoots.
   ///
   /// In ja, this message translates to:
-  /// **'許可されたディレクトリ'**
+  /// **'許可されたフォルダ'**
   String get directoryBrowserRoots;
+
+  /// No description provided for @directoryBrowserFilterHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'フォルダ名で絞り込み'**
+  String get directoryBrowserFilterHint;
+
+  /// No description provided for @directoryBrowserNoMatches.
+  ///
+  /// In ja, this message translates to:
+  /// **'一致するフォルダはありません'**
+  String get directoryBrowserNoMatches;
 
   /// No description provided for @directoryBrowserBridgeUpdateRequired.
   ///
@@ -2225,6 +2354,42 @@ abstract class AppLocalizations {
   /// **'Claude が安全チェック付きで承認を自動処理します'**
   String get permissionAutoDescription;
 
+  /// No description provided for @permissionAutoDescriptionAntigravity.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravity が承認の要否を自動で判断します'**
+  String get permissionAutoDescriptionAntigravity;
+
+  /// No description provided for @antigravityModelAfterStartNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'モデルはセッション開始後に切り替えられます。'**
+  String get antigravityModelAfterStartNote;
+
+  /// No description provided for @antigravityUsagePlanNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'プランの残量は Antigravity 側で確認してください。コンテキスト使用量は各セッションに表示されます。'**
+  String get antigravityUsagePlanNote;
+
+  /// No description provided for @antigravityUsageRefreshHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'更新ボタンを押すと、プランの残量（5時間・週）を取得します。'**
+  String get antigravityUsageRefreshHint;
+
+  /// No description provided for @antigravityUsageApiKeyNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'APIキーでの利用にはプランの枠がありません。コンテキスト使用量は各セッションに表示されます。'**
+  String get antigravityUsageApiKeyNote;
+
+  /// No description provided for @showAntigravityTabSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC に Antigravity CLI（agy）があるときだけ表示されます'**
+  String get showAntigravityTabSubtitle;
+
   /// No description provided for @permissionAcceptEditsDescription.
   ///
   /// In ja, this message translates to:
@@ -2344,6 +2509,24 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'最も丁寧、最も遅い'**
   String get claudeEffortMaxDesc;
+
+  /// No description provided for @claudeUltracodeDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのタスクをマルチエージェントのワークフローで進める。トークン消費が大幅に増える'**
+  String get claudeUltracodeDesc;
+
+  /// No description provided for @claudeUltracodeOn.
+  ///
+  /// In ja, this message translates to:
+  /// **'オン'**
+  String get claudeUltracodeOn;
+
+  /// No description provided for @claudeUltracodeOff.
+  ///
+  /// In ja, this message translates to:
+  /// **'オフ'**
+  String get claudeUltracodeOff;
 
   /// No description provided for @reasoningEffortNoneDesc.
   ///
@@ -2567,6 +2750,12 @@ abstract class AppLocalizations {
   /// **'Codex にメッセージ...'**
   String get codexMessagePlaceholder;
 
+  /// No description provided for @antigravityMessagePlaceholder.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravity にメッセージ...'**
+  String get antigravityMessagePlaceholder;
+
   /// No description provided for @queuedInputForReconnect.
   ///
   /// In ja, this message translates to:
@@ -2578,6 +2767,18 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'送信確認中'**
   String get queuedInputPendingDelivery;
+
+  /// No description provided for @queuedInputWaitingForUsageLimit.
+  ///
+  /// In ja, this message translates to:
+  /// **'利用上限の解除待ち · 解除時刻を確認中'**
+  String get queuedInputWaitingForUsageLimit;
+
+  /// No description provided for @queuedInputForUsageLimit.
+  ///
+  /// In ja, this message translates to:
+  /// **'利用上限の解除待ち · {time} に送信予定'**
+  String queuedInputForUsageLimit(String time);
 
   /// No description provided for @queuedInputForNextTurn.
   ///
@@ -2618,19 +2819,19 @@ abstract class AppLocalizations {
   /// No description provided for @reconnecting.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge との接続が一時的に切れました。自動で再接続しています...'**
+  /// **'Mac / PC との接続が一時的に切れました。自動で再接続しています...'**
   String get reconnecting;
 
   /// No description provided for @reconnectingQueuedMessages.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge との接続が一時的に切れました。自動で再接続しています。待機中のメッセージは保持されています。'**
+  /// **'Mac / PC との接続が一時的に切れました。自動で再接続しています。待機中のメッセージは保持されています。'**
   String get reconnectingQueuedMessages;
 
   /// No description provided for @disconnectedMessagesQueued.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge に接続できません。操作は端末に保存され、再接続後に送信されます。'**
+  /// **'Mac / PC に接続できません。操作はこの端末に保存され、再接続後に送信されます。'**
   String get disconnectedMessagesQueued;
 
   /// No description provided for @sessionQueuedForReconnect.
@@ -2654,13 +2855,13 @@ abstract class AppLocalizations {
   /// No description provided for @pendingActionWillCreateOnReconnect.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge 再接続後に作成します'**
+  /// **'再接続後に作成します'**
   String get pendingActionWillCreateOnReconnect;
 
   /// No description provided for @pendingActionWillResumeOnReconnect.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge 再接続後に再開します'**
+  /// **'再接続後に再開します'**
   String get pendingActionWillResumeOnReconnect;
 
   /// No description provided for @pendingActionStatus.
@@ -2684,7 +2885,7 @@ abstract class AppLocalizations {
   /// No description provided for @pendingActionProcessingStartDescription.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge でセッションを準備しています'**
+  /// **'Mac / PC でセッションを準備しています'**
   String get pendingActionProcessingStartDescription;
 
   /// No description provided for @pendingActionProcessingResumeDescription.
@@ -2720,7 +2921,7 @@ abstract class AppLocalizations {
   /// No description provided for @processingOnBridge.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge で処理中'**
+  /// **'Mac / PC で処理中'**
   String get processingOnBridge;
 
   /// No description provided for @offlinePendingNewSessionTitle.
@@ -2776,6 +2977,24 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'ここまで巻き戻す'**
   String get rewindToHere;
+
+  /// No description provided for @editMessage.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージを編集'**
+  String get editMessage;
+
+  /// No description provided for @restoreFilesToHere.
+  ///
+  /// In ja, this message translates to:
+  /// **'この時点のファイルに戻す'**
+  String get restoreFilesToHere;
+
+  /// No description provided for @copyMessage.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージをコピー'**
+  String get copyMessage;
 
   /// No description provided for @rewindModeConversationAndCode.
   ///
@@ -2846,7 +3065,7 @@ abstract class AppLocalizations {
   /// No description provided for @forkConversationBody.
   ///
   /// In ja, this message translates to:
-  /// **'この応答時点から新しいCodexセッションを作成します。現在のセッションは変更されません。'**
+  /// **'この応答時点から新しいセッションを作成します。現在のセッションは変更されません。'**
   String get forkConversationBody;
 
   /// No description provided for @forkTargetNotFound.
@@ -2926,6 +3145,18 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'その他の回答...'**
   String get otherAnswer;
+
+  /// No description provided for @questionLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'質問'**
+  String get questionLabel;
+
+  /// No description provided for @answerHidden.
+  ///
+  /// In ja, this message translates to:
+  /// **'プライバシー保護のため非表示'**
+  String get answerHidden;
 
   /// No description provided for @selectAllThatApply.
   ///
@@ -3080,13 +3311,13 @@ abstract class AppLocalizations {
   /// No description provided for @guideAboutTitle.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket とは'**
+  /// **'PC のエージェントを、\nポケットから。'**
   String get guideAboutTitle;
 
   /// No description provided for @guideAboutDescription.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server 経由で Codex や Claude をスマートフォンから使えるモバイルクライアントです。'**
+  /// **'自分の Mac / PC で動く Codex・Claude・Antigravity に、スマホからチャットや承認ができるクライアントです。'**
   String get guideAboutDescription;
 
   /// No description provided for @guideAboutSdkNoteTitle.
@@ -3110,7 +3341,7 @@ abstract class AppLocalizations {
   /// No description provided for @guideAboutDiagramPhone.
   ///
   /// In ja, this message translates to:
-  /// **'iPhone'**
+  /// **'この端末'**
   String get guideAboutDiagramPhone;
 
   /// No description provided for @guideAboutDiagramBridge.
@@ -3122,25 +3353,25 @@ abstract class AppLocalizations {
   /// No description provided for @guideAboutDiagramClaude.
   ///
   /// In ja, this message translates to:
-  /// **'Codex CLI\n/ Claude Agent SDK'**
+  /// **'Codex · Claude\nAntigravity'**
   String get guideAboutDiagramClaude;
 
   /// No description provided for @guideAboutDiagramCaption.
   ///
   /// In ja, this message translates to:
-  /// **'PC の Bridge Server が Codex CLI や Claude Agent SDK に接続し、\nスマホからその Bridge に接続して使います。'**
+  /// **'コードや設定はあなたの Mac / PC の中にとどまります。Bridge がアプリと各エージェントをつなぎます。'**
   String get guideAboutDiagramCaption;
 
   /// No description provided for @guideBridgeTitle.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server の\nセットアップ'**
+  /// **'Mac / PC で\nBridge を起動する'**
   String get guideBridgeTitle;
 
   /// No description provided for @guideBridgeDescription.
   ///
   /// In ja, this message translates to:
-  /// **'PC で Bridge Server を起動します。Claude にはAPIキー、またはサブスクリプション認証の明示的な有効化が必要です。'**
+  /// **'Mac や PC のターミナルで Bridge を起動して、このアプリやスマホから接続します。'**
   String get guideBridgeDescription;
 
   /// No description provided for @guideBridgePrerequisites.
@@ -3152,7 +3383,7 @@ abstract class AppLocalizations {
   /// No description provided for @guideBridgePrereq1.
   ///
   /// In ja, this message translates to:
-  /// **'Node.js がインストールされた Mac / PC'**
+  /// **'Node.js 22.19 以上がインストールされた Mac / PC'**
   String get guideBridgePrereq1;
 
   /// No description provided for @guideBridgePrereq2.
@@ -3164,13 +3395,13 @@ abstract class AppLocalizations {
   /// No description provided for @guideBridgePrereq3.
   ///
   /// In ja, this message translates to:
-  /// **'Codex を使う場合は Codex の認証を完了'**
+  /// **'Codex / Antigravity を使う場合は各 CLI でログイン済み'**
   String get guideBridgePrereq3;
 
   /// No description provided for @guideBridgeStep1.
   ///
   /// In ja, this message translates to:
-  /// **'npx で実行（推奨）'**
+  /// **'npx で実行（おすすめ）'**
   String get guideBridgeStep1;
 
   /// No description provided for @guideBridgeStep1Command.
@@ -3188,25 +3419,25 @@ abstract class AppLocalizations {
   /// No description provided for @guideBridgeStep2Command.
   ///
   /// In ja, this message translates to:
-  /// **'npm install -g @ccpocket/bridge\nccpocket-bridge'**
+  /// **'npm install -g @ccpocket/bridge\n@ccpocket/bridge'**
   String get guideBridgeStep2Command;
 
   /// No description provided for @guideBridgeQrNote.
   ///
   /// In ja, this message translates to:
-  /// **'起動するとターミナルに QR コードが表示されます'**
+  /// **'起動するとターミナルに QR コードと接続 URL が表示されます'**
   String get guideBridgeQrNote;
 
   /// No description provided for @guideConnectionTitle.
   ///
   /// In ja, this message translates to:
-  /// **'接続方法'**
+  /// **'接続する'**
   String get guideConnectionTitle;
 
   /// No description provided for @guideConnectionDescription.
   ///
   /// In ja, this message translates to:
-  /// **'同じ Wi-Fi ネットワーク内なら、すぐに接続できます。'**
+  /// **'Bridge を起動したら、QR コードを読み取るだけですぐに使い始められます。'**
   String get guideConnectionDescription;
 
   /// No description provided for @guideConnectionQr.
@@ -3218,31 +3449,19 @@ abstract class AppLocalizations {
   /// No description provided for @guideConnectionQrDescription.
   ///
   /// In ja, this message translates to:
-  /// **'ターミナルに表示された QR コードを読み取るだけ。一番簡単です。'**
+  /// **'macOS アプリまたはターミナルの QR コードを読み取ると、URL と API キーが自動で設定されます。'**
   String get guideConnectionQrDescription;
-
-  /// No description provided for @guideConnectionMdns.
-  ///
-  /// In ja, this message translates to:
-  /// **'自動検出 (mDNS)'**
-  String get guideConnectionMdns;
-
-  /// No description provided for @guideConnectionMdnsDescription.
-  ///
-  /// In ja, this message translates to:
-  /// **'同一 LAN 内の Bridge Server を自動で見つけて表示します。'**
-  String get guideConnectionMdnsDescription;
 
   /// No description provided for @guideConnectionManual.
   ///
   /// In ja, this message translates to:
-  /// **'手動入力'**
+  /// **'手動入力 / SSH'**
   String get guideConnectionManual;
 
   /// No description provided for @guideConnectionManualDescription.
   ///
   /// In ja, this message translates to:
-  /// **'ws://<IP アドレス>:8765 の形式で直接入力します。'**
+  /// **'ws://<IP アドレス>:8765 と API キーを手動登録できます。SSH 経由での Bridge 起動にも対応しています。'**
   String get guideConnectionManualDescription;
 
   /// No description provided for @guideConnectionRecommended.
@@ -3260,13 +3479,13 @@ abstract class AppLocalizations {
   /// No description provided for @guideTailscaleDescription.
   ///
   /// In ja, this message translates to:
-  /// **'自宅の外からも使いたい場合は、Tailscale（VPN の一種）を使えば安全にリモート接続できます。'**
+  /// **'自宅の外からも使いたい場合は、Tailscale（VPN）を使えば安全にリモート接続できます。'**
   String get guideTailscaleDescription;
 
   /// No description provided for @guideTailscaleStep1.
   ///
   /// In ja, this message translates to:
-  /// **'Mac と iPhone の両方に Tailscale をインストール'**
+  /// **'Mac / PC とスマホの両方に Tailscale をインストール'**
   String get guideTailscaleStep1;
 
   /// No description provided for @guideTailscaleStep2.
@@ -3278,7 +3497,7 @@ abstract class AppLocalizations {
   /// No description provided for @guideTailscaleStep3.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge URL に Tailscale IP を使用\n(例: ws://100.x.x.x:8765)'**
+  /// **'Tailscale の IP（ws://100.x.x.x:8765）または Tailscale 用 QR コードで接続'**
   String get guideTailscaleStep3;
 
   /// No description provided for @guideTailscaleWebsite.
@@ -3302,7 +3521,7 @@ abstract class AppLocalizations {
   /// No description provided for @guideLaunchdDescription.
   ///
   /// In ja, this message translates to:
-  /// **'毎回手動で Bridge Server を起動するのが面倒な場合、マシンの起動時に自動で立ち上がるよう設定できます。'**
+  /// **'毎回手動で Bridge を起動するのが面倒な場合、Mac / PC の起動時に自動で立ち上がるよう設定できます。'**
   String get guideLaunchdDescription;
 
   /// No description provided for @guideLaunchdCommand.
@@ -3338,13 +3557,13 @@ abstract class AppLocalizations {
   /// No description provided for @guideReadyTitle.
   ///
   /// In ja, this message translates to:
-  /// **'準備完了!'**
+  /// **'準備完了！'**
   String get guideReadyTitle;
 
   /// No description provided for @guideReadyDescription.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge Server を起動して、\nQR コードをスキャンするところから\n始めましょう。'**
+  /// **'Mac / PC で Bridge を起動したら、QR コードをスキャンして始めましょう。まだ準備前ならデモモードも試せます。'**
   String get guideReadyDescription;
 
   /// No description provided for @guideReadyStart.
@@ -3356,7 +3575,7 @@ abstract class AppLocalizations {
   /// No description provided for @guideReadyHint.
   ///
   /// In ja, this message translates to:
-  /// **'このガイドは設定画面からいつでも確認できます'**
+  /// **'このガイドは設定画面からいつでも見返せます'**
   String get guideReadyHint;
 
   /// No description provided for @creatingSession.
@@ -3386,7 +3605,7 @@ abstract class AppLocalizations {
   /// No description provided for @sessionUnavailableDescription.
   ///
   /// In ja, this message translates to:
-  /// **'このセッションは現在の Bridge では利用できません。最近のセッションから開いてください。'**
+  /// **'このセッションは接続中の Mac / PC では利用できません。最近のセッションから開いてください。'**
   String get sessionUnavailableDescription;
 
   /// No description provided for @openRecentSessions.
@@ -3449,36 +3668,6 @@ abstract class AppLocalizations {
   /// **'モックチャットシナリオを表示'**
   String get viewMockChatScenarios;
 
-  /// No description provided for @updateTrack.
-  ///
-  /// In ja, this message translates to:
-  /// **'アップデートトラック'**
-  String get updateTrack;
-
-  /// No description provided for @updateTrackDescription.
-  ///
-  /// In ja, this message translates to:
-  /// **'変更後にアプリを再起動すると反映されます'**
-  String get updateTrackDescription;
-
-  /// No description provided for @updateTrackStable.
-  ///
-  /// In ja, this message translates to:
-  /// **'Stable（安定版）'**
-  String get updateTrackStable;
-
-  /// No description provided for @updateTrackStaging.
-  ///
-  /// In ja, this message translates to:
-  /// **'Staging（テスト）'**
-  String get updateTrackStaging;
-
-  /// No description provided for @updateDownloaded.
-  ///
-  /// In ja, this message translates to:
-  /// **'アップデートをダウンロードしました。アプリを再起動すると反映されます。'**
-  String get updateDownloaded;
-
   /// No description provided for @promptHistory.
   ///
   /// In ja, this message translates to:
@@ -3536,7 +3725,7 @@ abstract class AppLocalizations {
   /// No description provided for @promptHistoryFilterThisBridge.
   ///
   /// In ja, this message translates to:
-  /// **'接続中のBridge'**
+  /// **'接続中の Mac / PC'**
   String get promptHistoryFilterThisBridge;
 
   /// No description provided for @promptHistoryFilterFavorites.
@@ -3569,30 +3758,6 @@ abstract class AppLocalizations {
   /// **'プロンプト履歴を同期'**
   String get promptHistorySyncTitle;
 
-  /// No description provided for @promptHistoryReplaceTitle.
-  ///
-  /// In ja, this message translates to:
-  /// **'旧方式履歴でBridgeを上書き'**
-  String get promptHistoryReplaceTitle;
-
-  /// No description provided for @promptHistoryReplaceSubtitle.
-  ///
-  /// In ja, this message translates to:
-  /// **'旧方式履歴はアプリ側で管理されていました。新方式ではBridge側で履歴を管理します。メイン端末で移行済みの場合は通常不要です。サブ端末でBridgeの履歴を初期化してしまった場合に、接続中のBridge履歴をこの端末の旧方式履歴で上書きします。'**
-  String get promptHistoryReplaceSubtitle;
-
-  /// No description provided for @promptHistoryReplaceConfirmAction.
-  ///
-  /// In ja, this message translates to:
-  /// **'上書き'**
-  String get promptHistoryReplaceConfirmAction;
-
-  /// No description provided for @promptHistoryReplaceDismissAction.
-  ///
-  /// In ja, this message translates to:
-  /// **'移行済みとして非表示'**
-  String get promptHistoryReplaceDismissAction;
-
   /// No description provided for @promptHistoryNotSyncedYet.
   ///
   /// In ja, this message translates to:
@@ -3608,7 +3773,7 @@ abstract class AppLocalizations {
   /// No description provided for @promptHistorySyncedBridges.
   ///
   /// In ja, this message translates to:
-  /// **'{count}件のBridgeを同期済み'**
+  /// **'{count}台の Mac / PC を同期済み'**
   String promptHistorySyncedBridges(int count);
 
   /// No description provided for @promptHistorySyncSummaryWithFailures.
@@ -3749,6 +3914,198 @@ abstract class AppLocalizations {
   /// **'設定'**
   String get settingsTitle;
 
+  /// No description provided for @settingsCategoryConnection.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続'**
+  String get settingsCategoryConnection;
+
+  /// No description provided for @settingsCategoryAppearance.
+  ///
+  /// In ja, this message translates to:
+  /// **'外観'**
+  String get settingsCategoryAppearance;
+
+  /// No description provided for @settingsCategoryInput.
+  ///
+  /// In ja, this message translates to:
+  /// **'チャット'**
+  String get settingsCategoryInput;
+
+  /// No description provided for @settingsCategoryAgents.
+  ///
+  /// In ja, this message translates to:
+  /// **'エージェント'**
+  String get settingsCategoryAgents;
+
+  /// No description provided for @settingsCategoryGit.
+  ///
+  /// In ja, this message translates to:
+  /// **'Gitと差分'**
+  String get settingsCategoryGit;
+
+  /// No description provided for @settingsCategoryNotifications.
+  ///
+  /// In ja, this message translates to:
+  /// **'通知'**
+  String get settingsCategoryNotifications;
+
+  /// No description provided for @settingsCategoryUsage.
+  ///
+  /// In ja, this message translates to:
+  /// **'利用状況'**
+  String get settingsCategoryUsage;
+
+  /// No description provided for @settingsCategoryUsageSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'Claude・Codexのプラン利用量'**
+  String get settingsCategoryUsageSummary;
+
+  /// No description provided for @settingsCategorySupport.
+  ///
+  /// In ja, this message translates to:
+  /// **'応援・シェア'**
+  String get settingsCategorySupport;
+
+  /// No description provided for @settingsCategorySupportSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'サポーター・レビュー・シェア'**
+  String get settingsCategorySupportSummary;
+
+  /// No description provided for @settingsCategoryAbout.
+  ///
+  /// In ja, this message translates to:
+  /// **'このアプリについて'**
+  String get settingsCategoryAbout;
+
+  /// No description provided for @settingsCategoryAboutSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'バージョン・変更履歴・ライセンス'**
+  String get settingsCategoryAboutSummary;
+
+  /// No description provided for @settingsGroupDisplay.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示'**
+  String get settingsGroupDisplay;
+
+  /// No description provided for @settingsGroupCode.
+  ///
+  /// In ja, this message translates to:
+  /// **'コード表示'**
+  String get settingsGroupCode;
+
+  /// No description provided for @settingsGroupSending.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージ送信'**
+  String get settingsGroupSending;
+
+  /// No description provided for @settingsGroupAttachments.
+  ///
+  /// In ja, this message translates to:
+  /// **'添付'**
+  String get settingsGroupAttachments;
+
+  /// No description provided for @settingsGroupPerformance.
+  ///
+  /// In ja, this message translates to:
+  /// **'パフォーマンス'**
+  String get settingsGroupPerformance;
+
+  /// No description provided for @settingsGroupSessions.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション'**
+  String get settingsGroupSessions;
+
+  /// No description provided for @settingsGroupFilesAndApps.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルとアプリ連携'**
+  String get settingsGroupFilesAndApps;
+
+  /// No description provided for @settingsGroupDiffView.
+  ///
+  /// In ja, this message translates to:
+  /// **'差分ビュー'**
+  String get settingsGroupDiffView;
+
+  /// No description provided for @settingsEnabledAgents.
+  ///
+  /// In ja, this message translates to:
+  /// **'使うエージェント'**
+  String get settingsEnabledAgents;
+
+  /// No description provided for @settingsBridgeMachine.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC'**
+  String get settingsBridgeMachine;
+
+  /// No description provided for @settingsNotConnected.
+  ///
+  /// In ja, this message translates to:
+  /// **'未接続'**
+  String get settingsNotConnected;
+
+  /// No description provided for @settingsStatusOnline.
+  ///
+  /// In ja, this message translates to:
+  /// **'オンライン'**
+  String get settingsStatusOnline;
+
+  /// No description provided for @settingsStatusOffline.
+  ///
+  /// In ja, this message translates to:
+  /// **'オフライン'**
+  String get settingsStatusOffline;
+
+  /// No description provided for @settingsStatusChecking.
+  ///
+  /// In ja, this message translates to:
+  /// **'確認中'**
+  String get settingsStatusChecking;
+
+  /// No description provided for @settingsStatusDisconnectedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC に未接続'**
+  String get settingsStatusDisconnectedTitle;
+
+  /// No description provided for @settingsStatusDisconnectedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC に接続すると、状態や利用状況がここに表示されます。'**
+  String get settingsStatusDisconnectedBody;
+
+  /// No description provided for @settingsSearchHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定を検索'**
+  String get settingsSearchHint;
+
+  /// No description provided for @settingsSearchNoResults.
+  ///
+  /// In ja, this message translates to:
+  /// **'一致する設定がありません'**
+  String get settingsSearchNoResults;
+
+  /// No description provided for @settingsOn.
+  ///
+  /// In ja, this message translates to:
+  /// **'オン'**
+  String get settingsOn;
+
+  /// No description provided for @settingsOff.
+  ///
+  /// In ja, this message translates to:
+  /// **'オフ'**
+  String get settingsOff;
+
   /// No description provided for @sectionGeneral.
   ///
   /// In ja, this message translates to:
@@ -3790,6 +4147,42 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'OSの文字サイズ設定に、このアプリ倍率をさらに掛けます。100%はOS設定のままです。'**
   String get textDensityDescription;
+
+  /// No description provided for @multiPaneBreakpoint.
+  ///
+  /// In ja, this message translates to:
+  /// **'分割表示の幅'**
+  String get multiPaneBreakpoint;
+
+  /// No description provided for @multiPaneBreakpointDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'ウィンドウの幅がこの値以上のとき、セッション一覧と会話を並べて表示します。{threePaneWidth}pt未満でツールを開くと、一覧の位置に表示されます。'**
+  String multiPaneBreakpointDescription(int threePaneWidth);
+
+  /// No description provided for @multiPaneBreakpointCurrentSplit.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在の幅 {width}pt · 分割表示'**
+  String multiPaneBreakpointCurrentSplit(int width);
+
+  /// No description provided for @multiPaneBreakpointCurrentSingle.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在の幅 {width}pt · 1画面表示'**
+  String multiPaneBreakpointCurrentSingle(int width);
+
+  /// No description provided for @multiPaneBreakpointMatchCurrent.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在の幅で分割（{width}pt）'**
+  String multiPaneBreakpointMatchCurrent(int width);
+
+  /// No description provided for @multiPaneBreakpointReset.
+  ///
+  /// In ja, this message translates to:
+  /// **'デフォルト（{width}pt）に戻す'**
+  String multiPaneBreakpointReset(int width);
 
   /// No description provided for @codeFontSize.
   ///
@@ -3935,6 +4328,36 @@ abstract class AppLocalizations {
   /// **'ダーク'**
   String get themeDark;
 
+  /// No description provided for @logoStyleTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ロゴ'**
+  String get logoStyleTitle;
+
+  /// No description provided for @logoStyleDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'一覧画面の左上に出るロゴの描き方です。'**
+  String get logoStyleDescription;
+
+  /// No description provided for @logoStyleStandard.
+  ///
+  /// In ja, this message translates to:
+  /// **'標準'**
+  String get logoStyleStandard;
+
+  /// No description provided for @logoStyleThemeColor.
+  ///
+  /// In ja, this message translates to:
+  /// **'テーマ色'**
+  String get logoStyleThemeColor;
+
+  /// No description provided for @logoStyleMono.
+  ///
+  /// In ja, this message translates to:
+  /// **'単色'**
+  String get logoStyleMono;
+
   /// No description provided for @appIconTitle.
   ///
   /// In ja, this message translates to:
@@ -3980,38 +4403,32 @@ abstract class AppLocalizations {
   /// No description provided for @appIconOptionDefaultTitle.
   ///
   /// In ja, this message translates to:
-  /// **'ダーク'**
+  /// **'ダーク・グロー'**
   String get appIconOptionDefaultTitle;
 
-  /// No description provided for @appIconOptionDefaultSubtitle.
+  /// No description provided for @appIconOptionLightThemeTitle.
   ///
   /// In ja, this message translates to:
-  /// **'通常の CC Pocket アイコンです。'**
-  String get appIconOptionDefaultSubtitle;
+  /// **'ライト・テーマ色'**
+  String get appIconOptionLightThemeTitle;
 
-  /// No description provided for @appIconOptionLightOutlineTitle.
+  /// No description provided for @appIconOptionDarkThemeTitle.
   ///
   /// In ja, this message translates to:
-  /// **'ライト'**
-  String get appIconOptionLightOutlineTitle;
+  /// **'ダーク・テーマ色'**
+  String get appIconOptionDarkThemeTitle;
 
-  /// No description provided for @appIconOptionLightOutlineSubtitle.
+  /// No description provided for @appIconOptionLightMonoTitle.
   ///
   /// In ja, this message translates to:
-  /// **'軽やかなラインが映える明るめのバリエーション。'**
-  String get appIconOptionLightOutlineSubtitle;
+  /// **'ライト・単色'**
+  String get appIconOptionLightMonoTitle;
 
-  /// No description provided for @appIconOptionCopperEmeraldTitle.
+  /// No description provided for @appIconOptionDarkMonoTitle.
   ///
   /// In ja, this message translates to:
-  /// **'メタリック'**
-  String get appIconOptionCopperEmeraldTitle;
-
-  /// No description provided for @appIconOptionCopperEmeraldSubtitle.
-  ///
-  /// In ja, this message translates to:
-  /// **'光沢感のある特別版。'**
-  String get appIconOptionCopperEmeraldSubtitle;
+  /// **'ダーク・単色'**
+  String get appIconOptionDarkMonoTitle;
 
   /// No description provided for @language.
   ///
@@ -4040,7 +4457,7 @@ abstract class AppLocalizations {
   /// No description provided for @pushNotificationsSubtitle.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge 経由でセッション通知を受け取ります'**
+  /// **'Mac / PC で動くセッションの通知を受け取ります'**
   String get pushNotificationsSubtitle;
 
   /// No description provided for @pushNotificationsUnavailable.
@@ -4124,7 +4541,7 @@ abstract class AppLocalizations {
   /// No description provided for @fcmRegistrationFailed.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge への通知登録に失敗しました'**
+  /// **'通知の登録に失敗しました'**
   String get fcmRegistrationFailed;
 
   /// No description provided for @fcmEnabled.
@@ -4136,7 +4553,7 @@ abstract class AppLocalizations {
   /// No description provided for @fcmEnabledPending.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge 再接続後に通知登録します'**
+  /// **'再接続後に通知登録します'**
   String get fcmEnabledPending;
 
   /// No description provided for @fcmDisabled.
@@ -4148,7 +4565,7 @@ abstract class AppLocalizations {
   /// No description provided for @fcmDisabledPending.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge 再接続後に通知解除します'**
+  /// **'再接続後に通知解除します'**
   String get fcmDisabledPending;
 
   /// No description provided for @pushPrivacyMode.
@@ -4190,7 +4607,7 @@ abstract class AppLocalizations {
   /// No description provided for @usageConnectToView.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge に接続すると利用量を表示できます'**
+  /// **'Mac / PC に接続すると利用量を表示できます'**
   String get usageConnectToView;
 
   /// No description provided for @usageFetchFailed.
@@ -4217,11 +4634,71 @@ abstract class AppLocalizations {
   /// **'利用量'**
   String get settingsUsageSectionTitle;
 
-  /// No description provided for @settingsUsageNoCodexData.
+  /// No description provided for @settingsUsageNoData.
   ///
   /// In ja, this message translates to:
-  /// **'Codex の利用量データが見つかりませんでした。'**
-  String get settingsUsageNoCodexData;
+  /// **'利用量データが見つかりませんでした。'**
+  String get settingsUsageNoData;
+
+  /// No description provided for @settingsUsageAllHidden.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべての利用量項目が非表示になっています。'**
+  String get settingsUsageAllHidden;
+
+  /// No description provided for @usageVisibilityTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示する利用量'**
+  String get usageVisibilityTitle;
+
+  /// No description provided for @usageVisibilityDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション一覧と設定画面に表示するツール・枠を選びます。'**
+  String get usageVisibilityDescription;
+
+  /// No description provided for @usageVisibilityButtonTooltip.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示項目の設定'**
+  String get usageVisibilityButtonTooltip;
+
+  /// No description provided for @usageSummaryItemsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション一覧の表示項目'**
+  String get usageSummaryItemsTitle;
+
+  /// No description provided for @usageSummaryItemsDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション一覧のヘッダーに表示する枠を選びます。ツールの並び順は新規セッションシートに合わせます。'**
+  String get usageSummaryItemsDescription;
+
+  /// No description provided for @usageSummaryPreviewLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'プレビュー'**
+  String get usageSummaryPreviewLabel;
+
+  /// No description provided for @usageSummaryItemsReset.
+  ///
+  /// In ja, this message translates to:
+  /// **'既定に戻す'**
+  String get usageSummaryItemsReset;
+
+  /// No description provided for @usageSummarySmartTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマート表示'**
+  String get usageSummarySmartTitle;
+
+  /// No description provided for @usageSummarySmartDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'週の枠を使い切ったツールは 1w だけを表示します。'**
+  String get usageSummarySmartDescription;
 
   /// No description provided for @usageDisplayModeRemaining.
   ///
@@ -4307,23 +4784,17 @@ abstract class AppLocalizations {
   /// **'上限に到達しています'**
   String get usagePaceAtLimit;
 
-  /// No description provided for @settingsClaudeUsageDescription.
+  /// No description provided for @usageCompactResetIn.
   ///
   /// In ja, this message translates to:
-  /// **'Claude の公式課金ページをブラウザで開きます。'**
-  String get settingsClaudeUsageDescription;
+  /// **'{duration}後にリセット'**
+  String usageCompactResetIn(String duration);
 
-  /// No description provided for @settingsClaudeApiBilling.
+  /// No description provided for @usageCompactRunsOutIn.
   ///
   /// In ja, this message translates to:
-  /// **'API キーの課金'**
-  String get settingsClaudeApiBilling;
-
-  /// No description provided for @settingsClaudeSubscriptionUsage.
-  ///
-  /// In ja, this message translates to:
-  /// **'サブスクリプション利用状況'**
-  String get settingsClaudeSubscriptionUsage;
+  /// **'{duration}で上限'**
+  String usageCompactRunsOutIn(String duration);
 
   /// No description provided for @settingsNewSessionTabs.
   ///
@@ -4334,32 +4805,80 @@ abstract class AppLocalizations {
   /// No description provided for @settingsNewSessionTabsDescription.
   ///
   /// In ja, this message translates to:
-  /// **'新規セッションで表示する AI ツールの選択肢と並び順を変更できます。'**
+  /// **'新規セッションで表示する AI ツールの並び順を変更できます。'**
   String get settingsNewSessionTabsDescription;
 
   /// No description provided for @showHiddenDirectories.
   ///
   /// In ja, this message translates to:
-  /// **'隠しディレクトリを表示'**
+  /// **'隠しフォルダを表示'**
   String get showHiddenDirectories;
 
   /// No description provided for @showHiddenDirectoriesSubtitle.
   ///
   /// In ja, this message translates to:
-  /// **'新規セッションのディレクトリブラウザに「.」で始まるフォルダを表示します。'**
+  /// **'新規セッションのフォルダ選択に「.」で始まるフォルダを表示します。'**
   String get showHiddenDirectoriesSubtitle;
+
+  /// No description provided for @bridgeStatusLocal.
+  ///
+  /// In ja, this message translates to:
+  /// **'この端末に接続中'**
+  String get bridgeStatusLocal;
+
+  /// No description provided for @bridgeStatusLan.
+  ///
+  /// In ja, this message translates to:
+  /// **'LAN で接続中'**
+  String get bridgeStatusLan;
+
+  /// No description provided for @bridgeStatusTailscale.
+  ///
+  /// In ja, this message translates to:
+  /// **'Tailscale で接続中'**
+  String get bridgeStatusTailscale;
+
+  /// No description provided for @bridgeStatusSsh.
+  ///
+  /// In ja, this message translates to:
+  /// **'SSH で接続中'**
+  String get bridgeStatusSsh;
+
+  /// No description provided for @bridgeStatusConnected.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続中'**
+  String get bridgeStatusConnected;
+
+  /// No description provided for @bridgeStatusReconnecting.
+  ///
+  /// In ja, this message translates to:
+  /// **'再接続中…'**
+  String get bridgeStatusReconnecting;
 
   /// No description provided for @showBridgeNameInSessionList.
   ///
   /// In ja, this message translates to:
-  /// **'Bridge名を表示'**
+  /// **'接続先の名前を表示'**
   String get showBridgeNameInSessionList;
 
   /// No description provided for @showBridgeNameInSessionListSubtitle.
   ///
   /// In ja, this message translates to:
-  /// **'複数のBridgeが登録されているとき、接続中のBridge名をセッション一覧に表示します。'**
+  /// **'接続中の Mac / PC の名前をセッション一覧のヘッダーに表示します。'**
   String get showBridgeNameInSessionListSubtitle;
+
+  /// No description provided for @prioritizePinnedRunningSessions.
+  ///
+  /// In ja, this message translates to:
+  /// **'ピン留めした実行中セッションを上に表示'**
+  String get prioritizePinnedRunningSessions;
+
+  /// No description provided for @prioritizePinnedRunningSessionsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ピン留めしたセッションと、ピン留めしたプロジェクトのセッションを実行中セッションの先頭に並べます。オフにすると、ピン留めしても並び順は変わりません。'**
+  String get prioritizePinnedRunningSessionsSubtitle;
 
   /// No description provided for @autoRenameCodexSessions.
   ///
@@ -4384,18 +4903,6 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'選択した Codex モデルが対応している場合、スライダーに Max と Ultra を追加します'**
   String get showExtendedCodexEffortsSubtitle;
-
-  /// No description provided for @autoRenameClaudeSessions.
-  ///
-  /// In ja, this message translates to:
-  /// **'自動Rename (Claude)'**
-  String get autoRenameClaudeSessions;
-
-  /// No description provided for @autoRenameClaudeSessionsSubtitle.
-  ///
-  /// In ja, this message translates to:
-  /// **'最初のエージェント応答後に Claude セッションへ自動で名前を付ける。API Key 利用時は追加の従量課金が発生します。'**
-  String get autoRenameClaudeSessionsSubtitle;
 
   /// No description provided for @newSessionTabCodex.
   ///
@@ -4462,6 +4969,12 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'Codex Desktop または Codex App を閉じてから、もう一度お試しください。'**
   String get codexWriterConflictGuidance;
+
+  /// No description provided for @resumePathNotAllowed.
+  ///
+  /// In ja, this message translates to:
+  /// **'「{path}」はBridgeの許可フォルダ外です。BRIDGE_ALLOWED_DIRS（カンマ区切り）に追加してBridgeを再起動してください。'**
+  String resumePathNotAllowed(String path);
 
   /// No description provided for @clipboardNotAvailable.
   ///
@@ -4703,6 +5216,12 @@ abstract class AppLocalizations {
   /// **'スキル・アプリを入力'**
   String get tooltipDollarMention;
 
+  /// No description provided for @tooltipSkill.
+  ///
+  /// In ja, this message translates to:
+  /// **'スキルを入力'**
+  String get tooltipSkill;
+
   /// No description provided for @tooltipPermissionMode.
   ///
   /// In ja, this message translates to:
@@ -4714,6 +5233,60 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'画像を添付'**
   String get tooltipAttachImage;
+
+  /// No description provided for @promptHistorySearchHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'履歴を検索'**
+  String get promptHistorySearchHint;
+
+  /// No description provided for @promptHistoryNoSearchResults.
+  ///
+  /// In ja, this message translates to:
+  /// **'一致するプロンプトがありません'**
+  String get promptHistoryNoSearchResults;
+
+  /// No description provided for @promptHistoryKeyboardHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'↑↓ で選択 · Enter で挿入 · Esc で閉じる'**
+  String get promptHistoryKeyboardHint;
+
+  /// No description provided for @promptHistoryUndo.
+  ///
+  /// In ja, this message translates to:
+  /// **'元に戻す'**
+  String get promptHistoryUndo;
+
+  /// No description provided for @promptHistoryDeleted.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロンプトを削除しました'**
+  String get promptHistoryDeleted;
+
+  /// No description provided for @promptHistoryClearFilters.
+  ///
+  /// In ja, this message translates to:
+  /// **'フィルターを解除'**
+  String get promptHistoryClearFilters;
+
+  /// No description provided for @promptHistoryClearSearch.
+  ///
+  /// In ja, this message translates to:
+  /// **'検索をクリア'**
+  String get promptHistoryClearSearch;
+
+  /// No description provided for @optionPaletteKeyboardHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'数字キーで即決 · ↑↓ で選択 · Enter で決定 · Esc で閉じる'**
+  String get optionPaletteKeyboardHint;
+
+  /// No description provided for @shortcutRecallPrompt.
+  ///
+  /// In ja, this message translates to:
+  /// **'以前のプロンプトを呼び出す（入力欄が空のとき）'**
+  String get shortcutRecallPrompt;
 
   /// No description provided for @tooltipPromptHistory.
   ///
@@ -4732,6 +5305,12 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'録音を停止'**
   String get tooltipStopRecording;
+
+  /// No description provided for @voiceInputUnavailable.
+  ///
+  /// In ja, this message translates to:
+  /// **'音声入力を利用できません。設定でマイクと音声認識へのアクセスを許可してください。'**
+  String get voiceInputUnavailable;
 
   /// No description provided for @tooltipSendMessage.
   ///
@@ -4772,7 +5351,7 @@ abstract class AppLocalizations {
   /// No description provided for @authErrorBody.
   ///
   /// In ja, this message translates to:
-  /// **'BridgeマシンでClaudeに再ログインしてください。'**
+  /// **'接続先の Mac / PC で Claude に再ログインしてください。'**
   String get authErrorBody;
 
   /// No description provided for @authErrorPrimaryCommandLabel.
@@ -4802,13 +5381,13 @@ abstract class AppLocalizations {
   /// No description provided for @claudeOAuthOptInBody.
   ///
   /// In ja, this message translates to:
-  /// **'Anthropicはホストされた未改変のClaude Codeへのユーザー自身のログインを認める一方、Agent SDKガイドでは第三者製品にAPIキーを案内しています。そのためCC Pocketではサブスクリプション認証をデフォルトで無効にしています。'**
+  /// **'Anthropicはホストされた未改変のClaude Codeへのユーザー自身のログインを認める一方、Agent SDKガイドでは第三者製品にAPIキーを案内しています。そのためSozoroではサブスクリプション認証をデフォルトで無効にしています。'**
   String get claudeOAuthOptInBody;
 
   /// No description provided for @claudeOAuthOptInHint.
   ///
   /// In ja, this message translates to:
-  /// **'詳細を確認し、Bridgeマシンで設定して再起動してください。不確実性を避ける場合はAPIキーを利用できます:'**
+  /// **'詳細を確認し、接続先の Mac / PC で設定して再起動してください。不確実性を避ける場合はAPIキーを利用できます:'**
   String get claudeOAuthOptInHint;
 
   /// No description provided for @authHelpTitle.
@@ -4904,7 +5483,7 @@ abstract class AppLocalizations {
   /// No description provided for @terminalSshUserHint.
   ///
   /// In ja, this message translates to:
-  /// **'未入力時はマシンの SSH ユーザーを使用'**
+  /// **'未入力時は接続先の SSH ユーザーを使用'**
   String get terminalSshUserHint;
 
   /// No description provided for @openInTerminal.
@@ -4934,13 +5513,13 @@ abstract class AppLocalizations {
   /// No description provided for @sectionSpread.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket を広める'**
+  /// **'Sozoro を広める'**
   String get sectionSpread;
 
   /// No description provided for @spreadAppealMessage.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket はまだ利用者が少なく、このままだと開発を続けるのが難しい状況です。気に入っていたら、ストア評価（星だけでOK）や知り合いへの紹介で応援してください。'**
+  /// **'Sozoro はまだ利用者が少なく、このままだと開発を続けるのが難しい状況です。気に入っていたら、ストア評価（星だけでOK）や知り合いへの紹介で応援してください。'**
   String get spreadAppealMessage;
 
   /// No description provided for @shareApp.
@@ -4958,7 +5537,7 @@ abstract class AppLocalizations {
   /// No description provided for @shareText.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket: Claude & Codex\nスマホからコーディングエージェントを操作できるアプリ 📱\n#ccpocket\n{url}'**
+  /// **'Sozoro: Claude & Codex\nスマホからコーディングエージェントを操作できるアプリ 📱\n#Sozoro\n{url}'**
   String shareText(String url);
 
   /// No description provided for @starOnGithub.
@@ -5018,7 +5597,7 @@ abstract class AppLocalizations {
   /// No description provided for @supporterStatusActive.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket を応援してくれてありがとうございます。'**
+  /// **'Sozoro を応援してくれてありがとうございます。'**
   String get supporterStatusActive;
 
   /// No description provided for @supporterStatusInactive.
@@ -5042,7 +5621,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportEntryInactiveSubtitle.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket が気に入ったら、継続開発を応援してもらえるとうれしいです。'**
+  /// **'Sozoro が気に入ったら、継続開発を応援してもらえるとうれしいです。'**
   String get supportEntryInactiveSubtitle;
 
   /// No description provided for @supportEntryOneTimeTitle.
@@ -5234,7 +5813,7 @@ abstract class AppLocalizations {
   /// No description provided for @supporterImpactBody.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket が気に入ったら、継続開発を応援してもらえるとうれしいです。アプリはこれからも無料の OSS として続けていきます。'**
+  /// **'Sozoro が気に入ったら、継続開発を応援してもらえるとうれしいです。アプリはこれからも無料の OSS として続けていきます。'**
   String get supporterImpactBody;
 
   /// No description provided for @supporterImpactAiTitle.
@@ -5354,7 +5933,7 @@ abstract class AppLocalizations {
   /// No description provided for @supporterPurchaseSuccess.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocket を応援してくれてありがとうございます。'**
+  /// **'Sozoro を応援してくれてありがとうございます。'**
   String get supporterPurchaseSuccess;
 
   /// No description provided for @supporterPurchaseCancelled.
@@ -5417,16 +5996,22 @@ abstract class AppLocalizations {
   /// **'Google で検索'**
   String get googleSearchSelectionAction;
 
+  /// No description provided for @copyAsMarkdownSelectionAction.
+  ///
+  /// In ja, this message translates to:
+  /// **'Markdown でコピー'**
+  String get copyAsMarkdownSelectionAction;
+
   /// No description provided for @approvalQuestionNotificationTitle.
   ///
   /// In ja, this message translates to:
-  /// **'質問があります - ccpocket'**
+  /// **'質問があります - Sozoro'**
   String get approvalQuestionNotificationTitle;
 
   /// No description provided for @approvalRequiredNotificationTitle.
   ///
   /// In ja, this message translates to:
-  /// **'承認待ち - ccpocket'**
+  /// **'承認待ち - Sozoro'**
   String get approvalRequiredNotificationTitle;
 
   /// No description provided for @exitPlanModeNotificationBody.
@@ -5711,6 +6296,24 @@ abstract class AppLocalizations {
   /// **'画像・動画を保存するには、設定で写真の追加を許可してください。'**
   String get photosPermissionDenied;
 
+  /// No description provided for @saveToFile.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルに保存'**
+  String get saveToFile;
+
+  /// No description provided for @savedToFile.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存しました'**
+  String get savedToFile;
+
+  /// No description provided for @saveToFileFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルを保存できませんでした。'**
+  String get saveToFileFailed;
+
   /// No description provided for @browserTitle.
   ///
   /// In ja, this message translates to:
@@ -5855,6 +6458,12 @@ abstract class AppLocalizations {
   /// **'Finderで表示できませんでした。ファイルとBridgeの接続を確認してください。'**
   String get finderRevealFailed;
 
+  /// No description provided for @finderRevealNotAllowed.
+  ///
+  /// In ja, this message translates to:
+  /// **'この場所はBridgeが許可したフォルダの外にあります。Bridge設定の「閲覧のみ許可するフォルダ」に追加すると表示できます。'**
+  String get finderRevealNotAllowed;
+
   /// No description provided for @performanceModeBridgeUpdate.
   ///
   /// In ja, this message translates to:
@@ -5942,7 +6551,7 @@ abstract class AppLocalizations {
   /// No description provided for @demoTitle.
   ///
   /// In ja, this message translates to:
-  /// **'CC Pocketを体験'**
+  /// **'Sozoroを体験'**
   String get demoTitle;
 
   /// No description provided for @demoExit.
@@ -6044,13 +6653,13 @@ abstract class AppLocalizations {
   /// No description provided for @demoFinish.
   ///
   /// In ja, this message translates to:
-  /// **'自分のBridgeに接続すると、実際のプロジェクトとAIエージェントで作業できます。'**
+  /// **'自分の Mac / PC に接続すると、実際のプロジェクトとAIエージェントで作業できます。'**
   String get demoFinish;
 
   /// No description provided for @demoConnect.
   ///
   /// In ja, this message translates to:
-  /// **'自分のBridgeを設定する'**
+  /// **'自分の Mac / PC を設定する'**
   String get demoConnect;
 
   /// No description provided for @liteModeDurationSeconds.
@@ -6076,6 +6685,3867 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'{days}日{hours}時間'**
   String liteModeDurationDays(int days, int hours);
+
+  /// No description provided for @mediaFeedbackComments.
+  ///
+  /// In ja, this message translates to:
+  /// **'素材への指示'**
+  String get mediaFeedbackComments;
+
+  /// No description provided for @mediaFeedbackAtTime.
+  ///
+  /// In ja, this message translates to:
+  /// **'この時刻にコメント'**
+  String get mediaFeedbackAtTime;
+
+  /// No description provided for @mediaFeedbackWhole.
+  ///
+  /// In ja, this message translates to:
+  /// **'全体'**
+  String get mediaFeedbackWhole;
+
+  /// No description provided for @mediaFeedbackVideoHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'動画への指示…'**
+  String get mediaFeedbackVideoHint;
+
+  /// No description provided for @mediaFeedbackImageHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'この画像への指示…'**
+  String get mediaFeedbackImageHint;
+
+  /// No description provided for @mediaFeedbackDone.
+  ///
+  /// In ja, this message translates to:
+  /// **'完了'**
+  String get mediaFeedbackDone;
+
+  /// No description provided for @mediaFeedbackSendHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動保存 · チャット送信時に末尾へ追加'**
+  String get mediaFeedbackSendHint;
+
+  /// No description provided for @mediaFeedbackSendError.
+  ///
+  /// In ja, this message translates to:
+  /// **'素材を添付できませんでした。接続と画像の枚数を確認してください（最大5枚）。指示は下書きに残っています。'**
+  String get mediaFeedbackSendError;
+
+  /// No description provided for @mediaFeedbackSourceChanged.
+  ///
+  /// In ja, this message translates to:
+  /// **'この素材はコメント作成後に更新されています。内容と時刻を確認してください。'**
+  String get mediaFeedbackSourceChanged;
+
+  /// No description provided for @mediaFeedbackConfirmSource.
+  ///
+  /// In ja, this message translates to:
+  /// **'更新後の素材に適用'**
+  String get mediaFeedbackConfirmSource;
+
+  /// No description provided for @diffCommentHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'{line} へのコメント…'**
+  String diffCommentHint(String line);
+
+  /// No description provided for @diffCommentOutdated.
+  ///
+  /// In ja, this message translates to:
+  /// **'変更されたためコメント元の行が見つかりません'**
+  String get diffCommentOutdated;
+
+  /// No description provided for @newProject.
+  ///
+  /// In ja, this message translates to:
+  /// **'新しいプロジェクトを作る'**
+  String get newProject;
+
+  /// No description provided for @existingProject.
+  ///
+  /// In ja, this message translates to:
+  /// **'既存のプロジェクトで始める'**
+  String get existingProject;
+
+  /// No description provided for @multiProjectStart.
+  ///
+  /// In ja, this message translates to:
+  /// **'マルチプロジェクトで始める'**
+  String get multiProjectStart;
+
+  /// No description provided for @multiProjectHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'アプリとAPIなど、複数のプロジェクトをまとめてAIに扱わせます。フォルダやGitリポジトリは別々のまま、同じセッションで作業できます。'**
+  String get multiProjectHint;
+
+  /// No description provided for @newProjectName.
+  ///
+  /// In ja, this message translates to:
+  /// **'フォルダ名'**
+  String get newProjectName;
+
+  /// No description provided for @newProjectParent.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存先フォルダ'**
+  String get newProjectParent;
+
+  /// No description provided for @newProjectDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'作りたいもの（任意）'**
+  String get newProjectDescription;
+
+  /// No description provided for @newProjectGit.
+  ///
+  /// In ja, this message translates to:
+  /// **'Gitで変更を管理する'**
+  String get newProjectGit;
+
+  /// No description provided for @newProjectSettingsSource.
+  ///
+  /// In ja, this message translates to:
+  /// **'AI設定の引き継ぎ元'**
+  String get newProjectSettingsSource;
+
+  /// No description provided for @newProjectNoSource.
+  ///
+  /// In ja, this message translates to:
+  /// **'引き継がない'**
+  String get newProjectNoSource;
+
+  /// No description provided for @newProjectSettingsHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'CLAUDE.md・AGENTS.md・共有AI設定・スキルなどを下書きとしてコピーします。認証情報・ローカル専用設定・履歴は対象外です。最初のメッセージで新プロジェクト向けの調整を依頼します。'**
+  String get newProjectSettingsHint;
+
+  /// No description provided for @newProjectCreate.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクトを作成'**
+  String get newProjectCreate;
+
+  /// No description provided for @projectSetupWorking.
+  ///
+  /// In ja, this message translates to:
+  /// **'準備しています…'**
+  String get projectSetupWorking;
+
+  /// No description provided for @projectSetupCreated.
+  ///
+  /// In ja, this message translates to:
+  /// **'作成済み'**
+  String get projectSetupCreated;
+
+  /// No description provided for @projectSetupUpdateHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'応答を確認できませんでした。Bridgeの接続とバージョンを確認してください。古いBridgeの場合は更新が必要です。作成済みのフォルダは既存プロジェクトから開けます。'**
+  String get projectSetupUpdateHint;
+
+  /// No description provided for @projectSetupAdaptPrompt.
+  ///
+  /// In ja, this message translates to:
+  /// **'まず .ccpocket-bootstrap 内のAI設定の下書きを確認し、この新プロジェクト向けに調整してください。元プロジェクト固有のパス・構成・リリース手順を取り除き、使える開発規約とスキルを適切な場所へ配置してください。参照元は変更しないでください。hooks・外部コマンド・MCPなどの実行設定は、内容と参照先を説明し確認を得てから有効にしてください。調整内容を説明した後、依頼したプロジェクトの作成を進めてください。'**
+  String get projectSetupAdaptPrompt;
+
+  /// No description provided for @trustProject.
+  ///
+  /// In ja, this message translates to:
+  /// **'このプロジェクトをCodexで信頼する'**
+  String get trustProject;
+
+  /// No description provided for @trustProjectHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'このフォルダのCodex設定・hooks・rulesの読み込みを許可します。コマンドの実行権限とは別の設定です。'**
+  String get trustProjectHint;
+
+  /// No description provided for @initializeGit.
+  ///
+  /// In ja, this message translates to:
+  /// **'Gitを初期化する'**
+  String get initializeGit;
+
+  /// No description provided for @projectSetupDone.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定を保存しました'**
+  String get projectSetupDone;
+
+  /// No description provided for @gitNoCommits.
+  ///
+  /// In ja, this message translates to:
+  /// **'まだコミットがありません'**
+  String get gitNoCommits;
+
+  /// No description provided for @gitHistoryTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'履歴'**
+  String get gitHistoryTitle;
+
+  /// No description provided for @gitHistoryTooltip.
+  ///
+  /// In ja, this message translates to:
+  /// **'コミット履歴'**
+  String get gitHistoryTooltip;
+
+  /// No description provided for @gitHistoryErrorTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'履歴を読み込めませんでした'**
+  String get gitHistoryErrorTitle;
+
+  /// No description provided for @gitHistoryErrorUnsupportedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeはコミット履歴の表示に対応していません。Bridgeを最新版に更新してから、再度お試しください。'**
+  String get gitHistoryErrorUnsupportedBody;
+
+  /// No description provided for @gitHistoryErrorTooLargeBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このコミットは差分が大きすぎて表示できません。'**
+  String get gitHistoryErrorTooLargeBody;
+
+  /// No description provided for @gitHistoryCopyHash.
+  ///
+  /// In ja, this message translates to:
+  /// **'ハッシュをコピー'**
+  String get gitHistoryCopyHash;
+
+  /// No description provided for @sessionProject.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクト'**
+  String get sessionProject;
+
+  /// No description provided for @createProjectShort.
+  ///
+  /// In ja, this message translates to:
+  /// **'作成'**
+  String get createProjectShort;
+
+  /// No description provided for @multiProjectShort.
+  ///
+  /// In ja, this message translates to:
+  /// **'マルチ'**
+  String get multiProjectShort;
+
+  /// No description provided for @changeProjectLocation.
+  ///
+  /// In ja, this message translates to:
+  /// **'変更'**
+  String get changeProjectLocation;
+
+  /// No description provided for @chooseExistingFolder.
+  ///
+  /// In ja, this message translates to:
+  /// **'既存フォルダを選択'**
+  String get chooseExistingFolder;
+
+  /// No description provided for @defaultInputDelivery.
+  ///
+  /// In ja, this message translates to:
+  /// **'実行中に送るメッセージ'**
+  String get defaultInputDelivery;
+
+  /// No description provided for @defaultInputDeliverySubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'送信ボタンの既定動作です。長押しでもう一方を選べます。'**
+  String get defaultInputDeliverySubtitle;
+
+  /// No description provided for @skillTriggerStyle.
+  ///
+  /// In ja, this message translates to:
+  /// **'スキル呼び出し記号'**
+  String get skillTriggerStyle;
+
+  /// No description provided for @skillTriggerStyleSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'/ と \$ のどちらでもスキル候補を出せます。送信時は Claude なら /、Codex なら \$ に自動で変換します。'**
+  String get skillTriggerStyleSubtitle;
+
+  /// No description provided for @skillTriggerStyleBoth.
+  ///
+  /// In ja, this message translates to:
+  /// **'両方'**
+  String get skillTriggerStyleBoth;
+
+  /// No description provided for @skillTriggerStyleSlash.
+  ///
+  /// In ja, this message translates to:
+  /// **'常に /'**
+  String get skillTriggerStyleSlash;
+
+  /// No description provided for @skillTriggerStyleDollar.
+  ///
+  /// In ja, this message translates to:
+  /// **'常に \$'**
+  String get skillTriggerStyleDollar;
+
+  /// No description provided for @inputDeliverySteer.
+  ///
+  /// In ja, this message translates to:
+  /// **'差し込む'**
+  String get inputDeliverySteer;
+
+  /// No description provided for @inputDeliveryQueue.
+  ///
+  /// In ja, this message translates to:
+  /// **'キュー'**
+  String get inputDeliveryQueue;
+
+  /// No description provided for @inputDeliverySteerDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'実行中のターンを止めずに指示を追加します'**
+  String get inputDeliverySteerDescription;
+
+  /// No description provided for @inputDeliveryQueueDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在のターンが終わってから送信します'**
+  String get inputDeliveryQueueDescription;
+
+  /// No description provided for @sendAsSteer.
+  ///
+  /// In ja, this message translates to:
+  /// **'今のターンに差し込む'**
+  String get sendAsSteer;
+
+  /// No description provided for @sendAsQueue.
+  ///
+  /// In ja, this message translates to:
+  /// **'次のターンにキュー'**
+  String get sendAsQueue;
+
+  /// No description provided for @backgroundTasksRunning.
+  ///
+  /// In ja, this message translates to:
+  /// **'バックグラウンドで実行中'**
+  String get backgroundTasksRunning;
+
+  /// No description provided for @backgroundTasksMore.
+  ///
+  /// In ja, this message translates to:
+  /// **'他{count}件'**
+  String backgroundTasksMore(int count);
+
+  /// No description provided for @sessionCardBackgroundTasks.
+  ///
+  /// In ja, this message translates to:
+  /// **'バックグラウンド {count}'**
+  String sessionCardBackgroundTasks(int count);
+
+  /// No description provided for @sessionCardTerminals.
+  ///
+  /// In ja, this message translates to:
+  /// **'{count, plural, =1{ターミナル起動中} other{ターミナル {count} 個が起動中}}'**
+  String sessionCardTerminals(int count);
+
+  /// No description provided for @liteModeBackground.
+  ///
+  /// In ja, this message translates to:
+  /// **'バックグラウンド実行中'**
+  String get liteModeBackground;
+
+  /// No description provided for @sessionCardBackgroundAgents.
+  ///
+  /// In ja, this message translates to:
+  /// **'サブエージェント {count}'**
+  String sessionCardBackgroundAgents(int count);
+
+  /// No description provided for @backgroundTasksStop.
+  ///
+  /// In ja, this message translates to:
+  /// **'バックグラウンドタスクを停止'**
+  String get backgroundTasksStop;
+
+  /// No description provided for @recentFilterPinnedOnly.
+  ///
+  /// In ja, this message translates to:
+  /// **'ピン留め'**
+  String get recentFilterPinnedOnly;
+
+  /// No description provided for @recentFilterProjectsSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name} +{count}'**
+  String recentFilterProjectsSummary(String name, int count);
+
+  /// No description provided for @recentFilterPeriod.
+  ///
+  /// In ja, this message translates to:
+  /// **'期間'**
+  String get recentFilterPeriod;
+
+  /// No description provided for @recentDateToday.
+  ///
+  /// In ja, this message translates to:
+  /// **'今日'**
+  String get recentDateToday;
+
+  /// No description provided for @recentDateYesterday.
+  ///
+  /// In ja, this message translates to:
+  /// **'昨日'**
+  String get recentDateYesterday;
+
+  /// No description provided for @recentDateDayBeforeYesterday.
+  ///
+  /// In ja, this message translates to:
+  /// **'一昨日'**
+  String get recentDateDayBeforeYesterday;
+
+  /// No description provided for @recentDateLast7Days.
+  ///
+  /// In ja, this message translates to:
+  /// **'過去7日'**
+  String get recentDateLast7Days;
+
+  /// No description provided for @recentDateLast30Days.
+  ///
+  /// In ja, this message translates to:
+  /// **'過去30日'**
+  String get recentDateLast30Days;
+
+  /// No description provided for @recentDateCustom.
+  ///
+  /// In ja, this message translates to:
+  /// **'期間を指定…'**
+  String get recentDateCustom;
+
+  /// No description provided for @recentDateAnyTime.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべての期間'**
+  String get recentDateAnyTime;
+
+  /// No description provided for @recentFilterClear.
+  ///
+  /// In ja, this message translates to:
+  /// **'クリア'**
+  String get recentFilterClear;
+
+  /// No description provided for @recentAdvancedSearch.
+  ///
+  /// In ja, this message translates to:
+  /// **'高度な検索'**
+  String get recentAdvancedSearch;
+
+  /// No description provided for @recentAdvancedConditions.
+  ///
+  /// In ja, this message translates to:
+  /// **'詳細条件 {count}'**
+  String recentAdvancedConditions(int count);
+
+  /// No description provided for @recentDisplaySettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示設定'**
+  String get recentDisplaySettings;
+
+  /// No description provided for @recentLayout.
+  ///
+  /// In ja, this message translates to:
+  /// **'レイアウト'**
+  String get recentLayout;
+
+  /// No description provided for @recentLayoutList.
+  ///
+  /// In ja, this message translates to:
+  /// **'リスト'**
+  String get recentLayoutList;
+
+  /// No description provided for @recentLayoutGrouped.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクトごと'**
+  String get recentLayoutGrouped;
+
+  /// No description provided for @recentCardText.
+  ///
+  /// In ja, this message translates to:
+  /// **'カードに表示する発言'**
+  String get recentCardText;
+
+  /// No description provided for @recentPinnedSection.
+  ///
+  /// In ja, this message translates to:
+  /// **'ピン留め'**
+  String get recentPinnedSection;
+
+  /// No description provided for @recentFavoriteProjects.
+  ///
+  /// In ja, this message translates to:
+  /// **'お気に入り'**
+  String get recentFavoriteProjects;
+
+  /// No description provided for @recentOtherProjects.
+  ///
+  /// In ja, this message translates to:
+  /// **'その他のプロジェクト'**
+  String get recentOtherProjects;
+
+  /// No description provided for @recentSelectFavorites.
+  ///
+  /// In ja, this message translates to:
+  /// **'お気に入りをすべて選択'**
+  String get recentSelectFavorites;
+
+  /// No description provided for @recentNoFavoriteProjects.
+  ///
+  /// In ja, this message translates to:
+  /// **'☆ をタップするとお気に入りに追加できます'**
+  String get recentNoFavoriteProjects;
+
+  /// No description provided for @recentProjectPickerTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクトで絞り込み'**
+  String get recentProjectPickerTitle;
+
+  /// No description provided for @recentApply.
+  ///
+  /// In ja, this message translates to:
+  /// **'適用'**
+  String get recentApply;
+
+  /// No description provided for @recentReset.
+  ///
+  /// In ja, this message translates to:
+  /// **'リセット'**
+  String get recentReset;
+
+  /// No description provided for @recentKeywords.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーワード'**
+  String get recentKeywords;
+
+  /// No description provided for @recentKeywordsHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'名前・発言・要約・プロジェクト・ブランチ'**
+  String get recentKeywordsHint;
+
+  /// No description provided for @recentSearchContent.
+  ///
+  /// In ja, this message translates to:
+  /// **'会話の本文も検索'**
+  String get recentSearchContent;
+
+  /// No description provided for @recentSearchContentHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'時間がかかります。ユーザーとAIのメッセージが対象です'**
+  String get recentSearchContentHint;
+
+  /// No description provided for @recentDateField.
+  ///
+  /// In ja, this message translates to:
+  /// **'基準にする日時'**
+  String get recentDateField;
+
+  /// No description provided for @recentDateFieldModified.
+  ///
+  /// In ja, this message translates to:
+  /// **'最終更新'**
+  String get recentDateFieldModified;
+
+  /// No description provided for @recentDateFieldCreated.
+  ///
+  /// In ja, this message translates to:
+  /// **'作成'**
+  String get recentDateFieldCreated;
+
+  /// No description provided for @recentNamedOnly.
+  ///
+  /// In ja, this message translates to:
+  /// **'名前付きのみ'**
+  String get recentNamedOnly;
+
+  /// No description provided for @recentPinnedOnly.
+  ///
+  /// In ja, this message translates to:
+  /// **'ピン留めのみ'**
+  String get recentPinnedOnly;
+
+  /// No description provided for @recentAiTool.
+  ///
+  /// In ja, this message translates to:
+  /// **'AI ツール'**
+  String get recentAiTool;
+
+  /// No description provided for @recentRequiresBridgeUpdate.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridge を更新すると使えます'**
+  String get recentRequiresBridgeUpdate;
+
+  /// No description provided for @recentMatchedIn.
+  ///
+  /// In ja, this message translates to:
+  /// **'一致: {field}'**
+  String recentMatchedIn(String field);
+
+  /// No description provided for @recentMatchName.
+  ///
+  /// In ja, this message translates to:
+  /// **'名前'**
+  String get recentMatchName;
+
+  /// No description provided for @recentMatchFirstPrompt.
+  ///
+  /// In ja, this message translates to:
+  /// **'最初の発言'**
+  String get recentMatchFirstPrompt;
+
+  /// No description provided for @recentMatchLastPrompt.
+  ///
+  /// In ja, this message translates to:
+  /// **'最後の発言'**
+  String get recentMatchLastPrompt;
+
+  /// No description provided for @recentMatchSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'要約'**
+  String get recentMatchSummary;
+
+  /// No description provided for @recentMatchProject.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクト'**
+  String get recentMatchProject;
+
+  /// No description provided for @recentMatchBranch.
+  ///
+  /// In ja, this message translates to:
+  /// **'ブランチ'**
+  String get recentMatchBranch;
+
+  /// No description provided for @recentMatchContent.
+  ///
+  /// In ja, this message translates to:
+  /// **'本文'**
+  String get recentMatchContent;
+
+  /// No description provided for @recentFavoriteTooltip.
+  ///
+  /// In ja, this message translates to:
+  /// **'お気に入り'**
+  String get recentFavoriteTooltip;
+
+  /// No description provided for @contextCompactionTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'コンテキストを圧縮しました'**
+  String get contextCompactionTitle;
+
+  /// No description provided for @contextCompactionManual.
+  ///
+  /// In ja, this message translates to:
+  /// **'手動'**
+  String get contextCompactionManual;
+
+  /// No description provided for @contextCompactionAuto.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動'**
+  String get contextCompactionAuto;
+
+  /// No description provided for @contextCompactionTokens.
+  ///
+  /// In ja, this message translates to:
+  /// **'{before} → {after} tokens'**
+  String contextCompactionTokens(String before, String after);
+
+  /// No description provided for @contextCompactionShowSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'要約を表示'**
+  String get contextCompactionShowSummary;
+
+  /// No description provided for @contextCompactionHideSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'要約を隠す'**
+  String get contextCompactionHideSummary;
+
+  /// No description provided for @contextCompactionOpenTranscript.
+  ///
+  /// In ja, this message translates to:
+  /// **'以前のやり取りを見る'**
+  String get contextCompactionOpenTranscript;
+
+  /// No description provided for @contextCompactionInProgress.
+  ///
+  /// In ja, this message translates to:
+  /// **'コンテキストを圧縮中…'**
+  String get contextCompactionInProgress;
+
+  /// No description provided for @olderHistoryTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'古いメッセージは省略されています'**
+  String get olderHistoryTitle;
+
+  /// No description provided for @transcriptTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'以前のやり取り'**
+  String get transcriptTitle;
+
+  /// No description provided for @transcriptLoadOlder.
+  ///
+  /// In ja, this message translates to:
+  /// **'さらに古いメッセージを読み込む'**
+  String get transcriptLoadOlder;
+
+  /// No description provided for @transcriptEmpty.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示できるメッセージがありません'**
+  String get transcriptEmpty;
+
+  /// No description provided for @transcriptLoadFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージを読み込めませんでした'**
+  String get transcriptLoadFailed;
+
+  /// No description provided for @transcriptBridgeUpdate.
+  ///
+  /// In ja, this message translates to:
+  /// **'以前のやり取りを表示するにはBridgeの更新が必要です。'**
+  String get transcriptBridgeUpdate;
+
+  /// No description provided for @githubIssuesAndPrs.
+  ///
+  /// In ja, this message translates to:
+  /// **'Issue / PR'**
+  String get githubIssuesAndPrs;
+
+  /// No description provided for @githubTabIssues.
+  ///
+  /// In ja, this message translates to:
+  /// **'Issue'**
+  String get githubTabIssues;
+
+  /// No description provided for @githubTabPrs.
+  ///
+  /// In ja, this message translates to:
+  /// **'PR'**
+  String get githubTabPrs;
+
+  /// No description provided for @githubDraft.
+  ///
+  /// In ja, this message translates to:
+  /// **'Draft'**
+  String get githubDraft;
+
+  /// No description provided for @githubFilterHideDrafts.
+  ///
+  /// In ja, this message translates to:
+  /// **'Draftを隠す'**
+  String get githubFilterHideDrafts;
+
+  /// No description provided for @githubFilterDependabotOnly.
+  ///
+  /// In ja, this message translates to:
+  /// **'dependabotのみ'**
+  String get githubFilterDependabotOnly;
+
+  /// No description provided for @githubFilterLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'ラベル'**
+  String get githubFilterLabel;
+
+  /// No description provided for @githubFilterAllLabels.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのラベル'**
+  String get githubFilterAllLabels;
+
+  /// No description provided for @githubEmptyPrs.
+  ///
+  /// In ja, this message translates to:
+  /// **'オープンなPRはありません'**
+  String get githubEmptyPrs;
+
+  /// No description provided for @githubEmptyIssues.
+  ///
+  /// In ja, this message translates to:
+  /// **'オープンなIssueはありません'**
+  String get githubEmptyIssues;
+
+  /// No description provided for @githubEmptyFiltered.
+  ///
+  /// In ja, this message translates to:
+  /// **'条件に合う項目がありません'**
+  String get githubEmptyFiltered;
+
+  /// No description provided for @githubOpenOnGitHub.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHubで開く'**
+  String get githubOpenOnGitHub;
+
+  /// No description provided for @githubRecentComments.
+  ///
+  /// In ja, this message translates to:
+  /// **'最近のコメント'**
+  String get githubRecentComments;
+
+  /// No description provided for @githubNoComments.
+  ///
+  /// In ja, this message translates to:
+  /// **'コメントはまだありません'**
+  String get githubNoComments;
+
+  /// No description provided for @githubNoDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'説明はありません'**
+  String get githubNoDescription;
+
+  /// No description provided for @githubSelectAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて選択'**
+  String get githubSelectAll;
+
+  /// No description provided for @githubStartFromIssueOrPr.
+  ///
+  /// In ja, this message translates to:
+  /// **'Issue / PR から始める'**
+  String get githubStartFromIssueOrPr;
+
+  /// No description provided for @githubSelect.
+  ///
+  /// In ja, this message translates to:
+  /// **'選択'**
+  String get githubSelect;
+
+  /// No description provided for @githubDeselect.
+  ///
+  /// In ja, this message translates to:
+  /// **'選択を解除'**
+  String get githubDeselect;
+
+  /// No description provided for @githubClearSelection.
+  ///
+  /// In ja, this message translates to:
+  /// **'選択をすべて解除'**
+  String get githubClearSelection;
+
+  /// No description provided for @githubSelectAllSkipsDrafts.
+  ///
+  /// In ja, this message translates to:
+  /// **'Draftは除外されます。含めるには個別にタップしてください。'**
+  String get githubSelectAllSkipsDrafts;
+
+  /// No description provided for @githubSelectedCount.
+  ///
+  /// In ja, this message translates to:
+  /// **'{count}件を選択中'**
+  String githubSelectedCount(int count);
+
+  /// No description provided for @githubErrorGhMissingTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHub CLIが見つかりません'**
+  String get githubErrorGhMissingTitle;
+
+  /// No description provided for @githubErrorGhMissingBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC に GitHub CLI（gh）をインストールしてから、再度お試しください。'**
+  String get githubErrorGhMissingBody;
+
+  /// No description provided for @githubErrorUnauthenticatedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHub CLIがログインしていません'**
+  String get githubErrorUnauthenticatedTitle;
+
+  /// No description provided for @githubErrorUnauthenticatedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC で次のコマンドを実行してから、再度お試しください。'**
+  String get githubErrorUnauthenticatedBody;
+
+  /// No description provided for @githubErrorNotGithubTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHubリポジトリではありません'**
+  String get githubErrorNotGithubTitle;
+
+  /// No description provided for @githubErrorNotGithubBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このプロジェクトのoriginリモートはGitHubを指していません。'**
+  String get githubErrorNotGithubBody;
+
+  /// No description provided for @githubErrorFailedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHubから読み込めませんでした'**
+  String get githubErrorFailedTitle;
+
+  /// No description provided for @githubErrorTimeoutBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先から応答がありません。接続を確認して再度お試しください。'**
+  String get githubErrorTimeoutBody;
+
+  /// No description provided for @githubErrorUnsupportedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの更新が必要です'**
+  String get githubErrorUnsupportedTitle;
+
+  /// No description provided for @githubErrorUnsupportedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeはIssue / PRの表示に対応していません。Bridgeを最新版に更新してから、再度お試しください。'**
+  String get githubErrorUnsupportedBody;
+
+  /// No description provided for @githubChecksSuccess.
+  ///
+  /// In ja, this message translates to:
+  /// **'CI成功'**
+  String get githubChecksSuccess;
+
+  /// No description provided for @githubChecksFailure.
+  ///
+  /// In ja, this message translates to:
+  /// **'CI失敗'**
+  String get githubChecksFailure;
+
+  /// No description provided for @githubChecksPending.
+  ///
+  /// In ja, this message translates to:
+  /// **'CI実行中'**
+  String get githubChecksPending;
+
+  /// No description provided for @githubScreenTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHub'**
+  String get githubScreenTitle;
+
+  /// No description provided for @githubTabActions.
+  ///
+  /// In ja, this message translates to:
+  /// **'Actions'**
+  String get githubTabActions;
+
+  /// No description provided for @githubOpen.
+  ///
+  /// In ja, this message translates to:
+  /// **'Open'**
+  String get githubOpen;
+
+  /// No description provided for @githubAuthorBadge.
+  ///
+  /// In ja, this message translates to:
+  /// **'Author'**
+  String get githubAuthorBadge;
+
+  /// No description provided for @githubCommentsCount.
+  ///
+  /// In ja, this message translates to:
+  /// **'{count}件のコメント'**
+  String githubCommentsCount(int count);
+
+  /// No description provided for @githubLatestCommentsShown.
+  ///
+  /// In ja, this message translates to:
+  /// **'全{total}件中、最新の{shown}件を表示'**
+  String githubLatestCommentsShown(int shown, int total);
+
+  /// No description provided for @githubFilesChanged.
+  ///
+  /// In ja, this message translates to:
+  /// **'{count}ファイル'**
+  String githubFilesChanged(int count);
+
+  /// No description provided for @githubFilterWorkflow.
+  ///
+  /// In ja, this message translates to:
+  /// **'ワークフロー'**
+  String get githubFilterWorkflow;
+
+  /// No description provided for @githubFilterAllWorkflows.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのワークフロー'**
+  String get githubFilterAllWorkflows;
+
+  /// No description provided for @githubEmptyRuns.
+  ///
+  /// In ja, this message translates to:
+  /// **'ワークフローの実行履歴はありません'**
+  String get githubEmptyRuns;
+
+  /// No description provided for @githubAutoRefreshing.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動更新中'**
+  String get githubAutoRefreshing;
+
+  /// No description provided for @githubRunJobs.
+  ///
+  /// In ja, this message translates to:
+  /// **'ジョブ'**
+  String get githubRunJobs;
+
+  /// No description provided for @githubNoJobs.
+  ///
+  /// In ja, this message translates to:
+  /// **'ジョブはまだありません'**
+  String get githubNoJobs;
+
+  /// No description provided for @githubRunStatusQueued.
+  ///
+  /// In ja, this message translates to:
+  /// **'待機中'**
+  String get githubRunStatusQueued;
+
+  /// No description provided for @githubRunStatusInProgress.
+  ///
+  /// In ja, this message translates to:
+  /// **'実行中'**
+  String get githubRunStatusInProgress;
+
+  /// No description provided for @githubRunStatusSuccess.
+  ///
+  /// In ja, this message translates to:
+  /// **'成功'**
+  String get githubRunStatusSuccess;
+
+  /// No description provided for @githubRunStatusFailure.
+  ///
+  /// In ja, this message translates to:
+  /// **'失敗'**
+  String get githubRunStatusFailure;
+
+  /// No description provided for @githubRunStatusCancelled.
+  ///
+  /// In ja, this message translates to:
+  /// **'キャンセル'**
+  String get githubRunStatusCancelled;
+
+  /// No description provided for @githubRunStatusSkipped.
+  ///
+  /// In ja, this message translates to:
+  /// **'スキップ'**
+  String get githubRunStatusSkipped;
+
+  /// No description provided for @settingsEnabledModels.
+  ///
+  /// In ja, this message translates to:
+  /// **'利用するモデル'**
+  String get settingsEnabledModels;
+
+  /// No description provided for @settingsEnabledModelsDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'モデル選択に表示するモデルを絞り込みます。すべて選択すると制限なしで表示されます。'**
+  String get settingsEnabledModelsDescription;
+
+  /// No description provided for @settingsEnabledModelsAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて表示'**
+  String get settingsEnabledModelsAll;
+
+  /// No description provided for @settingsEnabledModelsSelectAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて選択'**
+  String get settingsEnabledModelsSelectAll;
+
+  /// No description provided for @settingsEnabledModelsClearAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて解除'**
+  String get settingsEnabledModelsClearAll;
+
+  /// No description provided for @settingsEnabledModelsAtLeastOne.
+  ///
+  /// In ja, this message translates to:
+  /// **'1つ以上のモデルを選択してください'**
+  String get settingsEnabledModelsAtLeastOne;
+
+  /// No description provided for @settingsEnabledModelsLoading.
+  ///
+  /// In ja, this message translates to:
+  /// **'モデル一覧を読み込み中…'**
+  String get settingsEnabledModelsLoading;
+
+  /// No description provided for @settingsEnabledModelsUnavailable.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC に接続すると利用可能なモデル一覧を取得できます'**
+  String get settingsEnabledModelsUnavailable;
+
+  /// No description provided for @settingsModelPickerStyle.
+  ///
+  /// In ja, this message translates to:
+  /// **'モデルの選択方法'**
+  String get settingsModelPickerStyle;
+
+  /// No description provided for @settingsModelPickerStyleSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'モデル名をタップしたときの表示方法。メニューにするとシートを重ねずその場で選べます。'**
+  String get settingsModelPickerStyleSubtitle;
+
+  /// No description provided for @modelPickerStyleBottomSheet.
+  ///
+  /// In ja, this message translates to:
+  /// **'シート'**
+  String get modelPickerStyleBottomSheet;
+
+  /// No description provided for @modelPickerStylePopupMenu.
+  ///
+  /// In ja, this message translates to:
+  /// **'メニュー'**
+  String get modelPickerStylePopupMenu;
+
+  /// No description provided for @handoffTo.
+  ///
+  /// In ja, this message translates to:
+  /// **'{agent}に引き継ぐ'**
+  String handoffTo(String agent);
+
+  /// No description provided for @handoffConfirmBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'{source}が引き継ぎメモを書いたあと、このセッションを停止し、{agent}が同じディレクトリで続きを行います。実行中のターンは中断されます。'**
+  String handoffConfirmBody(String source, String agent);
+
+  /// No description provided for @handoffInstructionLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'{agent}への指示（任意）'**
+  String handoffInstructionLabel(String agent);
+
+  /// No description provided for @handoffInstructionHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'空欄なら作業の続きを任せます'**
+  String get handoffInstructionHint;
+
+  /// No description provided for @handoffConfirmAction.
+  ///
+  /// In ja, this message translates to:
+  /// **'引き継ぐ'**
+  String get handoffConfirmAction;
+
+  /// No description provided for @handoffStarted.
+  ///
+  /// In ja, this message translates to:
+  /// **'{agent}への引き継ぎを開始しました'**
+  String handoffStarted(String agent);
+
+  /// No description provided for @handoffCardFrom.
+  ///
+  /// In ja, this message translates to:
+  /// **'{source}から引き継ぎ'**
+  String handoffCardFrom(String source);
+
+  /// No description provided for @handoffCardNoteRequest.
+  ///
+  /// In ja, this message translates to:
+  /// **'{agent}への引き継ぎメモを依頼'**
+  String handoffCardNoteRequest(String agent);
+
+  /// No description provided for @sessionMessageFrom.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}からのメッセージ'**
+  String sessionMessageFrom(String name);
+
+  /// No description provided for @sessionMessageNoticeFrom.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}からの連絡'**
+  String sessionMessageNoticeFrom(String name);
+
+  /// No description provided for @sessionMessageReplyFrom.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}からの返信'**
+  String sessionMessageReplyFrom(String name);
+
+  /// No description provided for @sessionMessageFailureFrom.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}から返信なし'**
+  String sessionMessageFailureFrom(String name);
+
+  /// No description provided for @sessionMessageOpenSender.
+  ///
+  /// In ja, this message translates to:
+  /// **'送信元のセッションを開く'**
+  String get sessionMessageOpenSender;
+
+  /// No description provided for @sessionMessageSenderGone.
+  ///
+  /// In ja, this message translates to:
+  /// **'送信元のセッションは終了しています'**
+  String get sessionMessageSenderGone;
+
+  /// No description provided for @sessionSendTo.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}へ送信'**
+  String sessionSendTo(String name);
+
+  /// No description provided for @sessionSendNoReply.
+  ///
+  /// In ja, this message translates to:
+  /// **'返信不要'**
+  String get sessionSendNoReply;
+
+  /// No description provided for @sessionListChecked.
+  ///
+  /// In ja, this message translates to:
+  /// **'他のセッションを確認'**
+  String get sessionListChecked;
+
+  /// No description provided for @sessionReplyPostponed.
+  ///
+  /// In ja, this message translates to:
+  /// **'返信を保留'**
+  String get sessionReplyPostponed;
+
+  /// No description provided for @sessionReadChecked.
+  ///
+  /// In ja, this message translates to:
+  /// **'{name}の発言を確認'**
+  String sessionReadChecked(String name);
+
+  /// No description provided for @sessionInboxWaiting.
+  ///
+  /// In ja, this message translates to:
+  /// **'他のセッションから{count}件が待機中'**
+  String sessionInboxWaiting(int count);
+
+  /// No description provided for @sessionInboxHeldByLimit.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動で始められる回数の上限に達しました。このセッションに入力すると届きます'**
+  String get sessionInboxHeldByLimit;
+
+  /// No description provided for @sessionInboxWaitingForIdle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このセッションが空いたら届きます'**
+  String get sessionInboxWaitingForIdle;
+
+  /// No description provided for @sessionInboxOpen.
+  ///
+  /// In ja, this message translates to:
+  /// **'待機中のメッセージを見る'**
+  String get sessionInboxOpen;
+
+  /// No description provided for @sessionInboxSheetTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'待機中のメッセージ'**
+  String get sessionInboxSheetTitle;
+
+  /// No description provided for @sessionInboxDiscard.
+  ///
+  /// In ja, this message translates to:
+  /// **'破棄'**
+  String get sessionInboxDiscard;
+
+  /// No description provided for @sessionInboxDiscardAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて破棄'**
+  String get sessionInboxDiscardAll;
+
+  /// No description provided for @sessionInboxBadge.
+  ///
+  /// In ja, this message translates to:
+  /// **'受信 {count}'**
+  String sessionInboxBadge(int count);
+
+  /// No description provided for @localBridgeTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacのBridge'**
+  String get localBridgeTitle;
+
+  /// No description provided for @localBridgeSettingsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'状態・ペアリング・設定'**
+  String get localBridgeSettingsSubtitle;
+
+  /// No description provided for @localBridgeStatusRunning.
+  ///
+  /// In ja, this message translates to:
+  /// **'稼働中'**
+  String get localBridgeStatusRunning;
+
+  /// No description provided for @localBridgeStatusDetail.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{version}・ポート {port}'**
+  String localBridgeStatusDetail(String version, int port);
+
+  /// No description provided for @localBridgeStatusCounts.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション {sessions}・接続中の端末 {clients}'**
+  String localBridgeStatusCounts(int sessions, int clients);
+
+  /// No description provided for @localBridgeNotRunningTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeが起動していません'**
+  String get localBridgeNotRunningTitle;
+
+  /// No description provided for @localBridgeNotRunningBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'ポート {port} で応答がありません。ターミナルで次のコマンドを実行して起動してください。'**
+  String localBridgeNotRunningBody(int port);
+
+  /// No description provided for @localBridgeSecretUnavailableTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeは管理できません'**
+  String get localBridgeSecretUnavailableTitle;
+
+  /// No description provided for @localBridgeSecretUnavailableBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeは動いていますが、ペアリング情報を読み取れません。別のユーザーが起動しているか、Bridgeが古い可能性があります。'**
+  String get localBridgeSecretUnavailableBody;
+
+  /// No description provided for @localBridgeUpdateRequiredTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの更新が必要です'**
+  String get localBridgeUpdateRequiredTitle;
+
+  /// No description provided for @localBridgeUpdateRequiredBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeはアプリからの管理に対応していません。最新版に更新して再起動してください。'**
+  String get localBridgeUpdateRequiredBody;
+
+  /// No description provided for @localBridgeErrorTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの情報を取得できませんでした'**
+  String get localBridgeErrorTitle;
+
+  /// No description provided for @localBridgeRestartRequired.
+  ///
+  /// In ja, this message translates to:
+  /// **'一部の変更は再起動後に反映されます'**
+  String get localBridgeRestartRequired;
+
+  /// No description provided for @localBridgeRestartNow.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動して反映'**
+  String get localBridgeRestartNow;
+
+  /// No description provided for @localBridgeRestarting.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動中…'**
+  String get localBridgeRestarting;
+
+  /// No description provided for @localBridgeRestartToUpdate.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動して更新'**
+  String get localBridgeRestartToUpdate;
+
+  /// No description provided for @localBridgeRestartingToUpdate.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動して更新中…'**
+  String get localBridgeRestartingToUpdate;
+
+  /// No description provided for @localBridgeRestartConfirmTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeを再起動しますか？'**
+  String get localBridgeRestartConfirmTitle;
+
+  /// No description provided for @localBridgeRestartToUpdateConfirmTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeを再起動して更新しますか？'**
+  String get localBridgeRestartToUpdateConfirmTitle;
+
+  /// No description provided for @localBridgeRestartToUpdateConfirmVersion.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{current} → v{target} に更新されます。'**
+  String localBridgeRestartToUpdateConfirmVersion(
+    String current,
+    String target,
+  );
+
+  /// No description provided for @localBridgeUpdateRestartBanner.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{version} があります。再起動すると最新版に更新されます'**
+  String localBridgeUpdateRestartBanner(String version);
+
+  /// No description provided for @localBridgeUpdateManualRestartBanner.
+  ///
+  /// In ja, this message translates to:
+  /// **'v{version} があります。手動で再起動すると最新版に更新されます'**
+  String localBridgeUpdateManualRestartBanner(String version);
+
+  /// No description provided for @localBridgeRestartConfirmBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続中の端末は自動で再接続します。'**
+  String get localBridgeRestartConfirmBody;
+
+  /// No description provided for @localBridgeRestartConfirmSessions.
+  ///
+  /// In ja, this message translates to:
+  /// **'実行中のセッション {count} 件が中断されます。'**
+  String localBridgeRestartConfirmSessions(int count);
+
+  /// No description provided for @localBridgeNotSupervised.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeは手動で起動されているため、アプリから再起動できません。起動したターミナルで再起動してください。'**
+  String get localBridgeNotSupervised;
+
+  /// No description provided for @localBridgeRestartFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeが再起動しませんでした'**
+  String get localBridgeRestartFailed;
+
+  /// No description provided for @localBridgeActionFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'操作に失敗しました'**
+  String get localBridgeActionFailed;
+
+  /// No description provided for @localBridgeInvalidSettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存できない設定があります'**
+  String get localBridgeInvalidSettings;
+
+  /// No description provided for @localBridgeChangePort.
+  ///
+  /// In ja, this message translates to:
+  /// **'別のポートのBridgeを管理'**
+  String get localBridgeChangePort;
+
+  /// No description provided for @localBridgePairingTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマホをつなぐ'**
+  String get localBridgePairingTitle;
+
+  /// No description provided for @localBridgePairingBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマホのSozoroでQRコードを読み取ると接続できます。'**
+  String get localBridgePairingBody;
+
+  /// No description provided for @localBridgePairingSensitive.
+  ///
+  /// In ja, this message translates to:
+  /// **'QRコードにはAPIキーが含まれます。画面共有に注意してください。'**
+  String get localBridgePairingSensitive;
+
+  /// No description provided for @localBridgePairingNoAddress.
+  ///
+  /// In ja, this message translates to:
+  /// **'他の端末から届くアドレスが見つかりません。Wi-FiかTailscaleに接続してください。'**
+  String get localBridgePairingNoAddress;
+
+  /// No description provided for @localBridgeCopyLink.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続リンクをコピー'**
+  String get localBridgeCopyLink;
+
+  /// No description provided for @localBridgeShowQr.
+  ///
+  /// In ja, this message translates to:
+  /// **'QRコードを表示'**
+  String get localBridgeShowQr;
+
+  /// No description provided for @localBridgeHideQr.
+  ///
+  /// In ja, this message translates to:
+  /// **'QRコードを隠す'**
+  String get localBridgeHideQr;
+
+  /// No description provided for @localBridgeRotateKey.
+  ///
+  /// In ja, this message translates to:
+  /// **'APIキーを再生成'**
+  String get localBridgeRotateKey;
+
+  /// No description provided for @localBridgeRotateKeyConfirmBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動後、ペアリング済みの端末はQRコードを読み直す必要があります。'**
+  String get localBridgeRotateKeyConfirmBody;
+
+  /// No description provided for @localBridgeRotateKeyDone.
+  ///
+  /// In ja, this message translates to:
+  /// **'APIキーを再生成しました。再起動後に有効になります。'**
+  String get localBridgeRotateKeyDone;
+
+  /// No description provided for @localBridgeAuthDisabled.
+  ///
+  /// In ja, this message translates to:
+  /// **'認証が無効です。このポートに届く人は誰でもエージェントを操作できます。'**
+  String get localBridgeAuthDisabled;
+
+  /// No description provided for @localBridgeToolsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'必要なツール'**
+  String get localBridgeToolsTitle;
+
+  /// No description provided for @localBridgeToolsReady.
+  ///
+  /// In ja, this message translates to:
+  /// **'準備ができています'**
+  String get localBridgeToolsReady;
+
+  /// No description provided for @localBridgeToolsNotReady.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js・Gitと、エージェントが1つ以上必要です'**
+  String get localBridgeToolsNotReady;
+
+  /// No description provided for @localBridgeToolsUnsupported.
+  ///
+  /// In ja, this message translates to:
+  /// **'ツールの確認にはBridgeの更新が必要です'**
+  String get localBridgeToolsUnsupported;
+
+  /// No description provided for @localBridgeToolReady.
+  ///
+  /// In ja, this message translates to:
+  /// **'利用可能'**
+  String get localBridgeToolReady;
+
+  /// No description provided for @localBridgeToolNotInstalled.
+  ///
+  /// In ja, this message translates to:
+  /// **'未インストール'**
+  String get localBridgeToolNotInstalled;
+
+  /// No description provided for @localBridgeToolNeedsSetup.
+  ///
+  /// In ja, this message translates to:
+  /// **'セットアップが必要'**
+  String get localBridgeToolNeedsSetup;
+
+  /// No description provided for @localBridgeToolInstall.
+  ///
+  /// In ja, this message translates to:
+  /// **'インストール'**
+  String get localBridgeToolInstall;
+
+  /// No description provided for @localBridgeToolSetup.
+  ///
+  /// In ja, this message translates to:
+  /// **'セットアップ'**
+  String get localBridgeToolSetup;
+
+  /// No description provided for @localBridgeToolDocs.
+  ///
+  /// In ja, this message translates to:
+  /// **'公式ガイドを開く'**
+  String get localBridgeToolDocs;
+
+  /// No description provided for @localBridgeToolRecheck.
+  ///
+  /// In ja, this message translates to:
+  /// **'再チェック'**
+  String get localBridgeToolRecheck;
+
+  /// No description provided for @localBridgeToolRunInTerminal.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルで実行してから再チェックしてください。'**
+  String get localBridgeToolRunInTerminal;
+
+  /// No description provided for @localBridgeToolRequired.
+  ///
+  /// In ja, this message translates to:
+  /// **'必須'**
+  String get localBridgeToolRequired;
+
+  /// No description provided for @localBridgeToolAgent.
+  ///
+  /// In ja, this message translates to:
+  /// **'エージェント'**
+  String get localBridgeToolAgent;
+
+  /// No description provided for @localBridgeToolOptional.
+  ///
+  /// In ja, this message translates to:
+  /// **'任意'**
+  String get localBridgeToolOptional;
+
+  /// No description provided for @localBridgeToolDescNode.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの実行に必要です'**
+  String get localBridgeToolDescNode;
+
+  /// No description provided for @localBridgeToolDescGit.
+  ///
+  /// In ja, this message translates to:
+  /// **'差分の表示やブランチ操作に使います'**
+  String get localBridgeToolDescGit;
+
+  /// No description provided for @localBridgeToolDescClaude.
+  ///
+  /// In ja, this message translates to:
+  /// **'Claude Codeのセッションに使います'**
+  String get localBridgeToolDescClaude;
+
+  /// No description provided for @localBridgeToolDescCodex.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codexのセッションに使います'**
+  String get localBridgeToolDescCodex;
+
+  /// No description provided for @localBridgeToolDescAntigravity.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravityのセッションに使います'**
+  String get localBridgeToolDescAntigravity;
+
+  /// No description provided for @localBridgeToolDescGh.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHubのIssue・PRの表示に使います'**
+  String get localBridgeToolDescGh;
+
+  /// No description provided for @localBridgeToolDescTailscale.
+  ///
+  /// In ja, this message translates to:
+  /// **'外出先から安全に接続できます'**
+  String get localBridgeToolDescTailscale;
+
+  /// No description provided for @localBridgeGroupNetwork.
+  ///
+  /// In ja, this message translates to:
+  /// **'ネットワーク'**
+  String get localBridgeGroupNetwork;
+
+  /// No description provided for @localBridgeGroupAccess.
+  ///
+  /// In ja, this message translates to:
+  /// **'アクセス範囲'**
+  String get localBridgeGroupAccess;
+
+  /// No description provided for @localBridgeGroupAgents.
+  ///
+  /// In ja, this message translates to:
+  /// **'エージェント'**
+  String get localBridgeGroupAgents;
+
+  /// No description provided for @localBridgeGroupSecurity.
+  ///
+  /// In ja, this message translates to:
+  /// **'セキュリティ'**
+  String get localBridgeGroupSecurity;
+
+  /// No description provided for @localBridgeSettingPort.
+  ///
+  /// In ja, this message translates to:
+  /// **'ポート'**
+  String get localBridgeSettingPort;
+
+  /// No description provided for @localBridgeSettingHost.
+  ///
+  /// In ja, this message translates to:
+  /// **'待ち受けアドレス'**
+  String get localBridgeSettingHost;
+
+  /// No description provided for @localBridgeSettingPublicWsUrl.
+  ///
+  /// In ja, this message translates to:
+  /// **'公開URL'**
+  String get localBridgeSettingPublicWsUrl;
+
+  /// No description provided for @localBridgeSettingPublicWsUrlDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'QRコードに使う ws:// または wss:// のURL'**
+  String get localBridgeSettingPublicWsUrlDesc;
+
+  /// No description provided for @localBridgeSettingAllowedDirs.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクトを開けるフォルダ'**
+  String get localBridgeSettingAllowedDirs;
+
+  /// No description provided for @localBridgeSettingReadOnlyDirs.
+  ///
+  /// In ja, this message translates to:
+  /// **'閲覧のみ許可するフォルダ'**
+  String get localBridgeSettingReadOnlyDirs;
+
+  /// No description provided for @localBridgeSettingFileDownloadAllowAllPaths.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのファイルの共有を許可'**
+  String get localBridgeSettingFileDownloadAllowAllPaths;
+
+  /// No description provided for @localBridgeSettingFileDownloadAllowAllPathsDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクト外のファイルもダウンロードできるようになります'**
+  String get localBridgeSettingFileDownloadAllowAllPathsDesc;
+
+  /// No description provided for @localBridgeSettingInsecureNoAuth.
+  ///
+  /// In ja, this message translates to:
+  /// **'認証を無効にする'**
+  String get localBridgeSettingInsecureNoAuth;
+
+  /// No description provided for @localBridgeSettingInsecureNoAuthDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'非推奨。ポートに届く人は誰でも操作できます'**
+  String get localBridgeSettingInsecureNoAuthDesc;
+
+  /// No description provided for @localBridgeSettingAllowClaudeOAuth.
+  ///
+  /// In ja, this message translates to:
+  /// **'Claudeのサブスクリプションログインを使う'**
+  String get localBridgeSettingAllowClaudeOAuth;
+
+  /// No description provided for @localBridgeSettingCodexAppServerMode.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codex app-serverの共有'**
+  String get localBridgeSettingCodexAppServerMode;
+
+  /// No description provided for @localBridgeSettingCodexSharedAppServerUrl.
+  ///
+  /// In ja, this message translates to:
+  /// **'共有app-serverのURL'**
+  String get localBridgeSettingCodexSharedAppServerUrl;
+
+  /// No description provided for @localBridgeSettingCodexAssistModel.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codexアシストのモデル'**
+  String get localBridgeSettingCodexAssistModel;
+
+  /// No description provided for @localBridgeSettingCodexAssistReasoningEffort.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codexアシストの推論強度'**
+  String get localBridgeSettingCodexAssistReasoningEffort;
+
+  /// No description provided for @localBridgeSettingNotifyGoalTurnCompleted.
+  ///
+  /// In ja, this message translates to:
+  /// **'Goalの途中のターンも通知'**
+  String get localBridgeSettingNotifyGoalTurnCompleted;
+
+  /// No description provided for @localBridgeSettingSessionMessaging.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション間メッセージ（実験的）'**
+  String get localBridgeSettingSessionMessaging;
+
+  /// No description provided for @localBridgeSettingSessionMessagingDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'同じプロジェクトのセッションのエージェント同士が、メッセージを送り合えるようにします。別のセッションからの依頼で、操作していないセッションのターンが始まることがあります。有効にした後に始めたセッションから使えます。無効にするには再起動が必要です'**
+  String get localBridgeSettingSessionMessagingDesc;
+
+  /// No description provided for @localBridgeSettingAntigravityApiKey.
+  ///
+  /// In ja, this message translates to:
+  /// **'AntigravityのAPIキー'**
+  String get localBridgeSettingAntigravityApiKey;
+
+  /// No description provided for @localBridgeCodexModePrivate.
+  ///
+  /// In ja, this message translates to:
+  /// **'共有しない'**
+  String get localBridgeCodexModePrivate;
+
+  /// No description provided for @localBridgeCodexModeManaged.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeが起動する'**
+  String get localBridgeCodexModeManaged;
+
+  /// No description provided for @localBridgeCodexModeExternal.
+  ///
+  /// In ja, this message translates to:
+  /// **'外部のapp-serverを使う'**
+  String get localBridgeCodexModeExternal;
+
+  /// No description provided for @localBridgeSettingLockedByEnv.
+  ///
+  /// In ja, this message translates to:
+  /// **'環境変数 {env} で指定されています'**
+  String localBridgeSettingLockedByEnv(String env);
+
+  /// No description provided for @localBridgeSettingNotSet.
+  ///
+  /// In ja, this message translates to:
+  /// **'未設定'**
+  String get localBridgeSettingNotSet;
+
+  /// No description provided for @localBridgeSettingNeedsRestart.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存後、再起動すると反映されます'**
+  String get localBridgeSettingNeedsRestart;
+
+  /// No description provided for @localBridgeSettingsApplied.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存して反映しました'**
+  String get localBridgeSettingsApplied;
+
+  /// No description provided for @localBridgeSettingConfigured.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定済み'**
+  String get localBridgeSettingConfigured;
+
+  /// No description provided for @localBridgeSettingResetToDefault.
+  ///
+  /// In ja, this message translates to:
+  /// **'既定に戻す'**
+  String get localBridgeSettingResetToDefault;
+
+  /// No description provided for @localBridgeAllowedDirsAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのフォルダ（制限なし）'**
+  String get localBridgeAllowedDirsAll;
+
+  /// No description provided for @localBridgeAddFolder.
+  ///
+  /// In ja, this message translates to:
+  /// **'フォルダを追加'**
+  String get localBridgeAddFolder;
+
+  /// No description provided for @localBridgePermissionsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'macOSの権限'**
+  String get localBridgePermissionsTitle;
+
+  /// No description provided for @localBridgePermissionsFooter.
+  ///
+  /// In ja, this message translates to:
+  /// **'フルディスクアクセスと画面収録の一覧では「Sozoro」として表示されます。変更はBridgeを再起動すると反映されます。'**
+  String get localBridgePermissionsFooter;
+
+  /// No description provided for @localBridgePermissionsDialogTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'macOSの権限を確認'**
+  String get localBridgePermissionsDialogTitle;
+
+  /// No description provided for @localBridgePermissionsDialogBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeを起動しました。バックグラウンドでの継続実行や、プロジェクトフォルダ・エージェントのセッションへのスムーズなアクセスのため、以下の権限をシステム設定で許可してください。あとからいつでも変更できます。'**
+  String get localBridgePermissionsDialogBody;
+
+  /// No description provided for @localBridgePermissionLoginItem.
+  ///
+  /// In ja, this message translates to:
+  /// **'バックグラウンドでの実行'**
+  String get localBridgePermissionLoginItem;
+
+  /// No description provided for @localBridgePermissionLoginItemDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'ログイン時にBridgeを起動し、アプリを閉じても動かし続けます'**
+  String get localBridgePermissionLoginItemDesc;
+
+  /// No description provided for @localBridgePermissionFullDisk.
+  ///
+  /// In ja, this message translates to:
+  /// **'フルディスクアクセス'**
+  String get localBridgePermissionFullDisk;
+
+  /// No description provided for @localBridgePermissionFullDiskDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'書類・デスクトップ・ダウンロードや外付けディスクにあるプロジェクトを、Macでの確認ダイアログなしで扱えます'**
+  String get localBridgePermissionFullDiskDesc;
+
+  /// No description provided for @localBridgePermissionScreenCapture.
+  ///
+  /// In ja, this message translates to:
+  /// **'画面収録'**
+  String get localBridgePermissionScreenCapture;
+
+  /// No description provided for @localBridgePermissionScreenCaptureDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマホからこのMacのスクリーンショットを撮る機能に使います'**
+  String get localBridgePermissionScreenCaptureDesc;
+
+  /// No description provided for @localBridgePermissionLocalNetwork.
+  ///
+  /// In ja, this message translates to:
+  /// **'ローカルネットワーク'**
+  String get localBridgePermissionLocalNetwork;
+
+  /// No description provided for @localBridgePermissionLocalNetworkDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'エージェントが同じネットワークの機器（開発サーバーや実機など）に接続するときに使います'**
+  String get localBridgePermissionLocalNetworkDesc;
+
+  /// No description provided for @localBridgePermissionRequired.
+  ///
+  /// In ja, this message translates to:
+  /// **'必須'**
+  String get localBridgePermissionRequired;
+
+  /// No description provided for @localBridgePermissionRecommended.
+  ///
+  /// In ja, this message translates to:
+  /// **'推奨'**
+  String get localBridgePermissionRecommended;
+
+  /// No description provided for @localBridgePermissionOptional.
+  ///
+  /// In ja, this message translates to:
+  /// **'任意'**
+  String get localBridgePermissionOptional;
+
+  /// No description provided for @localBridgePermissionGranted.
+  ///
+  /// In ja, this message translates to:
+  /// **'許可済み'**
+  String get localBridgePermissionGranted;
+
+  /// No description provided for @localBridgePermissionMissing.
+  ///
+  /// In ja, this message translates to:
+  /// **'許可されていません'**
+  String get localBridgePermissionMissing;
+
+  /// No description provided for @localBridgePermissionUnknown.
+  ///
+  /// In ja, this message translates to:
+  /// **'状態はシステム設定で確認してください'**
+  String get localBridgePermissionUnknown;
+
+  /// No description provided for @localBridgePermissionOpenSettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定を開く'**
+  String get localBridgePermissionOpenSettings;
+
+  /// No description provided for @localBridgePermissionsDialogLater.
+  ///
+  /// In ja, this message translates to:
+  /// **'あとで設定'**
+  String get localBridgePermissionsDialogLater;
+
+  /// No description provided for @localBridgePermissionsDialogFooter.
+  ///
+  /// In ja, this message translates to:
+  /// **'フルディスクアクセスの一覧では「Sozoro」として表示されます。変更はBridgeを再起動すると反映されます。'**
+  String get localBridgePermissionsDialogFooter;
+
+  /// No description provided for @localBridgeOptionalPermissionsToggle.
+  ///
+  /// In ja, this message translates to:
+  /// **'オプションの権限'**
+  String get localBridgeOptionalPermissionsToggle;
+
+  /// No description provided for @localBridgeOptionalPermissionsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'画面収録・ローカルネットワーク'**
+  String get localBridgeOptionalPermissionsSubtitle;
+
+  /// No description provided for @localBridgeFirstRunReadyTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacのBridgeの準備ができました'**
+  String get localBridgeFirstRunReadyTitle;
+
+  /// No description provided for @localBridgeFirstRunReadyBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このままこのMacで使い始めるか、下のQRコードをスマホのSozoroで読み取って接続できます。'**
+  String get localBridgeFirstRunReadyBody;
+
+  /// No description provided for @localBridgeFirstRunConnectHere.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacで使い始める'**
+  String get localBridgeFirstRunConnectHere;
+
+  /// No description provided for @localBridgeDownloadNodeInstaller.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js インストーラー (.pkg) をダウンロード'**
+  String get localBridgeDownloadNodeInstaller;
+
+  /// No description provided for @localBridgeDownloadNodeInstallerHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'Homebrew やターミナルを使わずに、公式の macOS インストーラーからインストールできます。'**
+  String get localBridgeDownloadNodeInstallerHint;
+
+  /// No description provided for @guideLocalBridgeStepPermissions.
+  ///
+  /// In ja, this message translates to:
+  /// **'macOSの権限を許可する'**
+  String get guideLocalBridgeStepPermissions;
+
+  /// No description provided for @guideLocalBridgeStepPermissionsDetail.
+  ///
+  /// In ja, this message translates to:
+  /// **'起動後に出る案内から、フルディスクアクセスなどをシステム設定で有効にします。Bridgeの管理画面でいつでも確認できます。'**
+  String get guideLocalBridgeStepPermissionsDetail;
+
+  /// No description provided for @localBridgeSettingPortDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマホなどが接続するポート番号（既定: 8765）'**
+  String get localBridgeSettingPortDesc;
+
+  /// No description provided for @localBridgeSettingHostDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続を受け付けるアドレス。0.0.0.0 はすべてのネットワーク、127.0.0.1 はこのMacだけ（既定: 0.0.0.0）'**
+  String get localBridgeSettingHostDesc;
+
+  /// No description provided for @localBridgeSettingAllowedDirsDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'この中にあるフォルダだけをプロジェクトとして開けます（既定: ホームフォルダ）'**
+  String get localBridgeSettingAllowedDirsDesc;
+
+  /// No description provided for @localBridgeSettingReadOnlyDirsDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロジェクトの外でも、ファイルのプレビュー・ダウンロード・Finder表示だけを許可します'**
+  String get localBridgeSettingReadOnlyDirsDesc;
+
+  /// No description provided for @localBridgeSettingAllowClaudeOAuthDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'APIキーではなくClaudeのサブスクリプションでClaude Codeを動かします。利用規約上のリスクを確認のうえ有効にしてください'**
+  String get localBridgeSettingAllowClaudeOAuthDesc;
+
+  /// No description provided for @localBridgeSettingAntigravityApiKeyDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravityで使うGemini APIキー。未設定ならagyのGoogleログインを使います'**
+  String get localBridgeSettingAntigravityApiKeyDesc;
+
+  /// No description provided for @localBridgeSettingCodexAppServerModeDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codexのapp-serverをターミナルのCodexと共有するか（実験的）'**
+  String get localBridgeSettingCodexAppServerModeDesc;
+
+  /// No description provided for @localBridgeSettingCodexSharedAppServerUrlDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'共有するapp-serverの ws:// URL。外部のapp-serverを使うときは必須です'**
+  String get localBridgeSettingCodexSharedAppServerUrlDesc;
+
+  /// No description provided for @localBridgeSettingCodexAssistModelDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション名の自動生成やコミットメッセージ作成に使うモデル'**
+  String get localBridgeSettingCodexAssistModelDesc;
+
+  /// No description provided for @localBridgeSettingCodexAssistReasoningEffortDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'上記の補助機能の推論強度（既定: none）'**
+  String get localBridgeSettingCodexAssistReasoningEffortDesc;
+
+  /// No description provided for @localBridgeSettingNotifyGoalTurnCompletedDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'CodexのGoalが進行中でも、ターンが終わるたびに通知します'**
+  String get localBridgeSettingNotifyGoalTurnCompletedDesc;
+
+  /// No description provided for @localBridgeChooseFolder.
+  ///
+  /// In ja, this message translates to:
+  /// **'フォルダを選ぶ…'**
+  String get localBridgeChooseFolder;
+
+  /// No description provided for @localBridgeFolderPathLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'パスを入力して追加'**
+  String get localBridgeFolderPathLabel;
+
+  /// No description provided for @localBridgeFoldersEmpty.
+  ///
+  /// In ja, this message translates to:
+  /// **'フォルダはまだ登録されていません'**
+  String get localBridgeFoldersEmpty;
+
+  /// No description provided for @localBridgeFolderSuggestionsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'よく使われるフォルダ'**
+  String get localBridgeFolderSuggestionsTitle;
+
+  /// No description provided for @localBridgeFolderSuggestionAdded.
+  ///
+  /// In ja, this message translates to:
+  /// **'追加済み'**
+  String get localBridgeFolderSuggestionAdded;
+
+  /// No description provided for @localBridgeFolderSuggestionTmpTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'一時フォルダ'**
+  String get localBridgeFolderSuggestionTmpTitle;
+
+  /// No description provided for @localBridgeFolderSuggestionTmpDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'エージェントがスクリーンショットや生成したファイルの置き場によく使います'**
+  String get localBridgeFolderSuggestionTmpDesc;
+
+  /// No description provided for @localBridgeFolderSuggestionAntigravityTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravityの成果物'**
+  String get localBridgeFolderSuggestionAntigravityTitle;
+
+  /// No description provided for @localBridgeFolderSuggestionAntigravityDesc.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravityが計画書や生成した画像を保存します'**
+  String get localBridgeFolderSuggestionAntigravityDesc;
+
+  /// No description provided for @localBridgeUnsavedChanges.
+  ///
+  /// In ja, this message translates to:
+  /// **'未保存の変更があります'**
+  String get localBridgeUnsavedChanges;
+
+  /// No description provided for @localBridgeDiscard.
+  ///
+  /// In ja, this message translates to:
+  /// **'破棄'**
+  String get localBridgeDiscard;
+
+  /// No description provided for @localBridgeSaved.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存しました'**
+  String get localBridgeSaved;
+
+  /// No description provided for @localBridgeLogsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ログ'**
+  String get localBridgeLogsTitle;
+
+  /// No description provided for @localBridgeLogsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの最近の出力'**
+  String get localBridgeLogsSubtitle;
+
+  /// No description provided for @localBridgeLogsEmpty.
+  ///
+  /// In ja, this message translates to:
+  /// **'ログはありません'**
+  String get localBridgeLogsEmpty;
+
+  /// No description provided for @localBridgeConnectHere.
+  ///
+  /// In ja, this message translates to:
+  /// **'このアプリから接続'**
+  String get localBridgeConnectHere;
+
+  /// No description provided for @localBridgeStart.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeを起動'**
+  String get localBridgeStart;
+
+  /// No description provided for @localBridgeStop.
+  ///
+  /// In ja, this message translates to:
+  /// **'停止'**
+  String get localBridgeStop;
+
+  /// No description provided for @localBridgeStarting.
+  ///
+  /// In ja, this message translates to:
+  /// **'起動中…（初回は1分ほどかかることがあります）'**
+  String get localBridgeStarting;
+
+  /// No description provided for @localBridgeStopping.
+  ///
+  /// In ja, this message translates to:
+  /// **'停止中…'**
+  String get localBridgeStopping;
+
+  /// No description provided for @localBridgeStartBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'ボタンを押すと、このMacでBridgeが起動します。'**
+  String get localBridgeStartBody;
+
+  /// No description provided for @localBridgeManagedNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'アプリを閉じてもBridgeは動き続け、ログイン時に自動で起動します。'**
+  String get localBridgeManagedNote;
+
+  /// No description provided for @localBridgeManualStartHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルから起動することもできます。'**
+  String get localBridgeManualStartHint;
+
+  /// No description provided for @localBridgeStopConfirmTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeを停止しますか？'**
+  String get localBridgeStopConfirmTitle;
+
+  /// No description provided for @localBridgeStopConfirmBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続中の端末は切断され、ログイン時の自動起動も解除されます。'**
+  String get localBridgeStopConfirmBody;
+
+  /// No description provided for @localBridgeRequiresApproval.
+  ///
+  /// In ja, this message translates to:
+  /// **'システム設定の「一般 > ログイン項目と機能拡張」で「CC Pocket Bridge」を許可してください。'**
+  String get localBridgeRequiresApproval;
+
+  /// No description provided for @localBridgeNodeMissing.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js が見つかりません。インストールすると自動で起動します。'**
+  String get localBridgeNodeMissing;
+
+  /// No description provided for @localBridgeNodeTooOld.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js {version} は古すぎます。22.19 以上に更新すると自動で起動します。'**
+  String localBridgeNodeTooOld(String version);
+
+  /// No description provided for @localBridgePortInUse.
+  ///
+  /// In ja, this message translates to:
+  /// **'ポート {port} は別のプログラムが使用中です。'**
+  String localBridgePortInUse(int port);
+
+  /// No description provided for @localBridgeStartFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの起動を確認できませんでした'**
+  String get localBridgeStartFailed;
+
+  /// No description provided for @localBridgeInstallFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'npm で Bridge をダウンロードできませんでした。自動で再試行します。ネットワーク接続を確認してください。詳細は ~/.ccpocket/logs/bridge.log にあります。'**
+  String get localBridgeInstallFailed;
+
+  /// No description provided for @localBridgeSafeMode.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存された設定では起動できなかったため、既定の設定で動いています。設定を見直して再起動してください。'**
+  String get localBridgeSafeMode;
+
+  /// No description provided for @guideLocalBridgeTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacで\nBridgeを動かす'**
+  String get guideLocalBridgeTitle;
+
+  /// No description provided for @guideLocalBridgeDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeは、スマホとこのMacのエージェントをつなぐ小さなサーバーです。macOS版ではアプリから起動・管理できます。'**
+  String get guideLocalBridgeDescription;
+
+  /// No description provided for @guideLocalBridgeStep1.
+  ///
+  /// In ja, this message translates to:
+  /// **'「Bridgeを起動」を押す'**
+  String get guideLocalBridgeStep1;
+
+  /// No description provided for @guideLocalBridgeStep1Detail.
+  ///
+  /// In ja, this message translates to:
+  /// **'アプリを閉じても動き続け、ログイン時に自動で起動します。'**
+  String get guideLocalBridgeStep1Detail;
+
+  /// No description provided for @guideLocalBridgeStep2.
+  ///
+  /// In ja, this message translates to:
+  /// **'必要なツールを確認する'**
+  String get guideLocalBridgeStep2;
+
+  /// No description provided for @guideLocalBridgeStep2Detail.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js、Git、Codex・Claude Code・Antigravity などの導入状況と、インストール用コマンドを確認できます。'**
+  String get guideLocalBridgeStep2Detail;
+
+  /// No description provided for @guideLocalBridgeStep3.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Mac で接続・スマホで QR スキャン'**
+  String get guideLocalBridgeStep3;
+
+  /// No description provided for @guideLocalBridgeStep3Detail.
+  ///
+  /// In ja, this message translates to:
+  /// **'「このアプリから接続」ですぐ使い始められます。スマホからも使う場合は、同じ画面の QR コードを読み取ります。'**
+  String get guideLocalBridgeStep3Detail;
+
+  /// No description provided for @guideLocalBridgeOpen.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの管理を開く'**
+  String get guideLocalBridgeOpen;
+
+  /// No description provided for @guideBridgeMacAppNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'Macをお使いなら、macOS版Sozoroを入れるとアプリからBridgeを起動でき、下のコマンドは不要です。'**
+  String get guideBridgeMacAppNote;
+
+  /// No description provided for @bridgeAuthRequiredLocalBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'{host} の Bridge が API キーを必要としています。このMacのBridgeの管理画面から、このアプリを接続できます。'**
+  String bridgeAuthRequiredLocalBody(String host);
+
+  /// No description provided for @localBridgeUnregister.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動起動を解除'**
+  String get localBridgeUnregister;
+
+  /// No description provided for @guideStepProgress.
+  ///
+  /// In ja, this message translates to:
+  /// **'STEP {current} / {total}'**
+  String guideStepProgress(int current, int total);
+
+  /// No description provided for @guideCopyLink.
+  ///
+  /// In ja, this message translates to:
+  /// **'リンクをコピー'**
+  String get guideCopyLink;
+
+  /// No description provided for @guideSendToMac.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac に送る'**
+  String get guideSendToMac;
+
+  /// No description provided for @guideSendToPc.
+  ///
+  /// In ja, this message translates to:
+  /// **'PC に送る'**
+  String get guideSendToPc;
+
+  /// No description provided for @guideOpenWebsite.
+  ///
+  /// In ja, this message translates to:
+  /// **'ページを開く'**
+  String get guideOpenWebsite;
+
+  /// No description provided for @guideShareMacDownloadMessage.
+  ///
+  /// In ja, this message translates to:
+  /// **'Sozoro for macOS: {url}'**
+  String guideShareMacDownloadMessage(String url);
+
+  /// No description provided for @guideShareBridgeCommandMessage.
+  ///
+  /// In ja, this message translates to:
+  /// **'Sozoro Bridge:\n{command}'**
+  String guideShareBridgeCommandMessage(String command);
+
+  /// No description provided for @guideAboutDesktopTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Sozoro へようこそ'**
+  String get guideAboutDesktopTitle;
+
+  /// No description provided for @guideAboutMacDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Mac の Codex・Claude・Antigravity を快適に操作でき、同じセッションをスマホからもそのまま続けられます。'**
+  String get guideAboutMacDescription;
+
+  /// No description provided for @guideAboutDesktopDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'自分の Mac や PC で動く Codex・Claude・Antigravity を、このアプリやスマホから操作できます。'**
+  String get guideAboutDesktopDescription;
+
+  /// No description provided for @guideAboutDiagramDesktop.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / スマホ'**
+  String get guideAboutDiagramDesktop;
+
+  /// No description provided for @guideAboutHighlightLocal.
+  ///
+  /// In ja, this message translates to:
+  /// **'コードも認証情報も自分の Mac / PC 内で完結'**
+  String get guideAboutHighlightLocal;
+
+  /// No description provided for @guideAboutHighlightMac.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac なら専用アプリを入れるだけ（コマンド不要）'**
+  String get guideAboutHighlightMac;
+
+  /// No description provided for @guideAboutHighlightMacLocal.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Mac アプリから Bridge の起動・管理まで完結'**
+  String get guideAboutHighlightMacLocal;
+
+  /// No description provided for @guideAboutHighlightHandoff.
+  ///
+  /// In ja, this message translates to:
+  /// **'CLI・Mac・スマホ間でセッションをそのまま継続'**
+  String get guideAboutHighlightHandoff;
+
+  /// No description provided for @guideHostSetupTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC を準備する'**
+  String get guideHostSetupTitle;
+
+  /// No description provided for @guideHostSetupDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'お使いの環境を選んでください。Mac をお使いなら macOS 版アプリが一番かんたんです。'**
+  String get guideHostSetupDescription;
+
+  /// No description provided for @guideHostTabMac.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac（おすすめ）'**
+  String get guideHostTabMac;
+
+  /// No description provided for @guideHostTabCli.
+  ///
+  /// In ja, this message translates to:
+  /// **'Linux / Windows / CLI'**
+  String get guideHostTabCli;
+
+  /// No description provided for @guideMacRecommendTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'macOS 版 Sozoro'**
+  String get guideMacRecommendTitle;
+
+  /// No description provided for @guideMacRecommendSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナル操作や常時起動の設定は不要。Mac にアプリを入れるだけで Bridge が動きます。'**
+  String get guideMacRecommendSubtitle;
+
+  /// No description provided for @guideMacBenefit1.
+  ///
+  /// In ja, this message translates to:
+  /// **'ボタン 1 つで Bridge 起動・ログイン時自動起動'**
+  String get guideMacBenefit1;
+
+  /// No description provided for @guideMacBenefit2.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js や各エージェントの導入状況を自動チェック'**
+  String get guideMacBenefit2;
+
+  /// No description provided for @guideMacBenefit3.
+  ///
+  /// In ja, this message translates to:
+  /// **'アプリ内の QR コードをスマホで読むだけで接続'**
+  String get guideMacBenefit3;
+
+  /// No description provided for @guideMacInstallMethodDownload.
+  ///
+  /// In ja, this message translates to:
+  /// **'ダウンロードページ（.dmg）'**
+  String get guideMacInstallMethodDownload;
+
+  /// No description provided for @guideMacInstallMethodHomebrew.
+  ///
+  /// In ja, this message translates to:
+  /// **'Homebrew でインストール'**
+  String get guideMacInstallMethodHomebrew;
+
+  /// No description provided for @guideMacAppleSiliconNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'Apple Silicon Mac（macOS 13 以降）対応。Intel Mac やコマンド派の方は「Linux / Windows / CLI」タブをご利用ください。'**
+  String get guideMacAppleSiliconNote;
+
+  /// No description provided for @guideMacAfterInstallTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac に入れたら 3 ステップ'**
+  String get guideMacAfterInstallTitle;
+
+  /// No description provided for @guideMacAfterInstallStep1.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac で Sozoro を開き「この Mac の Bridge」を押す'**
+  String get guideMacAfterInstallStep1;
+
+  /// No description provided for @guideMacAfterInstallStep2.
+  ///
+  /// In ja, this message translates to:
+  /// **'「Bridge を起動」を押し、不足ツールがあれば案内どおりに入れる'**
+  String get guideMacAfterInstallStep2;
+
+  /// No description provided for @guideMacAfterInstallStep3.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示された QR コードをこのスマホでスキャン'**
+  String get guideMacAfterInstallStep3;
+
+  /// No description provided for @guideCliPrerequisitesNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'Node.js 22.19 以上と、使いたいエージェント CLI（Codex / Claude / Antigravity のいずれか 1 つ以上）が必要です。'**
+  String get guideCliPrerequisitesNote;
+
+  /// No description provided for @guideCliRunTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルで Bridge を起動'**
+  String get guideCliRunTitle;
+
+  /// No description provided for @guideCliAutostartToggle.
+  ///
+  /// In ja, this message translates to:
+  /// **'常時起動（自動起動）を設定したい場合'**
+  String get guideCliAutostartToggle;
+
+  /// No description provided for @guideCliAuthToggle.
+  ///
+  /// In ja, this message translates to:
+  /// **'各エージェントの認証について'**
+  String get guideCliAuthToggle;
+
+  /// No description provided for @guideCliAuthCodex.
+  ///
+  /// In ja, this message translates to:
+  /// **'Codex: 事前に codex でログイン（または OPENAI_API_KEY）'**
+  String get guideCliAuthCodex;
+
+  /// No description provided for @guideCliAuthClaude.
+  ///
+  /// In ja, this message translates to:
+  /// **'Claude: ANTHROPIC_API_KEY を設定（サブスク利用は BRIDGE_ALLOW_CLAUDE_OAUTH=1）'**
+  String get guideCliAuthClaude;
+
+  /// No description provided for @guideCliAuthAntigravity.
+  ///
+  /// In ja, this message translates to:
+  /// **'Antigravity: 事前に agy でログイン（または Gemini API キー）'**
+  String get guideCliAuthAntigravity;
+
+  /// No description provided for @guideTailscaleSectionTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'外出先から使いたい場合（Tailscale）'**
+  String get guideTailscaleSectionTitle;
+
+  /// No description provided for @guideReadyScanQr.
+  ///
+  /// In ja, this message translates to:
+  /// **'QR コードをスキャンして接続'**
+  String get guideReadyScanQr;
+
+  /// No description provided for @guideReadyLater.
+  ///
+  /// In ja, this message translates to:
+  /// **'あとで接続してホームへ'**
+  String get guideReadyLater;
+
+  /// No description provided for @guideReadyDesktopTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'スマホでも続けよう'**
+  String get guideReadyDesktopTitle;
+
+  /// No description provided for @guideReadyDesktopDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'準備完了です！モバイル版 Sozoro を入れてペアリングすれば、外出先からも同じセッションを操作できます。'**
+  String get guideReadyDesktopDescription;
+
+  /// No description provided for @guideMobileAppCardTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'モバイル版 Sozoro（iOS / Android）'**
+  String get guideMobileAppCardTitle;
+
+  /// No description provided for @guideMobileAppCardBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'インストールページを開くと App Store / Google Play へ移動します。'**
+  String get guideMobileAppCardBody;
+
+  /// No description provided for @guideDesktopLocalConnectTip.
+  ///
+  /// In ja, this message translates to:
+  /// **'この PC の Bridge に接続するときは ws://127.0.0.1:8765 と起動時に表示される API キーを使います。'**
+  String get guideDesktopLocalConnectTip;
+
+  /// No description provided for @settingsCategoryLocalBridge.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacのBridge'**
+  String get settingsCategoryLocalBridge;
+
+  /// No description provided for @settingsCategoryShortcuts.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーボードショートカット'**
+  String get settingsCategoryShortcuts;
+
+  /// No description provided for @settingsCategoryShortcutsSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'ナビゲーション・セッション・表示のショートカット'**
+  String get settingsCategoryShortcutsSummary;
+
+  /// No description provided for @settingsConnectedBridgeSectionTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続中の Mac / PC'**
+  String get settingsConnectedBridgeSectionTitle;
+
+  /// No description provided for @settingsEditBridgeMachine.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続設定を編集'**
+  String get settingsEditBridgeMachine;
+
+  /// No description provided for @settingsReconnectBridge.
+  ///
+  /// In ja, this message translates to:
+  /// **'再接続'**
+  String get settingsReconnectBridge;
+
+  /// No description provided for @settingsCopyBridgeUrl.
+  ///
+  /// In ja, this message translates to:
+  /// **'URLをコピー'**
+  String get settingsCopyBridgeUrl;
+
+  /// No description provided for @settingsSwitchBridge.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先を切り替え'**
+  String get settingsSwitchBridge;
+
+  /// No description provided for @settingsBridgeDiagnosticsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続中のBridge情報'**
+  String get settingsBridgeDiagnosticsTitle;
+
+  /// No description provided for @settingsBridgeEndpointLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'エンドポイント'**
+  String get settingsBridgeEndpointLabel;
+
+  /// No description provided for @settingsBridgeTransportLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'通信方式'**
+  String get settingsBridgeTransportLabel;
+
+  /// No description provided for @settingsBridgeTransportSecure.
+  ///
+  /// In ja, this message translates to:
+  /// **'WSS（暗号化）'**
+  String get settingsBridgeTransportSecure;
+
+  /// No description provided for @settingsBridgeTransportStandard.
+  ///
+  /// In ja, this message translates to:
+  /// **'WS（標準）'**
+  String get settingsBridgeTransportStandard;
+
+  /// No description provided for @settingsBridgeTransportSshTunnel.
+  ///
+  /// In ja, this message translates to:
+  /// **'SSHトンネル'**
+  String get settingsBridgeTransportSshTunnel;
+
+  /// No description provided for @settingsBridgeProtocolLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'プロトコル'**
+  String get settingsBridgeProtocolLabel;
+
+  /// No description provided for @settingsBridgeAllowedDirsLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'許可されたディレクトリ'**
+  String get settingsBridgeAllowedDirsLabel;
+
+  /// No description provided for @settingsBridgeAllowedDirsAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'制限なし (*)'**
+  String get settingsBridgeAllowedDirsAll;
+
+  /// No description provided for @settingsConnectedBridgeToolsTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC のツール'**
+  String get settingsConnectedBridgeToolsTitle;
+
+  /// No description provided for @settingsConnectedBridgeToolsError.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC のツール状態を取得できませんでした'**
+  String get settingsConnectedBridgeToolsError;
+
+  /// No description provided for @settingsCheckForUpdates.
+  ///
+  /// In ja, this message translates to:
+  /// **'アップデートを確認…'**
+  String get settingsCheckForUpdates;
+
+  /// No description provided for @settingsCheckingForUpdates.
+  ///
+  /// In ja, this message translates to:
+  /// **'アップデートを確認中…'**
+  String get settingsCheckingForUpdates;
+
+  /// No description provided for @settingsUpToDate.
+  ///
+  /// In ja, this message translates to:
+  /// **'最新バージョンです'**
+  String get settingsUpToDate;
+
+  /// No description provided for @settingsUpdateCheckFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'アップデートの確認に失敗しました'**
+  String get settingsUpdateCheckFailed;
+
+  /// No description provided for @shortcutsDialogTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーボードショートカット'**
+  String get shortcutsDialogTitle;
+
+  /// No description provided for @shortcutsGroupApplication.
+  ///
+  /// In ja, this message translates to:
+  /// **'アプリケーション'**
+  String get shortcutsGroupApplication;
+
+  /// No description provided for @shortcutsGroupNavigation.
+  ///
+  /// In ja, this message translates to:
+  /// **'ナビゲーション'**
+  String get shortcutsGroupNavigation;
+
+  /// No description provided for @shortcutsGroupSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション'**
+  String get shortcutsGroupSession;
+
+  /// No description provided for @shortcutsGroupViewPanes.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示とペイン'**
+  String get shortcutsGroupViewPanes;
+
+  /// No description provided for @shortcutsGroupComposer.
+  ///
+  /// In ja, this message translates to:
+  /// **'入力欄と編集'**
+  String get shortcutsGroupComposer;
+
+  /// No description provided for @shortcutOpenSettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定を開く'**
+  String get shortcutOpenSettings;
+
+  /// No description provided for @shortcutOpenLocalBridge.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacのBridge設定'**
+  String get shortcutOpenLocalBridge;
+
+  /// No description provided for @shortcutShowShortcuts.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーボードショートカット一覧'**
+  String get shortcutShowShortcuts;
+
+  /// No description provided for @shortcutNewSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'新しいセッション'**
+  String get shortcutNewSession;
+
+  /// No description provided for @shortcutQuickSearch.
+  ///
+  /// In ja, this message translates to:
+  /// **'クイック検索 / セッション切り替え'**
+  String get shortcutQuickSearch;
+
+  /// No description provided for @shortcutSwitchSessionNumber.
+  ///
+  /// In ja, this message translates to:
+  /// **'1〜9番目のセッションに切り替え'**
+  String get shortcutSwitchSessionNumber;
+
+  /// No description provided for @shortcutCloseActive.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在の画面・セッション・ウィンドウを閉じる'**
+  String get shortcutCloseActive;
+
+  /// No description provided for @shortcutRefresh.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション一覧・履歴を更新'**
+  String get shortcutRefresh;
+
+  /// No description provided for @shortcutApproveTool.
+  ///
+  /// In ja, this message translates to:
+  /// **'保留中のツール実行を承認'**
+  String get shortcutApproveTool;
+
+  /// No description provided for @shortcutPermissionMode.
+  ///
+  /// In ja, this message translates to:
+  /// **'権限モードメニューを開く'**
+  String get shortcutPermissionMode;
+
+  /// No description provided for @shortcutStopGeneration.
+  ///
+  /// In ja, this message translates to:
+  /// **'生成を中断 / 停止'**
+  String get shortcutStopGeneration;
+
+  /// No description provided for @shortcutToggleSidebar.
+  ///
+  /// In ja, this message translates to:
+  /// **'サイドバーの表示切替'**
+  String get shortcutToggleSidebar;
+
+  /// No description provided for @shortcutToggleGitPane.
+  ///
+  /// In ja, this message translates to:
+  /// **'Git差分ペインの開閉'**
+  String get shortcutToggleGitPane;
+
+  /// No description provided for @shortcutToggleExplorerPane.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルエクスプローラーの開閉'**
+  String get shortcutToggleExplorerPane;
+
+  /// No description provided for @shortcutToggleGalleryPane.
+  ///
+  /// In ja, this message translates to:
+  /// **'ギャラリーペインの開閉'**
+  String get shortcutToggleGalleryPane;
+
+  /// No description provided for @shortcutToggleTerminalPane.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルペインの開閉'**
+  String get shortcutToggleTerminalPane;
+
+  /// No description provided for @shortcutZoomIn.
+  ///
+  /// In ja, this message translates to:
+  /// **'文字サイズを拡大'**
+  String get shortcutZoomIn;
+
+  /// No description provided for @shortcutZoomOut.
+  ///
+  /// In ja, this message translates to:
+  /// **'文字サイズを縮小'**
+  String get shortcutZoomOut;
+
+  /// No description provided for @shortcutZoomReset.
+  ///
+  /// In ja, this message translates to:
+  /// **'文字サイズをリセット'**
+  String get shortcutZoomReset;
+
+  /// No description provided for @shortcutSendMessage.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージを送信'**
+  String get shortcutSendMessage;
+
+  /// No description provided for @shortcutInsertNewline.
+  ///
+  /// In ja, this message translates to:
+  /// **'改行を挿入'**
+  String get shortcutInsertNewline;
+
+  /// No description provided for @shortcutFindInBrowser.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイル内で検索'**
+  String get shortcutFindInBrowser;
+
+  /// No description provided for @shortcutDismissOverlay.
+  ///
+  /// In ja, this message translates to:
+  /// **'ポップアップやシートを閉じる'**
+  String get shortcutDismissOverlay;
+
+  /// No description provided for @menuFile.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイル'**
+  String get menuFile;
+
+  /// No description provided for @menuView.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示'**
+  String get menuView;
+
+  /// No description provided for @menuSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッション'**
+  String get menuSession;
+
+  /// No description provided for @menuNewSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'新しいセッション'**
+  String get menuNewSession;
+
+  /// No description provided for @menuCloseWindow.
+  ///
+  /// In ja, this message translates to:
+  /// **'ウィンドウを閉じる'**
+  String get menuCloseWindow;
+
+  /// No description provided for @menuCloseSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッションを閉じる'**
+  String get menuCloseSession;
+
+  /// No description provided for @menuCloseSettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定を閉じる'**
+  String get menuCloseSettings;
+
+  /// No description provided for @menuReconnect.
+  ///
+  /// In ja, this message translates to:
+  /// **'再接続 / 更新'**
+  String get menuReconnect;
+
+  /// No description provided for @menuDisconnect.
+  ///
+  /// In ja, this message translates to:
+  /// **'切断'**
+  String get menuDisconnect;
+
+  /// No description provided for @menuToggleSidebar.
+  ///
+  /// In ja, this message translates to:
+  /// **'サイドバーを切り替え'**
+  String get menuToggleSidebar;
+
+  /// No description provided for @menuQuickSearch.
+  ///
+  /// In ja, this message translates to:
+  /// **'クイック検索'**
+  String get menuQuickSearch;
+
+  /// No description provided for @menuGitDiff.
+  ///
+  /// In ja, this message translates to:
+  /// **'Git差分'**
+  String get menuGitDiff;
+
+  /// No description provided for @menuFileExplorer.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルエクスプローラー'**
+  String get menuFileExplorer;
+
+  /// No description provided for @menuGallery.
+  ///
+  /// In ja, this message translates to:
+  /// **'ギャラリー'**
+  String get menuGallery;
+
+  /// No description provided for @menuActualSize.
+  ///
+  /// In ja, this message translates to:
+  /// **'実際のサイズ'**
+  String get menuActualSize;
+
+  /// No description provided for @menuZoomIn.
+  ///
+  /// In ja, this message translates to:
+  /// **'拡大'**
+  String get menuZoomIn;
+
+  /// No description provided for @menuZoomOut.
+  ///
+  /// In ja, this message translates to:
+  /// **'縮小'**
+  String get menuZoomOut;
+
+  /// No description provided for @menuStopGeneration.
+  ///
+  /// In ja, this message translates to:
+  /// **'生成を停止'**
+  String get menuStopGeneration;
+
+  /// No description provided for @menuPermissionMode.
+  ///
+  /// In ja, this message translates to:
+  /// **'権限モード…'**
+  String get menuPermissionMode;
+
+  /// No description provided for @menuLocalBridgeSettings.
+  ///
+  /// In ja, this message translates to:
+  /// **'このMacのBridge…'**
+  String get menuLocalBridgeSettings;
+
+  /// No description provided for @menuCheckForUpdates.
+  ///
+  /// In ja, this message translates to:
+  /// **'アップデートを確認…'**
+  String get menuCheckForUpdates;
+
+  /// No description provided for @menuKeyboardShortcuts.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーボードショートカット'**
+  String get menuKeyboardShortcuts;
+
+  /// No description provided for @menuSetupGuide.
+  ///
+  /// In ja, this message translates to:
+  /// **'セットアップガイド'**
+  String get menuSetupGuide;
+
+  /// No description provided for @menuChangelog.
+  ///
+  /// In ja, this message translates to:
+  /// **'変更履歴'**
+  String get menuChangelog;
+
+  /// No description provided for @menuGitHubRepo.
+  ///
+  /// In ja, this message translates to:
+  /// **'GitHubリポジトリ'**
+  String get menuGitHubRepo;
+
+  /// No description provided for @plainText.
+  ///
+  /// In ja, this message translates to:
+  /// **'プレーンテキスト'**
+  String get plainText;
+
+  /// No description provided for @resizeSidebar.
+  ///
+  /// In ja, this message translates to:
+  /// **'サイドバーの幅を変更'**
+  String get resizeSidebar;
+
+  /// No description provided for @resizeRightPane.
+  ///
+  /// In ja, this message translates to:
+  /// **'右ペインの幅を変更'**
+  String get resizeRightPane;
+
+  /// No description provided for @displayPresetAll.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべて'**
+  String get displayPresetAll;
+
+  /// No description provided for @displayPresetRecommended.
+  ///
+  /// In ja, this message translates to:
+  /// **'おすすめ'**
+  String get displayPresetRecommended;
+
+  /// No description provided for @displayPresetCustom.
+  ///
+  /// In ja, this message translates to:
+  /// **'カスタム'**
+  String get displayPresetCustom;
+
+  /// No description provided for @displayPresetCustomSummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'カスタム ({enabled}/{total})'**
+  String displayPresetCustomSummary(int enabled, int total);
+
+  /// No description provided for @displayPresetAllDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'すべてのツール操作・差分・実行結果を表示します。'**
+  String get displayPresetAllDescription;
+
+  /// No description provided for @displayPresetRecommendedDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'Tasks・Thinking・サブエージェントは残しつつ、Bridgeから送るツールログや途中の画像を削減します。'**
+  String get displayPresetRecommendedDescription;
+
+  /// No description provided for @displayPresetCustomDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示・受信する項目を個別に設定しています。'**
+  String get displayPresetCustomDescription;
+
+  /// No description provided for @displayItemsSectionTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'表示する項目'**
+  String get displayItemsSectionTitle;
+
+  /// No description provided for @displayItemsAlwaysVisibleNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'メッセージ本文・プラン・承認・質問・生成画像・エラーは常に表示されます。'**
+  String get displayItemsAlwaysVisibleNote;
+
+  /// No description provided for @displayItemTasks.
+  ///
+  /// In ja, this message translates to:
+  /// **'Tasks / TODO'**
+  String get displayItemTasks;
+
+  /// No description provided for @displayItemTasksSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'タスク一覧・進捗チェックリスト'**
+  String get displayItemTasksSubtitle;
+
+  /// No description provided for @displayItemThinking.
+  ///
+  /// In ja, this message translates to:
+  /// **'Thinking（思考）'**
+  String get displayItemThinking;
+
+  /// No description provided for @displayItemThinkingSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'思考プロセスとストリーミング表示'**
+  String get displayItemThinkingSubtitle;
+
+  /// No description provided for @displayItemSubagents.
+  ///
+  /// In ja, this message translates to:
+  /// **'サブエージェント / Swarm'**
+  String get displayItemSubagents;
+
+  /// No description provided for @displayItemSubagentsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'サブエージェント起動・要約・Swarm会話'**
+  String get displayItemSubagentsSubtitle;
+
+  /// No description provided for @displayItemCodeEdits.
+  ///
+  /// In ja, this message translates to:
+  /// **'コード編集・差分'**
+  String get displayItemCodeEdits;
+
+  /// No description provided for @displayItemCodeEditsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルの作成・編集と差分カード'**
+  String get displayItemCodeEditsSubtitle;
+
+  /// No description provided for @displayItemOtherTools.
+  ///
+  /// In ja, this message translates to:
+  /// **'その他のツール操作'**
+  String get displayItemOtherTools;
+
+  /// No description provided for @displayItemOtherToolsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'コマンド実行・ファイル閲覧・検索・MCPなど'**
+  String get displayItemOtherToolsSubtitle;
+
+  /// No description provided for @displayItemToolResults.
+  ///
+  /// In ja, this message translates to:
+  /// **'ツール結果・付随画像'**
+  String get displayItemToolResults;
+
+  /// No description provided for @displayItemToolResultsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ツールの出力本文やスクショ等の画像'**
+  String get displayItemToolResultsSubtitle;
+
+  /// No description provided for @stopSessionConfirmActive.
+  ///
+  /// In ja, this message translates to:
+  /// **'このセッションは現在稼働中です。停止してもよろしいですか？'**
+  String get stopSessionConfirmActive;
+
+  /// No description provided for @stopSessionConfirmBackground.
+  ///
+  /// In ja, this message translates to:
+  /// **'このセッションには実行中のバックグラウンドタスクが残っています。停止してもよろしいですか？'**
+  String get stopSessionConfirmBackground;
+
+  /// No description provided for @stopSessionConfirmActiveAndBackground.
+  ///
+  /// In ja, this message translates to:
+  /// **'このセッションは稼働中で、実行中のバックグラウンドタスクも残っています。停止してもよろしいですか？'**
+  String get stopSessionConfirmActiveAndBackground;
+
+  /// No description provided for @settingsCategoryGallerySummary.
+  ///
+  /// In ja, this message translates to:
+  /// **'保存された画像とスクリーンショット'**
+  String get settingsCategoryGallerySummary;
+
+  /// No description provided for @addMachine.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC を追加'**
+  String get addMachine;
+
+  /// No description provided for @openMacDownloadPage.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac ダウンロードページを開く'**
+  String get openMacDownloadPage;
+
+  /// No description provided for @onboardingWelcomeTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Sozoro へようこそ'**
+  String get onboardingWelcomeTitle;
+
+  /// No description provided for @onboardingWelcomeSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac や PC で動く Codex・Claude・Antigravity を、スマホから快適に操作できます。'**
+  String get onboardingWelcomeSubtitle;
+
+  /// No description provided for @onboardingMacRecommendedBadge.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac ならアプリで簡単'**
+  String get onboardingMacRecommendedBadge;
+
+  /// No description provided for @onboardingSetupHostTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC を準備する'**
+  String get onboardingSetupHostTitle;
+
+  /// No description provided for @onboardingSetupHostSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'初めての方はこちら。Mac ならアプリを入れるだけ（コマンド不要）、Linux / Windows は CLI で起動できます。'**
+  String get onboardingSetupHostSubtitle;
+
+  /// No description provided for @onboardingOpenSetupGuide.
+  ///
+  /// In ja, this message translates to:
+  /// **'セットアップガイドを見る'**
+  String get onboardingOpenSetupGuide;
+
+  /// No description provided for @onboardingAlreadyReadyLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC の準備はもう済んでいますか？'**
+  String get onboardingAlreadyReadyLabel;
+
+  /// No description provided for @onboardingAddMachineManually.
+  ///
+  /// In ja, this message translates to:
+  /// **'手動で追加（IP / SSH）'**
+  String get onboardingAddMachineManually;
+
+  /// No description provided for @onboardingMacWelcomeSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Mac で Bridge を起動すると、Mac 本体からもスマホからも Codex・Claude・Antigravity を操作できます。'**
+  String get onboardingMacWelcomeSubtitle;
+
+  /// No description provided for @onboardingMacHeroTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Mac ですぐに始める'**
+  String get onboardingMacHeroTitle;
+
+  /// No description provided for @onboardingMacHeroSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'内蔵 Bridge をワンクリックで起動し、スマホと連携するための QR コードを表示します。'**
+  String get onboardingMacHeroSubtitle;
+
+  /// No description provided for @clipboardConnectButton.
+  ///
+  /// In ja, this message translates to:
+  /// **'コピーしたリンクから接続'**
+  String get clipboardConnectButton;
+
+  /// No description provided for @clipboardConnectEmpty.
+  ///
+  /// In ja, this message translates to:
+  /// **'クリップボードが空です。Mac 版 Sozoro（または Bridge のターミナル）で接続リンクをコピーしてからもう一度お試しください。'**
+  String get clipboardConnectEmpty;
+
+  /// No description provided for @clipboardConnectInvalid.
+  ///
+  /// In ja, this message translates to:
+  /// **'クリップボードに Sozoro の接続リンクが見つかりませんでした。Mac 版 Sozoro の「リンクをコピー」（ccpocket://connect?...）または Bridge の接続 URL をコピーしてください。'**
+  String get clipboardConnectInvalid;
+
+  /// No description provided for @guideMacHomebrewToggle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Homebrew で入れたい場合'**
+  String get guideMacHomebrewToggle;
+
+  /// No description provided for @guideClipboardHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac で接続リンクをコピーすれば、ユニバーサルクリップボード経由でそのまま接続できます。'**
+  String get guideClipboardHint;
+
+  /// No description provided for @guideManualConnectToggle.
+  ///
+  /// In ja, this message translates to:
+  /// **'手動入力・SSH で接続したい場合'**
+  String get guideManualConnectToggle;
+
+  /// No description provided for @guideOpenDocs.
+  ///
+  /// In ja, this message translates to:
+  /// **'公式ドキュメントを開く'**
+  String get guideOpenDocs;
+
+  /// No description provided for @guideOpenDocsSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'セットアップ・エージェント設定・外出先からの接続・トラブル対処'**
+  String get guideOpenDocsSubtitle;
+
+  /// No description provided for @serverUnreachableMacStepTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'macOS 版 Sozoro をお使いの場合'**
+  String get serverUnreachableMacStepTitle;
+
+  /// No description provided for @serverUnreachableMacStepBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac 版アプリの「この Mac の Bridge」を開き、Bridge が起動中か確認してください。'**
+  String get serverUnreachableMacStepBody;
+
+  /// No description provided for @openTroubleshootingDocs.
+  ///
+  /// In ja, this message translates to:
+  /// **'トラブルシューティング'**
+  String get openTroubleshootingDocs;
+
+  /// No description provided for @fileEditorDiscardTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'変更を破棄しますか？'**
+  String get fileEditorDiscardTitle;
+
+  /// No description provided for @fileEditorDiscardBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このファイルへの編集は保存されていません。'**
+  String get fileEditorDiscardBody;
+
+  /// No description provided for @fileEditorDiscard.
+  ///
+  /// In ja, this message translates to:
+  /// **'破棄'**
+  String get fileEditorDiscard;
+
+  /// No description provided for @fileEditorConflictTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルが変更されています'**
+  String get fileEditorConflictTitle;
+
+  /// No description provided for @fileEditorConflictBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'開いた後にこのファイルが書き換えられました。読み込み直して自分の編集を捨てるか、自分の編集で上書きできます。'**
+  String get fileEditorConflictBody;
+
+  /// No description provided for @fileEditorReload.
+  ///
+  /// In ja, this message translates to:
+  /// **'読み込み直す'**
+  String get fileEditorReload;
+
+  /// No description provided for @fileEditorOverwrite.
+  ///
+  /// In ja, this message translates to:
+  /// **'上書きする'**
+  String get fileEditorOverwrite;
+
+  /// No description provided for @fileEditorSaveFailed.
+  ///
+  /// In ja, this message translates to:
+  /// **'ファイルを保存できませんでした'**
+  String get fileEditorSaveFailed;
+
+  /// No description provided for @fileEditorErrorTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このファイルは編集できません'**
+  String get fileEditorErrorTitle;
+
+  /// No description provided for @fileEditorErrorUnsupportedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Bridge はまだファイルの編集に対応していません。Bridge を最新版に更新してから、もう一度試してください。'**
+  String get fileEditorErrorUnsupportedBody;
+
+  /// No description provided for @fileEditorErrorNotAllowedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Bridge では、このファイルの編集は許可されていません。'**
+  String get fileEditorErrorNotAllowedBody;
+
+  /// No description provided for @fileEditorErrorTooLargeBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'1 MB を超えるファイルはここでは編集できません。'**
+  String get fileEditorErrorTooLargeBody;
+
+  /// No description provided for @fileEditorErrorNotTextBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'編集できるのは UTF-8 のテキストファイルだけです。'**
+  String get fileEditorErrorNotTextBody;
+
+  /// No description provided for @fileEditorErrorReadOnlyBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このファイルは接続先の Mac / PC 上で読み取り専用です。'**
+  String get fileEditorErrorReadOnlyBody;
+
+  /// No description provided for @aiSettingsFilesTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'AI 設定ファイル'**
+  String get aiSettingsFilesTitle;
+
+  /// No description provided for @aiSettingsFilesSubtitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Claude Code・Codex のグローバル設定とスキルを編集'**
+  String get aiSettingsFilesSubtitle;
+
+  /// No description provided for @aiSettingsFilesHostNote.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の Mac / PC 上のファイルです。'**
+  String get aiSettingsFilesHostNote;
+
+  /// No description provided for @aiSettingsFilesEmpty.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定ファイルが見つかりません。'**
+  String get aiSettingsFilesEmpty;
+
+  /// No description provided for @aiSettingsFilesTruncated.
+  ///
+  /// In ja, this message translates to:
+  /// **'一部のファイルは表示されていません。'**
+  String get aiSettingsFilesTruncated;
+
+  /// No description provided for @aiSettingsFilesErrorTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'設定ファイルを読み込めませんでした'**
+  String get aiSettingsFilesErrorTitle;
+
+  /// No description provided for @aiSettingsFilesUnsupportedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'この Bridge はまだ AI 設定の編集に対応していません。Bridge を最新版に更新してから、もう一度試してください。'**
+  String get aiSettingsFilesUnsupportedBody;
+
+  /// No description provided for @aiSettingsFilesDisconnectedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'AI 設定を編集するには Mac / PC に接続してください。'**
+  String get aiSettingsFilesDisconnectedBody;
+
+  /// No description provided for @quickConnectTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Mac / PC に接続'**
+  String get quickConnectTitle;
+
+  /// No description provided for @quickConnectDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先の接続リンク、URL、またはアドレスを入力します。'**
+  String get quickConnectDescription;
+
+  /// No description provided for @quickConnectFieldLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続リンクまたはアドレス'**
+  String get quickConnectFieldLabel;
+
+  /// No description provided for @quickConnectPaste.
+  ///
+  /// In ja, this message translates to:
+  /// **'貼り付け'**
+  String get quickConnectPaste;
+
+  /// No description provided for @quickConnectLinkWithKey.
+  ///
+  /// In ja, this message translates to:
+  /// **'API キーを含むリンク'**
+  String get quickConnectLinkWithKey;
+
+  /// No description provided for @quickConnectClear.
+  ///
+  /// In ja, this message translates to:
+  /// **'入力をクリア'**
+  String get quickConnectClear;
+
+  /// No description provided for @quickConnectInvalid.
+  ///
+  /// In ja, this message translates to:
+  /// **'接続先を認識できませんでした。接続リンク、URL、または「ホスト名:ポート」の形式で入力してください。'**
+  String get quickConnectInvalid;
+
+  /// No description provided for @quickConnectUnreachable.
+  ///
+  /// In ja, this message translates to:
+  /// **'{target} に接続できませんでした。Bridge が起動しているか、アドレスが正しいか確認してください。'**
+  String quickConnectUnreachable(String target);
+
+  /// No description provided for @quickConnectKeyRequired.
+  ///
+  /// In ja, this message translates to:
+  /// **'この接続先は API キーが必要です。キーを入力して、もう一度接続してください。'**
+  String get quickConnectKeyRequired;
+
+  /// No description provided for @quickConnectLinkHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'リンクは、接続先で Bridge を起動したときにターミナルに表示されます。Mac 版 Sozoro では「接続リンクをコピー」で取得できます。'**
+  String get quickConnectLinkHint;
+
+  /// No description provided for @quickConnectAdvanced.
+  ///
+  /// In ja, this message translates to:
+  /// **'SSH での起動などを詳しく設定'**
+  String get quickConnectAdvanced;
+
+  /// No description provided for @quickConnectChecking.
+  ///
+  /// In ja, this message translates to:
+  /// **'確認中…'**
+  String get quickConnectChecking;
+
+  /// No description provided for @terminalTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナル'**
+  String get terminalTitle;
+
+  /// No description provided for @terminalNewTab.
+  ///
+  /// In ja, this message translates to:
+  /// **'新しいターミナル'**
+  String get terminalNewTab;
+
+  /// No description provided for @terminalCloseTab.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルを閉じる'**
+  String get terminalCloseTab;
+
+  /// No description provided for @terminalRestart.
+  ///
+  /// In ja, this message translates to:
+  /// **'再起動'**
+  String get terminalRestart;
+
+  /// No description provided for @terminalClear.
+  ///
+  /// In ja, this message translates to:
+  /// **'クリア'**
+  String get terminalClear;
+
+  /// No description provided for @terminalPaste.
+  ///
+  /// In ja, this message translates to:
+  /// **'貼り付け'**
+  String get terminalPaste;
+
+  /// No description provided for @terminalHideKeyboard.
+  ///
+  /// In ja, this message translates to:
+  /// **'キーボードを閉じる'**
+  String get terminalHideKeyboard;
+
+  /// No description provided for @terminalCopyCommand.
+  ///
+  /// In ja, this message translates to:
+  /// **'コマンドをコピー'**
+  String get terminalCopyCommand;
+
+  /// No description provided for @terminalCommandCopied.
+  ///
+  /// In ja, this message translates to:
+  /// **'コマンドをコピーしました'**
+  String get terminalCommandCopied;
+
+  /// No description provided for @terminalErrorUnsupportedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeの更新が必要です'**
+  String get terminalErrorUnsupportedTitle;
+
+  /// No description provided for @terminalErrorUnsupportedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeはリモートターミナルに対応していません。Bridgeを最新版に更新してから再接続してください。'**
+  String get terminalErrorUnsupportedBody;
+
+  /// No description provided for @terminalErrorDisabledTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルは無効になっています'**
+  String get terminalErrorDisabledTitle;
+
+  /// No description provided for @terminalErrorDisabledBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeではリモートターミナルが無効化されています（BRIDGE_DISABLE_TERMINAL=1）。設定を外してBridgeを再起動してください。'**
+  String get terminalErrorDisabledBody;
+
+  /// No description provided for @terminalErrorUnavailableTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'このBridgeではターミナルを利用できません'**
+  String get terminalErrorUnavailableTitle;
+
+  /// No description provided for @terminalErrorUnavailableBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'BridgeホストでPTYバックエンドを読み込めませんでした。ホスト側で doctor を実行して環境を確認してください。'**
+  String get terminalErrorUnavailableBody;
+
+  /// No description provided for @terminalErrorNotAllowedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'許可されていないディレクトリです'**
+  String get terminalErrorNotAllowedTitle;
+
+  /// No description provided for @terminalErrorNotAllowedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'対象ディレクトリが BRIDGE_ALLOWED_DIRS の範囲外か、存在しません。'**
+  String get terminalErrorNotAllowedBody;
+
+  /// No description provided for @terminalErrorLimitTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルの上限に達しました'**
+  String get terminalErrorLimitTitle;
+
+  /// No description provided for @terminalErrorLimitBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'新しいターミナルを開く前に、既存のターミナルを閉じてください。'**
+  String get terminalErrorLimitBody;
+
+  /// No description provided for @terminalErrorDisconnectedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeとの接続が切れています'**
+  String get terminalErrorDisconnectedTitle;
+
+  /// No description provided for @terminalErrorDisconnectedBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルを再開するにはBridgeへ再接続してください。'**
+  String get terminalErrorDisconnectedBody;
+
+  /// No description provided for @terminalErrorFailedTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルを開始できませんでした'**
+  String get terminalErrorFailedTitle;
+
+  /// No description provided for @terminalToggleTooltip.
+  ///
+  /// In ja, this message translates to:
+  /// **'ターミナルの表示切替'**
+  String get terminalToggleTooltip;
+
+  /// No description provided for @terminalEmptyHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'Bridgeホストでシェルを開きます'**
+  String get terminalEmptyHint;
+
+  /// No description provided for @frostedGlassEffect.
+  ///
+  /// In ja, this message translates to:
+  /// **'すりガラス効果'**
+  String get frostedGlassEffect;
+
+  /// No description provided for @frostedGlassEffectDescription.
+  ///
+  /// In ja, this message translates to:
+  /// **'チャットのフローティングバーに背景ぼかしを適用します。AndroidではGPU負荷やバッテリー消費が増えることがあります。'**
+  String get frostedGlassEffectDescription;
+
+  /// No description provided for @forkSession.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッションを分岐'**
+  String get forkSession;
+
+  /// No description provided for @forkSessionTitle.
+  ///
+  /// In ja, this message translates to:
+  /// **'セッションを分岐しますか？'**
+  String get forkSessionTitle;
+
+  /// No description provided for @forkSessionBody.
+  ///
+  /// In ja, this message translates to:
+  /// **'現在の会話の末尾から新しいセッションを作成します。現在のセッションは変更されません。'**
+  String get forkSessionBody;
+
+  /// No description provided for @autoReviewEscalated.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動レビュー'**
+  String get autoReviewEscalated;
+
+  /// No description provided for @autoReviewEscalatedWithMode.
+  ///
+  /// In ja, this message translates to:
+  /// **'自動レビュー ({mode})'**
+  String autoReviewEscalatedWithMode(String mode);
+
+  /// No description provided for @autoReviewEscalatedFallback.
+  ///
+  /// In ja, this message translates to:
+  /// **'手動承認にエスカレーションされました'**
+  String get autoReviewEscalatedFallback;
+
+  /// No description provided for @autoReviewTriggerDefaultFallback.
+  ///
+  /// In ja, this message translates to:
+  /// **'このモードでは手動承認が必要です'**
+  String get autoReviewTriggerDefaultFallback;
+
+  /// No description provided for @autoReviewTriggerOutsideWorkspace.
+  ///
+  /// In ja, this message translates to:
+  /// **'ワークスペース外へのアクセスです'**
+  String get autoReviewTriggerOutsideWorkspace;
+
+  /// No description provided for @autoReviewTriggerHighRisk.
+  ///
+  /// In ja, this message translates to:
+  /// **'リスクの高い操作として検出されました'**
+  String get autoReviewTriggerHighRisk;
+
+  /// No description provided for @autoReviewTriggerRule.
+  ///
+  /// In ja, this message translates to:
+  /// **'ルール一致: {rule}'**
+  String autoReviewTriggerRule(String rule);
 
   /// No description provided for @usageResetTitle.
   ///

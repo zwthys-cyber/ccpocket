@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../models/messages.dart';
@@ -56,32 +56,56 @@ ReasoningEffort preferredCodexEffort(
   );
 }
 
-/// Whether the model can use Codex Fast mode.
-///
-/// `priority` is accepted for compatibility with Bridge versions that exposed
-/// the app-server's low-level service-tier id instead of its user-facing Fast
-/// speed tier. Missing metadata keeps the control disabled because Bridges old
-/// enough not to advertise Speed may also not support changing it.
-bool codexSupportsFast(
+/// Uses model metadata as a catalog, never as proof of account entitlement.
+/// Older Bridges may describe Fast, but cannot safely accept other tier ids.
+List<CodexSpeed> codexAvailableSpeeds(
   String? model,
   Map<String, List<String>> modelServiceTiers, {
-  CodexSpeed speed = CodexSpeed.standard,
+  Map<String, List<CodexSpeed>> modelServiceTierMetadata = const {},
+  bool supportsExtendedServiceTiers = false,
+  CodexSpeed currentSpeed = CodexSpeed.standard,
 }) {
-  if (speed == CodexSpeed.fast) return true;
-  final effectiveModel = model ?? 'gpt-5.5';
-  final tiers = modelServiceTiers[effectiveModel];
-  if (tiers != null) {
-    return tiers.contains('fast') || tiers.contains('priority');
+  final effectiveModel = model;
+  final metadata = modelServiceTierMetadata[effectiveModel];
+  final advertised =
+      metadata ??
+      (modelServiceTiers[effectiveModel] ?? const <String>[]).map(
+        codexSpeedFromRaw,
+      );
+  final speeds = <CodexSpeed>[CodexSpeed.standard];
+  for (final speed in advertised) {
+    if (speed != CodexSpeed.standard &&
+        (supportsExtendedServiceTiers || speed == CodexSpeed.fast) &&
+        !speeds.contains(speed)) {
+      speeds.add(speed);
+    }
   }
-  return false;
+  // Preserve an existing legacy Fast choice when the old Bridge has no catalog.
+  // An explicit empty catalog is different: it says the model has no extra tiers.
+  if (!supportsExtendedServiceTiers &&
+      !modelServiceTierMetadata.containsKey(effectiveModel) &&
+      !modelServiceTiers.containsKey(effectiveModel) &&
+      currentSpeed == CodexSpeed.fast) {
+    speeds.add(CodexSpeed.fast);
+  }
+  return speeds;
 }
 
+/// Keeps unknown saved/current ids visible rather than relabeling them Standard.
+CodexSpeed codexSpeedForDisplay(CodexSpeed speed, List<CodexSpeed> available) =>
+    available.where((candidate) => candidate == speed).firstOrNull ?? speed;
+
+String codexSpeedUnavailableMessage(CodexSpeed speed) =>
+    '${speed.label} is unavailable for this model or Bridge. Choose another speed.';
+
+/// Model / effort / speed panel shared by Codex and Claude settings.
 class CodexSettingsPanel extends StatelessWidget {
-  final String model;
-  final ReasoningEffort effort;
+  final String modelLabel;
+  final String effortLabel;
   final CodexSpeed speed;
   final bool supportsFast;
-  final ValueChanged<CodexSpeed> onSpeedChanged;
+  final List<CodexSpeed>? availableSpeeds;
+  final ValueChanged<CodexSpeed>? onSpeedChanged;
   final String speedButtonKey;
   final bool showAdvanced;
   final String advancedLabel;
@@ -94,14 +118,26 @@ class CodexSettingsPanel extends StatelessWidget {
   final Widget quickChild;
   final Widget advancedChild;
 
+  /// Opens the model picker straight from the header's model name.
+  final VoidCallback? onModelTap;
+
+  /// Variant of [onModelTap] that receives the model button's [BuildContext]
+  /// so inline popup menus can anchor directly to it.
+  final ValueChanged<BuildContext>? onModelTapWithContext;
+
+  /// Whether to show the leading speed (bolt) button in the header.
+  final bool showSpeedButton;
+
   const CodexSettingsPanel({
     super.key,
-    required this.model,
-    required this.effort,
-    required this.speed,
-    required this.supportsFast,
-    required this.onSpeedChanged,
-    required this.speedButtonKey,
+    required this.modelLabel,
+    required this.effortLabel,
+    this.speed = CodexSpeed.standard,
+    this.supportsFast = false,
+    this.availableSpeeds,
+    this.onSpeedChanged,
+    this.speedButtonKey = 'speed_button',
+    this.showSpeedButton = true,
     required this.showAdvanced,
     required this.advancedLabel,
     required this.toggleButtonKey,
@@ -112,11 +148,17 @@ class CodexSettingsPanel extends StatelessWidget {
     required this.effortLabelKey,
     required this.quickChild,
     required this.advancedChild,
+    this.onModelTap,
+    this.onModelTapWithContext,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final speeds =
+        availableSpeeds ??
+        [CodexSpeed.standard, if (supportsFast) CodexSpeed.fast];
+    final displaySpeed = codexSpeedForDisplay(speed, speeds);
     return Material(
       color: cs.surfaceContainerHigh,
       shape: RoundedRectangleBorder(
@@ -128,19 +170,43 @@ class CodexSettingsPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _CodexSettingsHeader(
-            model: model,
-            effort: effort,
-            speed: speed,
-            supportsFast: supportsFast,
+            modelLabel: modelLabel,
+            effortLabel: effortLabel,
+            speed: displaySpeed,
+            availableSpeeds: speeds,
             onSpeedChanged: onSpeedChanged,
             speedButtonKey: speedButtonKey,
+            showSpeedButton: showSpeedButton,
             showAdvanced: showAdvanced,
             advancedLabel: advancedLabel,
             toggleButtonKey: toggleButtonKey,
             onToggleMode: onToggleMode,
             modelLabelKey: modelLabelKey,
             effortLabelKey: effortLabelKey,
+            onModelTap: onModelTap,
+            onModelTapWithContext: onModelTapWithContext,
           ),
+          if (!speeds.contains(speed))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(
+                codexSpeedUnavailableMessage(displaySpeed),
+                key: const ValueKey('codex_speed_unavailable'),
+                style: TextStyle(color: cs.error, fontSize: 12),
+              ),
+            ),
+          if (speeds.any(
+            (candidate) =>
+                candidate != CodexSpeed.standard &&
+                candidate != CodexSpeed.fast,
+          ))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(
+                'Higher speeds use more of your allowance. Access depends on your account.',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
           AnimatedSize(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeInOutCubic,
@@ -173,39 +239,55 @@ class CodexSettingsPanel extends StatelessWidget {
 }
 
 class _CodexSettingsHeader extends StatelessWidget {
-  final String model;
-  final ReasoningEffort effort;
+  final String modelLabel;
+  final String effortLabel;
   final CodexSpeed speed;
-  final bool supportsFast;
-  final ValueChanged<CodexSpeed> onSpeedChanged;
+  final List<CodexSpeed> availableSpeeds;
+  final ValueChanged<CodexSpeed>? onSpeedChanged;
   final String speedButtonKey;
+  final bool showSpeedButton;
   final bool showAdvanced;
   final String advancedLabel;
   final String toggleButtonKey;
   final VoidCallback onToggleMode;
   final String modelLabelKey;
   final String effortLabelKey;
+  final VoidCallback? onModelTap;
+  final ValueChanged<BuildContext>? onModelTapWithContext;
 
   const _CodexSettingsHeader({
-    required this.model,
-    required this.effort,
+    required this.modelLabel,
+    required this.effortLabel,
     required this.speed,
-    required this.supportsFast,
+    required this.availableSpeeds,
     required this.onSpeedChanged,
     required this.speedButtonKey,
+    required this.showSpeedButton,
     required this.showAdvanced,
     required this.advancedLabel,
     required this.toggleButtonKey,
     required this.onToggleMode,
     required this.modelLabelKey,
     required this.effortLabelKey,
+    this.onModelTap,
+    this.onModelTapWithContext,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final onModelTap = this.onModelTap;
+    final onModelTapWithContext = this.onModelTapWithContext;
+    final canTapModel = onModelTap != null || onModelTapWithContext != null;
+    final modelText = Text(
+      '$modelLabel${speed != CodexSpeed.standard && speed != CodexSpeed.fast ? ' · ${speed.label}' : ''}',
+      key: ValueKey(modelLabelKey),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+    );
     final effortText = Text(
-      effort.label,
+      effortLabel,
       key: ValueKey(effortLabelKey),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -220,32 +302,56 @@ class _CodexSettingsHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
       child: Row(
         children: [
-          CodexSpeedButton(
-            speed: speed,
-            enabled: supportsFast,
-            onChanged: onSpeedChanged,
-            buttonKey: speedButtonKey,
-          ),
-          const SizedBox(width: 4),
+          if (showSpeedButton && onSpeedChanged != null) ...[
+            CodexSpeedButton(
+              speed: speed,
+              enabled: availableSpeeds.contains(CodexSpeed.fast),
+              availableSpeeds: availableSpeeds,
+              onChanged: onSpeedChanged!,
+              buttonKey: speedButtonKey,
+            ),
+            const SizedBox(width: 4),
+          ] else
+            const SizedBox(width: 8),
           Expanded(
             child: Row(
               children: [
                 Flexible(
-                  child: Text(
-                    codexModelDisplayName(model),
-                    key: ValueKey(modelLabelKey),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: !canTapModel
+                      ? modelText
+                      : Builder(
+                          builder: (buttonContext) => InkWell(
+                            key: ValueKey('${modelLabelKey}_button'),
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (onModelTapWithContext != null) {
+                                onModelTapWithContext(buttonContext);
+                              } else {
+                                onModelTap?.call();
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(6, 8, 2, 8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(child: modelText),
+                                  Icon(
+                                    Icons.arrow_drop_down_rounded,
+                                    size: 20,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: !canTapModel ? 8 : 4),
                 Semantics(
                   label: 'Effort',
-                  value: effort.label,
+                  value: effortLabel,
                   excludeSemantics: true,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 112),
@@ -293,6 +399,67 @@ class _CodexSettingsHeader extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Discrete slider over ordered levels (used for Claude effort).
+class SettingsLevelSlider<T> extends StatelessWidget {
+  final List<T> levels;
+  final T value;
+  final String Function(T) labelOf;
+  final ValueChanged<T> onChanged;
+  final String sliderKey;
+
+  const SettingsLevelSlider({
+    super.key,
+    required this.levels,
+    required this.value,
+    required this.labelOf,
+    required this.onChanged,
+    required this.sliderKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (levels.isEmpty) return const SizedBox.shrink();
+    final selectedIndex = levels.indexOf(value);
+    final sliderIndex = selectedIndex < 0 ? levels.length - 1 : selectedIndex;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 7,
+          activeTrackColor: cs.primary,
+          inactiveTrackColor: cs.surfaceContainerHighest,
+          thumbColor: cs.primary,
+          overlayColor: cs.primary.withValues(alpha: 0.12),
+          tickMarkShape: const RoundSliderTickMarkShape(tickMarkRadius: 2),
+          activeTickMarkColor: cs.onPrimary.withValues(alpha: 0.45),
+          inactiveTickMarkColor: cs.onSurfaceVariant.withValues(alpha: 0.45),
+        ),
+        child: Semantics(
+          label: 'Effort',
+          value: labelOf(levels[sliderIndex]),
+          child: Slider(
+            key: ValueKey(sliderKey),
+            value: sliderIndex.toDouble(),
+            min: 0,
+            max: (levels.length - 1).toDouble(),
+            divisions: levels.length > 1 ? levels.length - 1 : null,
+            label: labelOf(levels[sliderIndex]),
+            onChanged: levels.length < 2
+                ? null
+                : (raw) {
+                    final next = levels[raw.round()];
+                    if (next == value) return;
+                    HapticFeedback.selectionClick();
+                    onChanged(next);
+                  },
+          ),
+        ),
       ),
     );
   }
@@ -369,6 +536,7 @@ class CodexSpeedButton extends StatelessWidget {
   final ValueChanged<CodexSpeed> onChanged;
   final String buttonKey;
   final bool enabled;
+  final List<CodexSpeed>? availableSpeeds;
 
   const CodexSpeedButton({
     super.key,
@@ -376,12 +544,67 @@ class CodexSpeedButton extends StatelessWidget {
     required this.onChanged,
     required this.buttonKey,
     this.enabled = true,
+    this.availableSpeeds,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isFast = speed == CodexSpeed.fast;
+    final speeds =
+        availableSpeeds ?? [CodexSpeed.standard, if (enabled) CodexSpeed.fast];
+    final useMenu =
+        speeds.any(
+          (candidate) =>
+              candidate != CodexSpeed.standard && candidate != CodexSpeed.fast,
+        ) ||
+        !speeds.contains(speed);
+    if (useMenu) {
+      return PopupMenuButton<CodexSpeed>(
+        key: ValueKey(buttonKey),
+        tooltip: '${speed.label}: choose speed',
+        initialValue: speed,
+        onSelected: (next) {
+          HapticFeedback.selectionClick();
+          onChanged(next);
+        },
+        itemBuilder: (_) => [
+          for (final candidate in speeds)
+            PopupMenuItem<CodexSpeed>(
+              key: ValueKey('codex_speed_${candidate.value}_option'),
+              value: candidate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text(candidate.label)),
+                        if (candidate == speed) const Icon(Icons.check),
+                      ],
+                    ),
+                    if (candidate.description != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        candidate.description!,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
+        icon: Icon(
+          speed == CodexSpeed.standard ? Icons.bolt_outlined : Icons.bolt,
+          color: speed == CodexSpeed.standard
+              ? cs.onSurfaceVariant
+              : cs.primary,
+        ),
+      );
+    }
     return Tooltip(
       message: isFast ? 'Fast mode on' : 'Fast mode off',
       child: IconButton(

@@ -25,22 +25,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notifyGoalUsageLimited => 'Stopped: usage limit reached';
 
   @override
-  String get appTitle => 'CC Pocket';
+  String get appTitle => 'Sozoro';
 
   @override
-  String get projects => 'Projects';
+  String get projects => 'Multi-projects';
 
   @override
   String get manageProjects => 'Manage';
 
   @override
-  String get createProject => 'Create project';
+  String get createProject => 'Create multi-project';
 
   @override
-  String get editProject => 'Edit project';
+  String get editProject => 'Edit multi-project';
 
   @override
-  String get projectName => 'Project name';
+  String get projectName => 'Multi-project name';
 
   @override
   String get sourceFolders => 'Source folders';
@@ -58,10 +58,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addFolder => 'Add folder';
 
   @override
-  String get removeWorkspaceProject => 'Remove project';
+  String get removeWorkspaceProject => 'Remove multi-project';
 
   @override
-  String get noProjectsYet => 'No projects yet';
+  String get noProjectsYet => 'No multi-projects yet';
 
   @override
   String get unavailable => 'Unavailable';
@@ -93,6 +93,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get renameSession => 'Rename Session';
 
   @override
+  String get unnamedSession => 'No Name';
+
+  @override
   String get pin => 'Pin session';
 
   @override
@@ -119,7 +122,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get protocolUpdateAppBody =>
-      'Update CC Pocket from the source where you installed it, then reconnect.';
+      'Update Sozoro from the source where you installed it, then reconnect.';
+
+  @override
+  String get bridgeAuthRequiredTitle => 'An API key is required to connect';
+
+  @override
+  String bridgeAuthRequiredBody(String host) {
+    return '$host requires an API key. Run this command on that Mac or PC, then scan the QR code it shows or enter the API key.';
+  }
+
+  @override
+  String get machineApiKeyRequired =>
+      'API key required. Scan the Bridge QR code again';
+
+  @override
+  String get bridgeAuthEnterApiKey => 'Enter API key';
 
   @override
   String get protocolUpdateBridgeBody =>
@@ -127,7 +145,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get protocolUpdateBothBody =>
-      'The protocol declaration is invalid or incomplete. Update both CC Pocket and the Bridge before reconnecting.';
+      'The protocol declaration is invalid or incomplete. Update both Sozoro and the Bridge before reconnecting.';
 
   @override
   String protocolRangeDetails(
@@ -318,7 +336,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get fileTransferErrorNotAllowed =>
-      'This file is outside the current project or is not allowed.';
+      'This file is outside the allowed folders or is not allowed.';
 
   @override
   String get fileTransferErrorNotFound => 'The file no longer exists.';
@@ -430,13 +448,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get serverUnreachable => 'Server Unreachable';
 
   @override
-  String get serverUnreachableBody => 'Could not reach the Bridge server at:';
+  String get serverUnreachableBody => 'Cannot reach your Mac or PC:';
 
   @override
   String get setupSteps => 'Setup Steps:';
 
   @override
-  String get setupStep1Title => 'Start the Bridge server';
+  String get setupStep1Title => 'Start the Bridge on your Mac or PC';
 
   @override
   String get setupStep1Command => 'npx --yes @ccpocket/bridge@latest';
@@ -484,11 +502,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bridgeUpdateStarted =>
-      'Updating Bridge. Closing this connection and returning to the machine list.';
+      'Updating the Bridge. Closing the connection and returning to your Macs and PCs.';
 
   @override
   String get bridgeUpdateReconnectHint =>
-      'Bridge Server updated. Reconnect from the machine list.';
+      'The Bridge was updated. Reconnect from the list of your Macs and PCs.';
 
   @override
   String get failedToUpdateServer => 'Failed to update server';
@@ -517,10 +535,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get password => 'Password';
 
   @override
-  String get machineEditAddTitle => 'Add Machine';
+  String get machineDeviceKindLabel => 'Icon';
 
   @override
-  String get machineEditEditTitle => 'Edit Machine';
+  String get machineDeviceKindLaptop => 'Laptop';
+
+  @override
+  String get machineDeviceKindDesktop => 'Desktop';
+
+  @override
+  String get machineDeviceKindServer => 'Server';
+
+  @override
+  String get machineEditAddTitle => 'Add a Mac or PC';
+
+  @override
+  String get machineEditEditTitle => 'Edit Mac or PC';
 
   @override
   String get machineEditDismissKeyboardTooltip => 'Dismiss keyboard';
@@ -589,7 +619,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get machineErrorBridgeNotFound =>
-      'Bridge not found. Check that it is running and that this device is on the same network or VPN.';
+      'Mac or PC not found. Check that the Bridge is running and that you are on the same network or VPN';
 
   @override
   String get machineErrorSecureConnectionUnavailable =>
@@ -601,7 +631,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get machineAutomaticWsApiKeyWarningBody =>
-      'This Bridge was found over unencrypted WS. The API key will be sent without transport encryption. Continue only on a trusted local network or VPN.';
+      'This Mac or PC was found over unencrypted WS. The API key will be sent without transport encryption. Continue only on a trusted local network or VPN.';
 
   @override
   String get machineAutomaticWsApiKeyWarningConnect => 'Connect with WS';
@@ -707,7 +737,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get machineEditAddAndConnect => 'Add & Connect';
 
   @override
-  String get deleteMachine => 'Delete Machine';
+  String get deleteMachine => 'Remove Mac or PC';
 
   @override
   String deleteMachineConfirm(String displayName) {
@@ -715,7 +745,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get connectToBridgeServer => 'Connect to Bridge Server';
+  String get connectToBridgeServer => 'Connect to your Mac or PC';
 
   @override
   String get orConnectManually => 'or connect manually';
@@ -754,7 +784,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get workspaceLandingDisconnectedMessage =>
-      'Bridge is not connected. Connect from the left pane, or open Setup Guide to configure a machine.';
+      'Not connected to a Mac or PC. Connect from the left pane, or open the setup guide to set one up.';
 
   @override
   String get running => 'Running';
@@ -787,7 +817,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get named => 'Named';
 
   @override
-  String get machines => 'Machines';
+  String get machines => 'Macs & PCs';
 
   @override
   String get refreshStatus => 'Refresh status';
@@ -797,7 +827,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSavedMachinesDescription =>
-      'No saved machines.\nAdd one to quickly connect or remotely start the Bridge Server.';
+      'No saved Macs or PCs.\nAdd one to connect quickly and start its Bridge remotely.';
 
   @override
   String get readyToStart => 'Ready to start';
@@ -877,7 +907,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bridgeUpdateSetupDescription =>
-      'To update Bridge from this app, the machine needs SSH access and Bridge auto-start setup.';
+      'Updating the Bridge on this Mac or PC needs SSH access and the Bridge auto-start setup.';
 
   @override
   String get bridgeUpdateSetupEnableSsh =>
@@ -885,10 +915,56 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bridgeUpdateSetupRunCommand =>
-      'Run the setup command on the target machine.';
+      'Run the setup command on that Mac or PC.';
 
   @override
   String get bridgeUpdateSetupCommand => 'npx @ccpocket/bridge@1 setup';
+
+  @override
+  String get bridgeUpdateFromDesktopApp =>
+      'Restart it from Sozoro on the Mac to update';
+
+  @override
+  String get bridgeUpdateRestartHere =>
+      'Restart it from \"Bridge on this Mac\" to update';
+
+  @override
+  String bridgeUpdateVersionRestartHint(String current, String target) {
+    return 'v$current → v$target (restarts to update)';
+  }
+
+  @override
+  String bridgeUpdateVersionManualRestartHint(String current, String target) {
+    return 'v$current → v$target (restart manually to update)';
+  }
+
+  @override
+  String bridgeUpdateShortRestartHint(String version) {
+    return 'v$version available · restart to update';
+  }
+
+  @override
+  String get bridgeUpdateDesktopTitle => 'Update from the desktop app';
+
+  @override
+  String get bridgeUpdateDesktopDescription =>
+      'Sozoro on the Mac runs this Bridge. Restarting it there installs the latest version.';
+
+  @override
+  String get bridgeUpdateDesktopStepOpen =>
+      'Open Sozoro on the Mac that runs the Bridge.';
+
+  @override
+  String get bridgeUpdateDesktopStepRestart =>
+      'In Settings, open \"Bridge on this Mac\" and press Restart.';
+
+  @override
+  String get bridgeUpdateDesktopNoSetup =>
+      'Do not run the setup command for this Bridge: it would start a second Bridge on the same port.';
+
+  @override
+  String get bridgeUpdateSetupDesktopNote =>
+      'If Sozoro on the Mac (the desktop app) runs this Bridge, skip these steps and do not run the setup command. Restart the Bridge from \"Bridge on this Mac\" in that app to update it.';
 
   @override
   String get stopServer => 'Stop Server';
@@ -909,7 +985,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get macosNativeAppBannerSubtitle =>
-      'CC Pocket is optimized for macOS in the native desktop app. Install it from GitHub Releases.';
+      'Sozoro is optimized for macOS in the native desktop app. Download it from sozoro.k9i.app/mac.';
 
   @override
   String get openGitHubReleases => 'Open GitHub Releases';
@@ -922,7 +998,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Recommended on Mac because it is optimized for macOS.';
 
   @override
-  String get supportBannerTitle => 'CC Pocket has been useful';
+  String get supportBannerTitle => 'Sozoro has been useful';
 
   @override
   String get supportBannerSubtitle =>
@@ -1023,8 +1099,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get networkAccess => 'Network Access';
 
   @override
-  String get additionalWritableRootsTitle =>
-      'Additional accessible directories';
+  String get additionalWritableRootsTitle => 'Additional accessible folders';
 
   @override
   String get additionalWritableRootsDescription =>
@@ -1038,26 +1113,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get additionalWritableRootsSuggestions => 'Recent projects';
 
   @override
-  String get addDirectory => 'Add directory';
+  String get addDirectory => 'Add folder';
 
   @override
-  String get directoryPath => 'Directory path';
+  String get directoryPath => 'Folder path';
 
   @override
   String get directoryPathOutsideAllowedRoots =>
-      'Directory path is outside the allowed roots';
+      'Folder path is outside the allowed folders';
 
   @override
-  String get browseDirectory => 'Browse directory';
+  String get browseDirectory => 'Browse folders';
 
   @override
-  String get selectDirectory => 'Select directory';
+  String get selectDirectory => 'Select';
 
   @override
-  String get noSubdirectories => 'No subdirectories';
+  String get noSubdirectories => 'No subfolders';
 
   @override
-  String get directoryBrowserRoots => 'Allowed directories';
+  String get directoryBrowserRoots => 'Allowed folders';
+
+  @override
+  String get directoryBrowserFilterHint => 'Filter folders';
+
+  @override
+  String get directoryBrowserNoMatches => 'No matching folders';
 
   @override
   String get directoryBrowserBridgeUpdateRequired =>
@@ -1168,6 +1249,30 @@ class AppLocalizationsEn extends AppLocalizations {
       'Let Claude auto-handle approvals with built-in safety checks';
 
   @override
+  String get permissionAutoDescriptionAntigravity =>
+      'Let Antigravity decide which actions need your approval';
+
+  @override
+  String get antigravityModelAfterStartNote =>
+      'You can switch the model after the session starts.';
+
+  @override
+  String get antigravityUsagePlanNote =>
+      'Check remaining plan limits in Antigravity. Context usage is shown in each session.';
+
+  @override
+  String get antigravityUsageRefreshHint =>
+      'Tap refresh to read how much of the plan is left (5-hour and weekly).';
+
+  @override
+  String get antigravityUsageApiKeyNote =>
+      'API key usage has no plan limits. Context usage is shown in each session.';
+
+  @override
+  String get showAntigravityTabSubtitle =>
+      'Shown only when the connected Mac or PC has the Antigravity CLI (agy)';
+
+  @override
   String get permissionAcceptEditsDescription => 'Auto-approve file edits';
 
   @override
@@ -1236,6 +1341,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get claudeEffortMaxDesc => 'Most thorough, slowest';
+
+  @override
+  String get claudeUltracodeDesc =>
+      'Standing multi-agent workflows for every task. Uses many more tokens.';
+
+  @override
+  String get claudeUltracodeOn => 'On';
+
+  @override
+  String get claudeUltracodeOff => 'Off';
 
   @override
   String get reasoningEffortNoneDesc => 'No reasoning';
@@ -1371,10 +1486,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get codexMessagePlaceholder => 'Message Codex...';
 
   @override
+  String get antigravityMessagePlaceholder => 'Message Antigravity...';
+
+  @override
   String get queuedInputForReconnect => 'Queued for reconnect';
 
   @override
   String get queuedInputPendingDelivery => 'Pending delivery';
+
+  @override
+  String get queuedInputWaitingForUsageLimit =>
+      'Waiting for usage limit · checking reset time';
+
+  @override
+  String queuedInputForUsageLimit(String time) {
+    return 'Usage limit · scheduled for $time';
+  }
 
   @override
   String get queuedInputForNextTurn => 'Queued for next turn';
@@ -1404,15 +1531,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get reconnecting =>
-      'Bridge connection was interrupted. Reconnecting automatically...';
+      'The connection to your Mac or PC was interrupted. Reconnecting automatically...';
 
   @override
   String get reconnectingQueuedMessages =>
-      'Bridge connection was interrupted. Reconnecting automatically; queued messages are safe.';
+      'The connection to your Mac or PC was interrupted. Reconnecting automatically. Queued messages are kept.';
 
   @override
   String get disconnectedMessagesQueued =>
-      'Bridge is unavailable. Actions are saved on this device and sent after reconnecting.';
+      'Cannot reach your Mac or PC. Actions are saved on this device and sent after reconnecting.';
 
   @override
   String get sessionQueuedForReconnect => 'Session queued for reconnect';
@@ -1425,11 +1552,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pendingActionWillCreateOnReconnect =>
-      'Will create when the bridge reconnects';
+      'Will be created after reconnecting';
 
   @override
   String get pendingActionWillResumeOnReconnect =>
-      'Will resume when the bridge reconnects';
+      'Will resume after reconnecting';
 
   @override
   String get pendingActionStatus => 'Pending';
@@ -1442,7 +1569,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pendingActionProcessingStartDescription =>
-      'Bridge is preparing the session';
+      'Preparing the session on your Mac or PC';
 
   @override
   String get pendingActionProcessingResumeDescription =>
@@ -1461,7 +1588,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get queuedLocally => 'Queued locally';
 
   @override
-  String get processingOnBridge => 'Processing on Bridge';
+  String get processingOnBridge => 'Processing on your Mac or PC';
 
   @override
   String get offlinePendingNewSessionTitle => 'New session pending';
@@ -1517,6 +1644,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get rewindToHere => 'Rewind to here';
 
   @override
+  String get editMessage => 'Edit message';
+
+  @override
+  String get restoreFilesToHere => 'Restore files to this point';
+
+  @override
+  String get copyMessage => 'Copy message';
+
+  @override
   String get rewindModeConversationAndCode => 'Restore conversation & code';
 
   @override
@@ -1554,7 +1690,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get forkConversationBody =>
-      'Create a new Codex session from this response. The current session will remain unchanged.';
+      'Create a new session from this response. The current session will remain unchanged.';
 
   @override
   String get forkTargetNotFound => 'Cannot find a user turn to fork from';
@@ -1602,6 +1738,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get otherAnswer => 'Other answer...';
+
+  @override
+  String get questionLabel => 'Question';
+
+  @override
+  String get answerHidden => 'Hidden for privacy';
 
   @override
   String get selectAllThatApply => 'Select all that apply';
@@ -1683,11 +1825,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get setupGuideTitle => 'Setup Guide';
 
   @override
-  String get guideAboutTitle => 'What is CC Pocket?';
+  String get guideAboutTitle => 'Your agents,\nright in your pocket.';
 
   @override
   String get guideAboutDescription =>
-      'A mobile client that lets you use Codex and Claude from your smartphone through the Bridge Server.';
+      'Chat, approve steps, and review diffs for Codex, Claude, and Antigravity running on your own Mac or PC.';
 
   @override
   String get guideAboutSdkNoteTitle => 'About Claude Agent SDK';
@@ -1700,30 +1842,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get guideAboutDiagramTitle => 'How it works';
 
   @override
-  String get guideAboutDiagramPhone => 'iPhone';
+  String get guideAboutDiagramPhone => 'This device';
 
   @override
   String get guideAboutDiagramBridge => 'Bridge Server';
 
   @override
-  String get guideAboutDiagramClaude => 'Codex CLI\n/ Claude Agent SDK';
+  String get guideAboutDiagramClaude => 'Codex · Claude\nAntigravity';
 
   @override
   String get guideAboutDiagramCaption =>
-      'The Bridge Server on your PC connects to Codex CLI and Claude Agent SDK,\nthen your phone connects to the Bridge.';
+      'Your code and config stay on your own Mac or PC. The Bridge connects Sozoro to your local agents.';
 
   @override
-  String get guideBridgeTitle => 'Bridge Server\nSetup';
+  String get guideBridgeTitle => 'Start the Bridge\non your Mac or PC';
 
   @override
   String get guideBridgeDescription =>
-      'Start the Bridge Server on your PC. Claude requires an API key, or explicit opt-in for subscription authentication.';
+      'Start the Bridge in a terminal on your Mac or PC, then connect from this app or your phone.';
 
   @override
   String get guideBridgePrerequisites => 'Prerequisites';
 
   @override
-  String get guideBridgePrereq1 => 'Mac / PC with Node.js installed';
+  String get guideBridgePrereq1 => 'Mac / PC with Node.js 22.19+ installed';
 
   @override
   String get guideBridgePrereq2 =>
@@ -1731,7 +1873,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guideBridgePrereq3 =>
-      'If you use Codex, complete Codex authentication';
+      'For Codex or Antigravity, complete CLI authentication';
 
   @override
   String get guideBridgeStep1 => 'Run with npx (recommended)';
@@ -1744,39 +1886,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guideBridgeStep2Command =>
-      'npm install -g @ccpocket/bridge\nccpocket-bridge';
+      'npm install -g @ccpocket/bridge\n@ccpocket/bridge';
 
   @override
   String get guideBridgeQrNote =>
-      'A QR code will appear in the terminal when started';
+      'A QR code and connection URL will appear in the terminal when started';
 
   @override
-  String get guideConnectionTitle => 'Connection Methods';
+  String get guideConnectionTitle => 'Connect';
 
   @override
   String get guideConnectionDescription =>
-      'If on the same Wi-Fi network, you can connect right away.';
+      'Once the Bridge is running, scan its QR code to connect in seconds.';
 
   @override
   String get guideConnectionQr => 'QR Code Scan';
 
   @override
   String get guideConnectionQrDescription =>
-      'Just scan the QR code displayed in the terminal. The easiest method.';
+      'Scan the QR code from the macOS app or terminal — both the URL and API key are filled in automatically.';
 
   @override
-  String get guideConnectionMdns => 'Auto-discovery (mDNS)';
-
-  @override
-  String get guideConnectionMdnsDescription =>
-      'Automatically finds Bridge Servers on the same LAN.';
-
-  @override
-  String get guideConnectionManual => 'Manual Entry';
+  String get guideConnectionManual => 'Manual Entry / SSH';
 
   @override
   String get guideConnectionManualDescription =>
-      'Enter directly in the format ws://<IP address>:8765.';
+      'Enter ws://<host>:8765 and your API key manually, or configure SSH to start the Bridge remotely.';
 
   @override
   String get guideConnectionRecommended => 'Recommended';
@@ -1789,14 +1924,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'To use from outside your home, Tailscale (a VPN) enables secure remote connections.';
 
   @override
-  String get guideTailscaleStep1 => 'Install Tailscale on both Mac and iPhone';
+  String get guideTailscaleStep1 =>
+      'Install Tailscale on both your Mac / PC and phone';
 
   @override
   String get guideTailscaleStep2 => 'Log in with the same account';
 
   @override
   String get guideTailscaleStep3 =>
-      'Use Tailscale IP for Bridge URL\n(e.g. ws://100.x.x.x:8765)';
+      'Connect using the Tailscale IP (ws://100.x.x.x:8765) or its QR code';
 
   @override
   String get guideTailscaleWebsite => 'Tailscale Website';
@@ -1810,7 +1946,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guideLaunchdDescription =>
-      'If manually starting the Bridge Server is tedious, you can configure it to start automatically when your machine boots.';
+      'If starting the Bridge by hand each time is a chore, you can have it start when your Mac or PC starts.';
 
   @override
   String get guideLaunchdCommand => 'Setup Command';
@@ -1835,7 +1971,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guideReadyDescription =>
-      'Start the Bridge Server and\nscan the QR code to\nget started.';
+      'Start the Bridge on your Mac or PC, then scan the QR code to start your first session. Not at your computer yet? You can also try Demo Mode.';
 
   @override
   String get guideReadyStart => 'Let\'s Get Started';
@@ -1858,7 +1994,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sessionUnavailableDescription =>
-      'This session isn\'t available on this Bridge. Open Recent Sessions to find another session.';
+      'This session is not available on the connected Mac or PC. Open it from recent sessions.';
 
   @override
   String get openRecentSessions => 'Open Recent Sessions';
@@ -1891,21 +2027,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get viewMockChatScenarios => 'View mock chat scenarios';
 
   @override
-  String get updateTrack => 'Update Track';
-
-  @override
-  String get updateTrackDescription => 'Restart app after changing to apply';
-
-  @override
-  String get updateTrackStable => 'Stable';
-
-  @override
-  String get updateTrackStaging => 'Staging';
-
-  @override
-  String get updateDownloaded => 'Update downloaded. Restart app to apply.';
-
-  @override
   String get promptHistory => 'Prompt History';
 
   @override
@@ -1933,7 +2054,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get promptHistoryFilterThisProject => 'Open project';
 
   @override
-  String get promptHistoryFilterThisBridge => 'Connected Bridge';
+  String get promptHistoryFilterThisBridge => 'Connected Mac or PC';
 
   @override
   String get promptHistoryFilterFavorites => 'Favorites';
@@ -1952,20 +2073,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get promptHistorySyncTitle => 'Sync prompt history';
 
   @override
-  String get promptHistoryReplaceTitle =>
-      'Overwrite Bridge with old-format history';
-
-  @override
-  String get promptHistoryReplaceSubtitle =>
-      'Old-format history was managed by the app. The new format is managed by Bridge. This is usually unnecessary if you already migrated on your main device. Use it when a secondary device accidentally initialized Bridge history; it overwrites the connected Bridge history with this device\'s old-format history.';
-
-  @override
-  String get promptHistoryReplaceConfirmAction => 'Overwrite';
-
-  @override
-  String get promptHistoryReplaceDismissAction => 'Already migrated';
-
-  @override
   String get promptHistoryNotSyncedYet => 'Not synced yet';
 
   @override
@@ -1975,7 +2082,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String promptHistorySyncedBridges(int count) {
-    return 'Synced Bridges: $count';
+    return 'Synced Macs and PCs: $count';
   }
 
   @override
@@ -2060,6 +2167,104 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsTitle => 'Settings';
 
   @override
+  String get settingsCategoryConnection => 'Connection';
+
+  @override
+  String get settingsCategoryAppearance => 'Appearance';
+
+  @override
+  String get settingsCategoryInput => 'Chat';
+
+  @override
+  String get settingsCategoryAgents => 'Agents';
+
+  @override
+  String get settingsCategoryGit => 'Git & Diff';
+
+  @override
+  String get settingsCategoryNotifications => 'Notifications';
+
+  @override
+  String get settingsCategoryUsage => 'Usage';
+
+  @override
+  String get settingsCategoryUsageSummary => 'Claude and Codex plan limits';
+
+  @override
+  String get settingsCategorySupport => 'Support & Share';
+
+  @override
+  String get settingsCategorySupportSummary =>
+      'Supporter, reviews, and sharing';
+
+  @override
+  String get settingsCategoryAbout => 'About';
+
+  @override
+  String get settingsCategoryAboutSummary => 'Version, changelog, and licenses';
+
+  @override
+  String get settingsGroupDisplay => 'Display';
+
+  @override
+  String get settingsGroupCode => 'Code';
+
+  @override
+  String get settingsGroupSending => 'Sending messages';
+
+  @override
+  String get settingsGroupAttachments => 'Attachments';
+
+  @override
+  String get settingsGroupPerformance => 'Performance';
+
+  @override
+  String get settingsGroupSessions => 'Sessions';
+
+  @override
+  String get settingsGroupFilesAndApps => 'Files & apps';
+
+  @override
+  String get settingsGroupDiffView => 'Diff view';
+
+  @override
+  String get settingsEnabledAgents => 'Enabled agents';
+
+  @override
+  String get settingsBridgeMachine => 'Connected Mac or PC';
+
+  @override
+  String get settingsNotConnected => 'Not connected';
+
+  @override
+  String get settingsStatusOnline => 'Online';
+
+  @override
+  String get settingsStatusOffline => 'Offline';
+
+  @override
+  String get settingsStatusChecking => 'Checking';
+
+  @override
+  String get settingsStatusDisconnectedTitle => 'Not connected to a Mac or PC';
+
+  @override
+  String get settingsStatusDisconnectedBody =>
+      'Connect to a Mac or PC to see its status and usage here.';
+
+  @override
+  String get settingsSearchHint => 'Search settings';
+
+  @override
+  String get settingsSearchNoResults => 'No matching settings';
+
+  @override
+  String get settingsOn => 'On';
+
+  @override
+  String get settingsOff => 'Off';
+
+  @override
   String get sectionGeneral => 'GENERAL';
 
   @override
@@ -2080,6 +2285,34 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get textDensityDescription =>
       'Multiplies the system text size by this app scale. 100% keeps the OS setting unchanged.';
+
+  @override
+  String get multiPaneBreakpoint => 'Split view width';
+
+  @override
+  String multiPaneBreakpointDescription(int threePaneWidth) {
+    return 'When the window is at least this wide, the session list and conversation appear side by side. Below ${threePaneWidth}pt, an opened tool takes the list\'s place.';
+  }
+
+  @override
+  String multiPaneBreakpointCurrentSplit(int width) {
+    return 'Current width ${width}pt · Split view';
+  }
+
+  @override
+  String multiPaneBreakpointCurrentSingle(int width) {
+    return 'Current width ${width}pt · Single view';
+  }
+
+  @override
+  String multiPaneBreakpointMatchCurrent(int width) {
+    return 'Split at current width (${width}pt)';
+  }
+
+  @override
+  String multiPaneBreakpointReset(int width) {
+    return 'Reset to default (${width}pt)';
+  }
 
   @override
   String get codeFontSize => 'Code font size';
@@ -2161,6 +2394,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get themeDark => 'Dark';
 
   @override
+  String get logoStyleTitle => 'Logo';
+
+  @override
+  String get logoStyleDescription =>
+      'How the logo in the list headers is drawn.';
+
+  @override
+  String get logoStyleStandard => 'Standard';
+
+  @override
+  String get logoStyleThemeColor => 'Theme colors';
+
+  @override
+  String get logoStyleMono => 'Single color';
+
+  @override
   String get appIconTitle => 'App Icon';
 
   @override
@@ -2185,24 +2434,19 @@ class AppLocalizationsEn extends AppLocalizations {
       'Pick the icon shown on your home screen.';
 
   @override
-  String get appIconOptionDefaultTitle => 'Dark';
+  String get appIconOptionDefaultTitle => 'Dark · Glow';
 
   @override
-  String get appIconOptionDefaultSubtitle => 'The standard CC Pocket icon.';
+  String get appIconOptionLightThemeTitle => 'Light · Theme colors';
 
   @override
-  String get appIconOptionLightOutlineTitle => 'Light';
+  String get appIconOptionDarkThemeTitle => 'Dark · Theme colors';
 
   @override
-  String get appIconOptionLightOutlineSubtitle =>
-      'A brighter variation with a lighter outline.';
+  String get appIconOptionLightMonoTitle => 'Light · Single color';
 
   @override
-  String get appIconOptionCopperEmeraldTitle => 'Metallic';
-
-  @override
-  String get appIconOptionCopperEmeraldSubtitle =>
-      'A special edition with a glossy finish.';
+  String get appIconOptionDarkMonoTitle => 'Dark · Single color';
 
   @override
   String get language => 'Language';
@@ -2218,7 +2462,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pushNotificationsSubtitle =>
-      'Receive session notifications via Bridge';
+      'Get notifications for the sessions on your Mac or PC';
 
   @override
   String get pushNotificationsUnavailable => 'Available after Firebase setup';
@@ -2260,20 +2504,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fcmTokenFailed => 'Failed to get FCM token';
 
   @override
-  String get fcmRegistrationFailed =>
-      'Failed to register notifications with Bridge';
+  String get fcmRegistrationFailed => 'Failed to register for notifications';
 
   @override
   String get fcmEnabled => 'Notifications enabled';
 
   @override
-  String get fcmEnabledPending => 'Will register after Bridge reconnects';
+  String get fcmEnabledPending =>
+      'Notifications will be registered after reconnecting';
 
   @override
   String get fcmDisabled => 'Notifications disabled';
 
   @override
-  String get fcmDisabledPending => 'Will unregister after Bridge reconnects';
+  String get fcmDisabledPending =>
+      'Notifications will be unregistered after reconnecting';
 
   @override
   String get pushPrivacyMode => 'Privacy mode';
@@ -2295,7 +2540,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageAttached => 'Image attached';
 
   @override
-  String get usageConnectToView => 'Connect to Bridge to view usage';
+  String get usageConnectToView => 'Connect to a Mac or PC to view usage';
 
   @override
   String get usageFetchFailed => 'Failed to fetch';
@@ -2310,7 +2555,40 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsUsageSectionTitle => 'Usage';
 
   @override
-  String get settingsUsageNoCodexData => 'No Codex usage data found.';
+  String get settingsUsageNoData => 'No usage data found.';
+
+  @override
+  String get settingsUsageAllHidden => 'All usage items are hidden.';
+
+  @override
+  String get usageVisibilityTitle => 'Visible usage items';
+
+  @override
+  String get usageVisibilityDescription =>
+      'Choose which tools and quota groups appear in the session list and settings.';
+
+  @override
+  String get usageVisibilityButtonTooltip => 'Configure visible usage';
+
+  @override
+  String get usageSummaryItemsTitle => 'Session list usage items';
+
+  @override
+  String get usageSummaryItemsDescription =>
+      'Choose which limits appear in the session list header. Tools follow the order of the new session sheet.';
+
+  @override
+  String get usageSummaryPreviewLabel => 'Preview';
+
+  @override
+  String get usageSummaryItemsReset => 'Reset';
+
+  @override
+  String get usageSummarySmartTitle => 'Smart display';
+
+  @override
+  String get usageSummarySmartDescription =>
+      'Shows only 1w for a tool whose weekly limit is used up.';
 
   @override
   String get usageDisplayModeRemaining => 'Remaining';
@@ -2359,35 +2637,60 @@ class AppLocalizationsEn extends AppLocalizations {
   String get usagePaceAtLimit => 'Limit reached';
 
   @override
-  String get settingsClaudeUsageDescription =>
-      'Open Claude\'s official billing pages in your browser.';
+  String usageCompactResetIn(String duration) {
+    return 'Resets in $duration';
+  }
 
   @override
-  String get settingsClaudeApiBilling => 'API Key billing';
-
-  @override
-  String get settingsClaudeSubscriptionUsage => 'Subscription usage';
+  String usageCompactRunsOutIn(String duration) {
+    return 'limit in $duration';
+  }
 
   @override
   String get settingsNewSessionTabs => 'New Session Tabs';
 
   @override
   String get settingsNewSessionTabsDescription =>
-      'Choose which AI tools appear for new sessions and change their order.';
+      'Change the order of the AI tools offered for new sessions.';
 
   @override
-  String get showHiddenDirectories => 'Show Hidden Directories';
+  String get showHiddenDirectories => 'Show Hidden Folders';
 
   @override
   String get showHiddenDirectoriesSubtitle =>
-      'Include folders beginning with . in the new session directory browser.';
+      'Include folders beginning with . when choosing a folder for a new session.';
 
   @override
-  String get showBridgeNameInSessionList => 'Show Bridge name';
+  String get bridgeStatusLocal => 'Connected on this device';
+
+  @override
+  String get bridgeStatusLan => 'Connected over LAN';
+
+  @override
+  String get bridgeStatusTailscale => 'Connected over Tailscale';
+
+  @override
+  String get bridgeStatusSsh => 'Connected over SSH';
+
+  @override
+  String get bridgeStatusConnected => 'Connected';
+
+  @override
+  String get bridgeStatusReconnecting => 'Reconnecting…';
+
+  @override
+  String get showBridgeNameInSessionList => 'Show the Mac or PC name';
 
   @override
   String get showBridgeNameInSessionListSubtitle =>
-      'Show the connected Bridge name in the session list when multiple Bridges are registered.';
+      'Show the name of the connected Mac or PC in the session list header.';
+
+  @override
+  String get prioritizePinnedRunningSessions => 'Pinned running sessions first';
+
+  @override
+  String get prioritizePinnedRunningSessionsSubtitle =>
+      'Move pinned sessions and sessions of pinned projects to the top of the running sessions list. When off, pinning does not change their order.';
 
   @override
   String get autoRenameCodexSessions => 'Auto Rename (Codex)';
@@ -2402,13 +2705,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get showExtendedCodexEffortsSubtitle =>
       'Show Max and Ultra on the slider when supported by the selected Codex model';
-
-  @override
-  String get autoRenameClaudeSessions => 'Auto Rename (Claude)';
-
-  @override
-  String get autoRenameClaudeSessionsSubtitle =>
-      'Name Claude sessions automatically after the first agent response. Uses an additional Claude request when API key billing is active.';
 
   @override
   String get newSessionTabCodex => 'Codex';
@@ -2449,6 +2745,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codexWriterConflictGuidance =>
       'Close Codex Desktop or the Codex App, then try again.';
+
+  @override
+  String resumePathNotAllowed(String path) {
+    return '\"$path\" is outside the folders this Bridge allows. Add it to BRIDGE_ALLOWED_DIRS (comma-separated) and restart the Bridge.';
+  }
 
   @override
   String get clipboardNotAvailable => 'Cannot access clipboard';
@@ -2582,10 +2883,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tooltipDollarMention => 'Insert skill or app';
 
   @override
+  String get tooltipSkill => 'Insert skill';
+
+  @override
   String get tooltipPermissionMode => 'Permission mode';
 
   @override
   String get tooltipAttachImage => 'Attach image';
+
+  @override
+  String get promptHistorySearchHint => 'Search history';
+
+  @override
+  String get promptHistoryNoSearchResults => 'No matching prompts';
+
+  @override
+  String get promptHistoryKeyboardHint =>
+      '↑↓ to select · Enter to insert · Esc to close';
+
+  @override
+  String get promptHistoryUndo => 'Undo';
+
+  @override
+  String get promptHistoryDeleted => 'Prompt deleted';
+
+  @override
+  String get promptHistoryClearFilters => 'Clear filters';
+
+  @override
+  String get promptHistoryClearSearch => 'Clear search';
+
+  @override
+  String get optionPaletteKeyboardHint =>
+      'Number key to pick · ↑↓ to select · Enter to confirm · Esc to close';
+
+  @override
+  String get shortcutRecallPrompt => 'Recall earlier prompts (empty input)';
 
   @override
   String get tooltipPromptHistory => 'Open prompt history';
@@ -2595,6 +2928,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tooltipStopRecording => 'Stop recording';
+
+  @override
+  String get voiceInputUnavailable =>
+      'Voice input is unavailable. Allow microphone and speech recognition access in Settings.';
 
   @override
   String get tooltipSendMessage => 'Send message';
@@ -2616,7 +2953,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get authErrorBody =>
-      'Claude needs to sign in again on the Bridge machine.';
+      'Claude needs to sign in again on your Mac or PC.';
 
   @override
   String get authErrorPrimaryCommandLabel => 'Step 1';
@@ -2633,11 +2970,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get claudeOAuthOptInBody =>
-      'Anthropic permits users to sign in to unmodified Claude Code on hosted platforms, but its Agent SDK guide still directs third-party products to API keys. CC Pocket therefore keeps subscription authentication off by default.';
+      'Anthropic permits users to sign in to unmodified Claude Code on hosted platforms, but its Agent SDK guide still directs third-party products to API keys. Sozoro therefore keeps subscription authentication off by default.';
 
   @override
   String get claudeOAuthOptInHint =>
-      'Review the details, set the option on the Bridge machine, and restart it. To avoid policy uncertainty, use an API key instead:';
+      'Review the details, then set it on the connected Mac or PC and restart. To avoid the uncertainty, you can use an API key:';
 
   @override
   String get authHelpTitle => 'Auth Troubleshooting';
@@ -2686,7 +3023,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get terminalSshUser => 'SSH User';
 
   @override
-  String get terminalSshUserHint => 'Defaults to machine SSH user';
+  String get terminalSshUserHint =>
+      'Uses the SSH user of the Mac or PC when empty';
 
   @override
   String get openInTerminal => 'Open in Terminal';
@@ -2702,11 +3040,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'This feature is in preview. Presets may not work with all apps or configurations. Contributions for new presets are welcome on GitHub!';
 
   @override
-  String get sectionSpread => 'ENJOYING CC POCKET?';
+  String get sectionSpread => 'ENJOYING SOZORO?';
 
   @override
   String get spreadAppealMessage =>
-      'CC Pocket still has a small user base, and continued development is hard without more users. If you like it, a quick store rating or sharing it with someone would really help.';
+      'Sozoro still has a small user base, and continued development is hard without more users. If you like it, a quick store rating or sharing it with someone would really help.';
 
   @override
   String get shareApp => 'Share with Friends';
@@ -2716,7 +3054,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String shareText(String url) {
-    return 'CC Pocket: Claude & Codex\nControl your coding agent from your phone 📱\n#ccpocket\n$url';
+    return 'Sozoro: Claude & Codex\nControl your coding agent from your phone 📱\n#Sozoro\n$url';
   }
 
   @override
@@ -2747,11 +3085,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get supporterLunchTitle => 'Buy Me Lunch';
 
   @override
-  String get supporterStatusActive => 'Thanks for backing CC Pocket.';
+  String get supporterStatusActive => 'Thanks for backing Sozoro.';
 
   @override
   String get supporterStatusInactive =>
-      'CC Pocket stays fully free. You can support ongoing development here.';
+      'Sozoro stays fully free. You can support ongoing development here.';
 
   @override
   String get supporterStatusLoading => 'Checking supporter status...';
@@ -2761,20 +3099,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supportEntryInactiveSubtitle =>
-      'If CC Pocket has been useful, I\'d appreciate your support for ongoing development.';
+      'If Sozoro has been useful, I\'d appreciate your support for ongoing development.';
 
   @override
   String get supportEntryOneTimeTitle => 'Thanks for your support';
 
   @override
-  String get supportEntryOneTimeSubtitle => 'Thanks for supporting CC Pocket.';
+  String get supportEntryOneTimeSubtitle => 'Thanks for supporting Sozoro.';
 
   @override
   String get supportEntryActiveTitle => 'Supporting';
 
   @override
   String supportEntryActiveSubtitle(String date) {
-    return 'Thank you. You’ve been supporting CC Pocket since $date.';
+    return 'Thank you. You’ve been supporting Sozoro since $date.';
   }
 
   @override
@@ -2886,7 +3224,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supporterImpactBody =>
-      'If you like CC Pocket, I\'d really appreciate your support for ongoing development. The app will continue as free OSS.';
+      'If you like Sozoro, I\'d really appreciate your support for ongoing development. The app will continue as free OSS.';
 
   @override
   String get supporterImpactAiTitle => 'Development and operating costs';
@@ -2947,13 +3285,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supporterLearnMoreBody =>
-      'Read why CC Pocket stays free, how restore works, and what Supporter includes.';
+      'Read why Sozoro stays free, how restore works, and what Supporter includes.';
 
   @override
   String get supporterOpenLinkFailed => 'Could not open the info page.';
 
   @override
-  String get supporterPurchaseSuccess => 'Thanks for supporting CC Pocket!';
+  String get supporterPurchaseSuccess => 'Thanks for supporting Sozoro!';
 
   @override
   String get supporterPurchaseCancelled => 'Purchase cancelled.';
@@ -2993,11 +3331,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get googleSearchSelectionAction => 'Search with Google';
 
   @override
-  String get approvalQuestionNotificationTitle => 'Question - ccpocket';
+  String get copyAsMarkdownSelectionAction => 'Copy as Markdown';
 
   @override
-  String get approvalRequiredNotificationTitle =>
-      'Approval Required - ccpocket';
+  String get approvalQuestionNotificationTitle => 'Question - Sozoro';
+
+  @override
+  String get approvalRequiredNotificationTitle => 'Approval Required - Sozoro';
 
   @override
   String get exitPlanModeNotificationBody =>
@@ -3152,6 +3492,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Allow adding photos in Settings to save images and videos.';
 
   @override
+  String get saveToFile => 'Save to file';
+
+  @override
+  String get savedToFile => 'Saved';
+
+  @override
+  String get saveToFileFailed => 'Could not save the file.';
+
+  @override
   String get browserTitle => 'Files';
 
   @override
@@ -3231,6 +3580,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not show the file in Finder. Check the file and Bridge connection.';
 
   @override
+  String get finderRevealNotAllowed =>
+      'This location is outside the folders the Bridge allows. Add it to \"Folders allowed for viewing only\" in the Bridge settings to show it.';
+
+  @override
   String get performanceModeBridgeUpdate =>
       'Update Bridge to reduce network traffic. This Bridge only supports hiding details on screen.';
 
@@ -3279,7 +3632,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get demoTry => 'Try without connecting';
 
   @override
-  String get demoTitle => 'Try CC Pocket';
+  String get demoTitle => 'Try Sozoro';
 
   @override
   String get demoExit => 'Exit demo';
@@ -3338,10 +3691,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get demoFinish =>
-      'Connect your own Bridge to work with real projects and AI agents.';
+      'Connect to your own Mac or PC to work on real projects with AI agents.';
 
   @override
-  String get demoConnect => 'Set up my Bridge';
+  String get demoConnect => 'Set up my Mac or PC';
 
   @override
   String liteModeDurationSeconds(int seconds) {
@@ -3361,6 +3714,2210 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String liteModeDurationDays(int days, int hours) {
     return '${days}d ${hours}h';
+  }
+
+  @override
+  String get mediaFeedbackComments => 'Media instructions';
+
+  @override
+  String get mediaFeedbackAtTime => 'Comment here';
+
+  @override
+  String get mediaFeedbackWhole => 'Overall';
+
+  @override
+  String get mediaFeedbackVideoHint => 'Instructions for this video…';
+
+  @override
+  String get mediaFeedbackImageHint => 'Instructions for this image…';
+
+  @override
+  String get mediaFeedbackDone => 'Done';
+
+  @override
+  String get mediaFeedbackSendHint =>
+      'Saved automatically · Added when you send the chat';
+
+  @override
+  String get mediaFeedbackSendError =>
+      'Could not attach media. Check your connection and image count (maximum 5). Your instructions are still saved.';
+
+  @override
+  String get mediaFeedbackSourceChanged =>
+      'This media has changed since you commented. Check the content and timestamps.';
+
+  @override
+  String get mediaFeedbackConfirmSource => 'Use updated media';
+
+  @override
+  String diffCommentHint(String line) {
+    return 'Comment on $line…';
+  }
+
+  @override
+  String get diffCommentOutdated => 'Outdated — the commented lines changed';
+
+  @override
+  String get newProject => 'Create a new project';
+
+  @override
+  String get existingProject => 'Start in an existing project';
+
+  @override
+  String get multiProjectStart => 'Start in a multi-project';
+
+  @override
+  String get multiProjectHint =>
+      'Work with multiple projects, such as an app and its API, in one AI session. Folders and Git repositories remain separate.';
+
+  @override
+  String get newProjectName => 'Folder name';
+
+  @override
+  String get newProjectParent => 'Parent folder';
+
+  @override
+  String get newProjectDescription =>
+      'What would you like to build? (optional)';
+
+  @override
+  String get newProjectGit => 'Track changes with Git';
+
+  @override
+  String get newProjectSettingsSource => 'Copy AI settings from';
+
+  @override
+  String get newProjectNoSource => 'None';
+
+  @override
+  String get newProjectSettingsHint =>
+      'Copies instructions, shared AI settings and skills as drafts. Excludes credentials, local-only settings and history. The first message asks the AI to adapt them to this project.';
+
+  @override
+  String get newProjectCreate => 'Create project';
+
+  @override
+  String get projectSetupWorking => 'Preparing…';
+
+  @override
+  String get projectSetupCreated => 'Created';
+
+  @override
+  String get projectSetupUpdateHint =>
+      'No response. Check the Bridge connection and version; older Bridges need an update. If the folder was created, open it as an existing project.';
+
+  @override
+  String get projectSetupAdaptPrompt =>
+      'First inspect the AI configuration drafts in .ccpocket-bootstrap and adapt them to this new project. Remove source-specific paths, architecture and release instructions; place useful development rules and skills in their appropriate locations. Do not modify the source project. Explain executable settings such as hooks, external commands and MCP servers and obtain confirmation before enabling them. Explain the adaptations, then proceed with the requested project.';
+
+  @override
+  String get trustProject => 'Trust this project in Codex';
+
+  @override
+  String get trustProjectHint =>
+      'Allows Codex to load this folder’s configuration, hooks and rules. This is separate from command execution permissions.';
+
+  @override
+  String get initializeGit => 'Initialize Git';
+
+  @override
+  String get projectSetupDone => 'Settings saved';
+
+  @override
+  String get gitNoCommits => 'No commits yet';
+
+  @override
+  String get gitHistoryTitle => 'History';
+
+  @override
+  String get gitHistoryTooltip => 'Commit history';
+
+  @override
+  String get gitHistoryErrorTitle => 'Couldn\'t load history';
+
+  @override
+  String get gitHistoryErrorUnsupportedBody =>
+      'This Bridge does not support commit history yet. Update Bridge to the latest version, then try again.';
+
+  @override
+  String get gitHistoryErrorTooLargeBody =>
+      'This commit is too large to display.';
+
+  @override
+  String get gitHistoryCopyHash => 'Copy hash';
+
+  @override
+  String get sessionProject => 'Project';
+
+  @override
+  String get createProjectShort => 'Create';
+
+  @override
+  String get multiProjectShort => 'Multi';
+
+  @override
+  String get changeProjectLocation => 'Change';
+
+  @override
+  String get chooseExistingFolder => 'Choose an existing folder';
+
+  @override
+  String get defaultInputDelivery => 'Messages during a turn';
+
+  @override
+  String get defaultInputDeliverySubtitle =>
+      'Default for the send button. Long-press send to use the other option.';
+
+  @override
+  String get skillTriggerStyle => 'Skill trigger';
+
+  @override
+  String get skillTriggerStyleSubtitle =>
+      'Both / and \$ open skill suggestions. Sent messages are converted to / for Claude and \$ for Codex.';
+
+  @override
+  String get skillTriggerStyleBoth => 'Both';
+
+  @override
+  String get skillTriggerStyleSlash => 'Always /';
+
+  @override
+  String get skillTriggerStyleDollar => 'Always \$';
+
+  @override
+  String get inputDeliverySteer => 'Steer';
+
+  @override
+  String get inputDeliveryQueue => 'Queue';
+
+  @override
+  String get inputDeliverySteerDescription =>
+      'Add to the current turn without stopping it';
+
+  @override
+  String get inputDeliveryQueueDescription =>
+      'Send after the current turn finishes';
+
+  @override
+  String get sendAsSteer => 'Steer into current turn';
+
+  @override
+  String get sendAsQueue => 'Queue for next turn';
+
+  @override
+  String get backgroundTasksRunning => 'Running in background';
+
+  @override
+  String backgroundTasksMore(int count) {
+    return '+$count more';
+  }
+
+  @override
+  String sessionCardBackgroundTasks(int count) {
+    return 'Background $count';
+  }
+
+  @override
+  String sessionCardTerminals(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count terminals running',
+      one: 'Terminal running',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get liteModeBackground => 'Background running';
+
+  @override
+  String sessionCardBackgroundAgents(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count agents',
+      one: '1 agent',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get backgroundTasksStop => 'Stop background tasks';
+
+  @override
+  String get recentFilterPinnedOnly => 'Pinned';
+
+  @override
+  String recentFilterProjectsSummary(String name, int count) {
+    return '$name +$count';
+  }
+
+  @override
+  String get recentFilterPeriod => 'Period';
+
+  @override
+  String get recentDateToday => 'Today';
+
+  @override
+  String get recentDateYesterday => 'Yesterday';
+
+  @override
+  String get recentDateDayBeforeYesterday => '2 days ago';
+
+  @override
+  String get recentDateLast7Days => 'Last 7 days';
+
+  @override
+  String get recentDateLast30Days => 'Last 30 days';
+
+  @override
+  String get recentDateCustom => 'Custom range…';
+
+  @override
+  String get recentDateAnyTime => 'Any time';
+
+  @override
+  String get recentFilterClear => 'Clear';
+
+  @override
+  String get recentAdvancedSearch => 'Advanced search';
+
+  @override
+  String recentAdvancedConditions(int count) {
+    return 'Advanced $count';
+  }
+
+  @override
+  String get recentDisplaySettings => 'Display settings';
+
+  @override
+  String get recentLayout => 'Layout';
+
+  @override
+  String get recentLayoutList => 'List';
+
+  @override
+  String get recentLayoutGrouped => 'By project';
+
+  @override
+  String get recentCardText => 'Card text';
+
+  @override
+  String get recentPinnedSection => 'Pinned';
+
+  @override
+  String get recentFavoriteProjects => 'Favorites';
+
+  @override
+  String get recentOtherProjects => 'Other projects';
+
+  @override
+  String get recentSelectFavorites => 'Select all favorites';
+
+  @override
+  String get recentNoFavoriteProjects => 'Tap ☆ to add a favorite';
+
+  @override
+  String get recentProjectPickerTitle => 'Filter by project';
+
+  @override
+  String get recentApply => 'Apply';
+
+  @override
+  String get recentReset => 'Reset';
+
+  @override
+  String get recentKeywords => 'Keywords';
+
+  @override
+  String get recentKeywordsHint => 'Name, prompts, summary, project, branch';
+
+  @override
+  String get recentSearchContent => 'Search conversation text';
+
+  @override
+  String get recentSearchContentHint =>
+      'Slower. Searches user and assistant messages';
+
+  @override
+  String get recentDateField => 'Compare by';
+
+  @override
+  String get recentDateFieldModified => 'Last updated';
+
+  @override
+  String get recentDateFieldCreated => 'Created';
+
+  @override
+  String get recentNamedOnly => 'Named only';
+
+  @override
+  String get recentPinnedOnly => 'Pinned only';
+
+  @override
+  String get recentAiTool => 'AI tool';
+
+  @override
+  String get recentRequiresBridgeUpdate => 'Update Bridge to use this';
+
+  @override
+  String recentMatchedIn(String field) {
+    return 'Matched: $field';
+  }
+
+  @override
+  String get recentMatchName => 'Name';
+
+  @override
+  String get recentMatchFirstPrompt => 'First prompt';
+
+  @override
+  String get recentMatchLastPrompt => 'Last prompt';
+
+  @override
+  String get recentMatchSummary => 'Summary';
+
+  @override
+  String get recentMatchProject => 'Project';
+
+  @override
+  String get recentMatchBranch => 'Branch';
+
+  @override
+  String get recentMatchContent => 'Conversation';
+
+  @override
+  String get recentFavoriteTooltip => 'Favorite';
+
+  @override
+  String get contextCompactionTitle => 'Context compacted';
+
+  @override
+  String get contextCompactionManual => 'Manual';
+
+  @override
+  String get contextCompactionAuto => 'Auto';
+
+  @override
+  String contextCompactionTokens(String before, String after) {
+    return '$before → $after tokens';
+  }
+
+  @override
+  String get contextCompactionShowSummary => 'Show summary';
+
+  @override
+  String get contextCompactionHideSummary => 'Hide summary';
+
+  @override
+  String get contextCompactionOpenTranscript => 'View earlier messages';
+
+  @override
+  String get contextCompactionInProgress => 'Compacting context…';
+
+  @override
+  String get olderHistoryTitle => 'Older messages are hidden';
+
+  @override
+  String get transcriptTitle => 'Earlier messages';
+
+  @override
+  String get transcriptLoadOlder => 'Load older messages';
+
+  @override
+  String get transcriptEmpty => 'No messages to show';
+
+  @override
+  String get transcriptLoadFailed => 'Couldn\'t load messages';
+
+  @override
+  String get transcriptBridgeUpdate =>
+      'Update Bridge to view earlier messages.';
+
+  @override
+  String get githubIssuesAndPrs => 'Issues / PRs';
+
+  @override
+  String get githubTabIssues => 'Issues';
+
+  @override
+  String get githubTabPrs => 'PRs';
+
+  @override
+  String get githubDraft => 'Draft';
+
+  @override
+  String get githubFilterHideDrafts => 'Hide drafts';
+
+  @override
+  String get githubFilterDependabotOnly => 'Dependabot only';
+
+  @override
+  String get githubFilterLabel => 'Label';
+
+  @override
+  String get githubFilterAllLabels => 'All labels';
+
+  @override
+  String get githubEmptyPrs => 'No open pull requests';
+
+  @override
+  String get githubEmptyIssues => 'No open issues';
+
+  @override
+  String get githubEmptyFiltered => 'No items match the filters';
+
+  @override
+  String get githubOpenOnGitHub => 'Open on GitHub';
+
+  @override
+  String get githubRecentComments => 'Recent comments';
+
+  @override
+  String get githubNoComments => 'No comments yet';
+
+  @override
+  String get githubNoDescription => 'No description';
+
+  @override
+  String get githubSelectAll => 'Select all';
+
+  @override
+  String get githubStartFromIssueOrPr => 'Start from an Issue / PR';
+
+  @override
+  String get githubSelect => 'Select';
+
+  @override
+  String get githubDeselect => 'Deselect';
+
+  @override
+  String get githubClearSelection => 'Clear selection';
+
+  @override
+  String get githubSelectAllSkipsDrafts =>
+      'Drafts are skipped. Tap one to include it.';
+
+  @override
+  String githubSelectedCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String get githubErrorGhMissingTitle => 'GitHub CLI not found';
+
+  @override
+  String get githubErrorGhMissingBody =>
+      'Install the GitHub CLI (gh) on the connected Mac or PC, then try again.';
+
+  @override
+  String get githubErrorUnauthenticatedTitle => 'GitHub CLI is not signed in';
+
+  @override
+  String get githubErrorUnauthenticatedBody =>
+      'Run this command on the connected Mac or PC, then try again.';
+
+  @override
+  String get githubErrorNotGithubTitle => 'Not a GitHub repository';
+
+  @override
+  String get githubErrorNotGithubBody =>
+      'The origin remote of this project does not point to GitHub.';
+
+  @override
+  String get githubErrorFailedTitle => 'Couldn\'t load from GitHub';
+
+  @override
+  String get githubErrorTimeoutBody =>
+      'No response from your Mac or PC. Check the connection and try again.';
+
+  @override
+  String get githubErrorUnsupportedTitle => 'Bridge update required';
+
+  @override
+  String get githubErrorUnsupportedBody =>
+      'This Bridge does not support Issues / PRs yet. Update Bridge to the latest version, then try again.';
+
+  @override
+  String get githubChecksSuccess => 'CI passed';
+
+  @override
+  String get githubChecksFailure => 'CI failed';
+
+  @override
+  String get githubChecksPending => 'CI running';
+
+  @override
+  String get githubScreenTitle => 'GitHub';
+
+  @override
+  String get githubTabActions => 'Actions';
+
+  @override
+  String get githubOpen => 'Open';
+
+  @override
+  String get githubAuthorBadge => 'Author';
+
+  @override
+  String githubCommentsCount(int count) {
+    return '$count comments';
+  }
+
+  @override
+  String githubLatestCommentsShown(int shown, int total) {
+    return 'Showing latest $shown of $total comments';
+  }
+
+  @override
+  String githubFilesChanged(int count) {
+    return '$count files';
+  }
+
+  @override
+  String get githubFilterWorkflow => 'Workflow';
+
+  @override
+  String get githubFilterAllWorkflows => 'All workflows';
+
+  @override
+  String get githubEmptyRuns => 'No workflow runs yet';
+
+  @override
+  String get githubAutoRefreshing => 'Auto-refreshing';
+
+  @override
+  String get githubRunJobs => 'Jobs';
+
+  @override
+  String get githubNoJobs => 'No jobs recorded yet';
+
+  @override
+  String get githubRunStatusQueued => 'Queued';
+
+  @override
+  String get githubRunStatusInProgress => 'In progress';
+
+  @override
+  String get githubRunStatusSuccess => 'Success';
+
+  @override
+  String get githubRunStatusFailure => 'Failed';
+
+  @override
+  String get githubRunStatusCancelled => 'Cancelled';
+
+  @override
+  String get githubRunStatusSkipped => 'Skipped';
+
+  @override
+  String get settingsEnabledModels => 'Visible models';
+
+  @override
+  String get settingsEnabledModelsDescription =>
+      'Choose which models appear in model pickers. Selecting all shows every available model.';
+
+  @override
+  String get settingsEnabledModelsAll => 'All models';
+
+  @override
+  String get settingsEnabledModelsSelectAll => 'Select all';
+
+  @override
+  String get settingsEnabledModelsClearAll => 'Clear all';
+
+  @override
+  String get settingsEnabledModelsAtLeastOne => 'Select at least one model';
+
+  @override
+  String get settingsEnabledModelsLoading => 'Loading models…';
+
+  @override
+  String get settingsEnabledModelsUnavailable =>
+      'Connect to a Mac or PC to load the available models';
+
+  @override
+  String get settingsModelPickerStyle => 'Model picker style';
+
+  @override
+  String get settingsModelPickerStyleSubtitle =>
+      'How the model list opens when tapping the model name. Menu opens in place without another bottom sheet.';
+
+  @override
+  String get modelPickerStyleBottomSheet => 'Sheet';
+
+  @override
+  String get modelPickerStylePopupMenu => 'Menu';
+
+  @override
+  String handoffTo(String agent) {
+    return 'Hand off to $agent';
+  }
+
+  @override
+  String handoffConfirmBody(String source, String agent) {
+    return '$source writes a handoff note, then this session stops and $agent continues in the same directory. A running turn is interrupted.';
+  }
+
+  @override
+  String handoffInstructionLabel(String agent) {
+    return 'Instruction for $agent (optional)';
+  }
+
+  @override
+  String get handoffInstructionHint => 'Leave empty to continue the task';
+
+  @override
+  String get handoffConfirmAction => 'Hand off';
+
+  @override
+  String handoffStarted(String agent) {
+    return 'Handing off to $agent';
+  }
+
+  @override
+  String handoffCardFrom(String source) {
+    return 'Handed off from $source';
+  }
+
+  @override
+  String handoffCardNoteRequest(String agent) {
+    return 'Handoff note requested for $agent';
+  }
+
+  @override
+  String sessionMessageFrom(String name) {
+    return 'Message from $name';
+  }
+
+  @override
+  String sessionMessageNoticeFrom(String name) {
+    return 'Notice from $name';
+  }
+
+  @override
+  String sessionMessageReplyFrom(String name) {
+    return 'Reply from $name';
+  }
+
+  @override
+  String sessionMessageFailureFrom(String name) {
+    return 'No reply from $name';
+  }
+
+  @override
+  String get sessionMessageOpenSender => 'Open the sending session';
+
+  @override
+  String get sessionMessageSenderGone => 'The sending session has ended';
+
+  @override
+  String sessionSendTo(String name) {
+    return 'Sent to $name';
+  }
+
+  @override
+  String get sessionSendNoReply => 'No reply needed';
+
+  @override
+  String get sessionListChecked => 'Checked the other sessions';
+
+  @override
+  String get sessionReplyPostponed => 'Postponed the reply';
+
+  @override
+  String sessionReadChecked(String name) {
+    return 'Read the latest messages of $name';
+  }
+
+  @override
+  String sessionInboxWaiting(int count) {
+    return 'Messages from other sessions are waiting ($count)';
+  }
+
+  @override
+  String get sessionInboxHeldByLimit =>
+      'The limit of turns other sessions may start is reached. They are delivered once you write in this session';
+
+  @override
+  String get sessionInboxWaitingForIdle =>
+      'They are delivered when this session is free';
+
+  @override
+  String get sessionInboxOpen => 'Show the waiting messages';
+
+  @override
+  String get sessionInboxSheetTitle => 'Waiting messages';
+
+  @override
+  String get sessionInboxDiscard => 'Discard';
+
+  @override
+  String get sessionInboxDiscardAll => 'Discard all';
+
+  @override
+  String sessionInboxBadge(int count) {
+    return 'Inbox $count';
+  }
+
+  @override
+  String get localBridgeTitle => 'Bridge on this Mac';
+
+  @override
+  String get localBridgeSettingsSubtitle => 'Status, pairing and settings';
+
+  @override
+  String get localBridgeStatusRunning => 'Running';
+
+  @override
+  String localBridgeStatusDetail(String version, int port) {
+    return 'v$version · port $port';
+  }
+
+  @override
+  String localBridgeStatusCounts(int sessions, int clients) {
+    return '$sessions sessions · $clients connected devices';
+  }
+
+  @override
+  String get localBridgeNotRunningTitle => 'The Bridge is not running';
+
+  @override
+  String localBridgeNotRunningBody(int port) {
+    return 'Nothing answers on port $port. Run this command in a terminal to start it.';
+  }
+
+  @override
+  String get localBridgeSecretUnavailableTitle =>
+      'This Bridge cannot be managed';
+
+  @override
+  String get localBridgeSecretUnavailableBody =>
+      'A Bridge is running, but its pairing information cannot be read. It may run as another user or be out of date.';
+
+  @override
+  String get localBridgeUpdateRequiredTitle => 'The Bridge needs an update';
+
+  @override
+  String get localBridgeUpdateRequiredBody =>
+      'This Bridge does not support management from the app yet. Update it to the latest version and restart it.';
+
+  @override
+  String get localBridgeErrorTitle =>
+      'Could not read the Bridge\'s information';
+
+  @override
+  String get localBridgeRestartRequired => 'Some changes apply after a restart';
+
+  @override
+  String get localBridgeRestartNow => 'Restart to apply';
+
+  @override
+  String get localBridgeRestarting => 'Restarting…';
+
+  @override
+  String get localBridgeRestartToUpdate => 'Restart to update';
+
+  @override
+  String get localBridgeRestartingToUpdate => 'Restarting to update…';
+
+  @override
+  String get localBridgeRestartConfirmTitle => 'Restart the Bridge?';
+
+  @override
+  String get localBridgeRestartToUpdateConfirmTitle =>
+      'Restart the Bridge to update?';
+
+  @override
+  String localBridgeRestartToUpdateConfirmVersion(
+    String current,
+    String target,
+  ) {
+    return 'Updates from v$current to v$target.';
+  }
+
+  @override
+  String localBridgeUpdateRestartBanner(String version) {
+    return 'v$version is available. Restart to update to the latest version.';
+  }
+
+  @override
+  String localBridgeUpdateManualRestartBanner(String version) {
+    return 'v$version is available. Restart it manually to update.';
+  }
+
+  @override
+  String get localBridgeRestartConfirmBody =>
+      'Connected devices reconnect automatically.';
+
+  @override
+  String localBridgeRestartConfirmSessions(int count) {
+    return '$count running sessions will be interrupted.';
+  }
+
+  @override
+  String get localBridgeNotSupervised =>
+      'This Bridge was started manually, so the app cannot restart it. Restart it in the terminal that runs it.';
+
+  @override
+  String get localBridgeRestartFailed => 'The Bridge did not come back';
+
+  @override
+  String get localBridgeActionFailed => 'The action failed';
+
+  @override
+  String get localBridgeInvalidSettings => 'Some settings could not be saved';
+
+  @override
+  String get localBridgeChangePort => 'Manage a Bridge on another port';
+
+  @override
+  String get localBridgePairingTitle => 'Connect your phone';
+
+  @override
+  String get localBridgePairingBody =>
+      'Scan the QR code with Sozoro on your phone to connect.';
+
+  @override
+  String get localBridgePairingSensitive =>
+      'The QR code contains the API key. Take care when sharing your screen.';
+
+  @override
+  String get localBridgePairingNoAddress =>
+      'No address other devices can reach was found. Connect to Wi-Fi or Tailscale.';
+
+  @override
+  String get localBridgeCopyLink => 'Copy connection link';
+
+  @override
+  String get localBridgeShowQr => 'Show QR code';
+
+  @override
+  String get localBridgeHideQr => 'Hide QR code';
+
+  @override
+  String get localBridgeRotateKey => 'Replace the API key';
+
+  @override
+  String get localBridgeRotateKeyConfirmBody =>
+      'After the restart, paired devices must scan the QR code again.';
+
+  @override
+  String get localBridgeRotateKeyDone =>
+      'The API key was replaced. It applies after a restart.';
+
+  @override
+  String get localBridgeAuthDisabled =>
+      'Authentication is off. Anyone who can reach this port can control your agents.';
+
+  @override
+  String get localBridgeToolsTitle => 'Required tools';
+
+  @override
+  String get localBridgeToolsReady => 'Everything needed is ready';
+
+  @override
+  String get localBridgeToolsNotReady =>
+      'Node.js, Git and at least one agent are needed';
+
+  @override
+  String get localBridgeToolsUnsupported => 'Update the Bridge to check tools';
+
+  @override
+  String get localBridgeToolReady => 'Ready';
+
+  @override
+  String get localBridgeToolNotInstalled => 'Not installed';
+
+  @override
+  String get localBridgeToolNeedsSetup => 'Needs setup';
+
+  @override
+  String get localBridgeToolInstall => 'Install';
+
+  @override
+  String get localBridgeToolSetup => 'Set up';
+
+  @override
+  String get localBridgeToolDocs => 'Open the official guide';
+
+  @override
+  String get localBridgeToolRecheck => 'Check again';
+
+  @override
+  String get localBridgeToolRunInTerminal =>
+      'Run it in a terminal, then check again.';
+
+  @override
+  String get localBridgeToolRequired => 'Required';
+
+  @override
+  String get localBridgeToolAgent => 'Agent';
+
+  @override
+  String get localBridgeToolOptional => 'Optional';
+
+  @override
+  String get localBridgeToolDescNode => 'Runs the Bridge';
+
+  @override
+  String get localBridgeToolDescGit => 'Used for diffs and branch operations';
+
+  @override
+  String get localBridgeToolDescClaude => 'Used for Claude Code sessions';
+
+  @override
+  String get localBridgeToolDescCodex => 'Used for Codex sessions';
+
+  @override
+  String get localBridgeToolDescAntigravity => 'Used for Antigravity sessions';
+
+  @override
+  String get localBridgeToolDescGh =>
+      'Used to show GitHub issues and pull requests';
+
+  @override
+  String get localBridgeToolDescTailscale =>
+      'Lets you connect securely from anywhere';
+
+  @override
+  String get localBridgeGroupNetwork => 'Network';
+
+  @override
+  String get localBridgeGroupAccess => 'Access';
+
+  @override
+  String get localBridgeGroupAgents => 'Agents';
+
+  @override
+  String get localBridgeGroupSecurity => 'Security';
+
+  @override
+  String get localBridgeSettingPort => 'Port';
+
+  @override
+  String get localBridgeSettingHost => 'Bind address';
+
+  @override
+  String get localBridgeSettingPublicWsUrl => 'Public URL';
+
+  @override
+  String get localBridgeSettingPublicWsUrlDesc =>
+      'ws:// or wss:// URL used in the QR code';
+
+  @override
+  String get localBridgeSettingAllowedDirs =>
+      'Folders projects may be opened from';
+
+  @override
+  String get localBridgeSettingReadOnlyDirs =>
+      'Folders allowed for viewing only';
+
+  @override
+  String get localBridgeSettingFileDownloadAllowAllPaths =>
+      'Allow sharing any file';
+
+  @override
+  String get localBridgeSettingFileDownloadAllowAllPathsDesc =>
+      'Files outside projects can be downloaded too';
+
+  @override
+  String get localBridgeSettingInsecureNoAuth => 'Turn off authentication';
+
+  @override
+  String get localBridgeSettingInsecureNoAuthDesc =>
+      'Not recommended. Anyone who can reach the port gets control';
+
+  @override
+  String get localBridgeSettingAllowClaudeOAuth =>
+      'Use the Claude subscription login';
+
+  @override
+  String get localBridgeSettingCodexAppServerMode => 'Codex app-server sharing';
+
+  @override
+  String get localBridgeSettingCodexSharedAppServerUrl =>
+      'Shared app-server URL';
+
+  @override
+  String get localBridgeSettingCodexAssistModel => 'Codex assist model';
+
+  @override
+  String get localBridgeSettingCodexAssistReasoningEffort =>
+      'Codex assist reasoning effort';
+
+  @override
+  String get localBridgeSettingNotifyGoalTurnCompleted =>
+      'Notify intermediate Goal turns';
+
+  @override
+  String get localBridgeSettingSessionMessaging =>
+      'Session messaging (experimental)';
+
+  @override
+  String get localBridgeSettingSessionMessagingDesc =>
+      'Lets the agents of sessions in one project message each other. A request from another session can start a turn in a session you are not using. Sessions started after you turn it on can use it. Turning it off needs a restart';
+
+  @override
+  String get localBridgeSettingAntigravityApiKey => 'Antigravity API key';
+
+  @override
+  String get localBridgeCodexModePrivate => 'Not shared';
+
+  @override
+  String get localBridgeCodexModeManaged => 'Started by the Bridge';
+
+  @override
+  String get localBridgeCodexModeExternal => 'Use an external app-server';
+
+  @override
+  String localBridgeSettingLockedByEnv(String env) {
+    return 'Set by the environment variable $env';
+  }
+
+  @override
+  String get localBridgeSettingNotSet => 'Not set';
+
+  @override
+  String get localBridgeSettingNeedsRestart =>
+      'Applies after you save and restart';
+
+  @override
+  String get localBridgeSettingsApplied => 'Saved and applied';
+
+  @override
+  String get localBridgeSettingConfigured => 'Set';
+
+  @override
+  String get localBridgeSettingResetToDefault => 'Reset to default';
+
+  @override
+  String get localBridgeAllowedDirsAll => 'All folders (unrestricted)';
+
+  @override
+  String get localBridgeAddFolder => 'Add folder';
+
+  @override
+  String get localBridgePermissionsTitle => 'macOS permissions';
+
+  @override
+  String get localBridgePermissionsFooter =>
+      'The Full Disk Access and Screen Recording lists show the Bridge as \"Sozoro\". Changes apply after the Bridge restarts.';
+
+  @override
+  String get localBridgePermissionsDialogTitle => 'Check macOS permissions';
+
+  @override
+  String get localBridgePermissionsDialogBody =>
+      'The Bridge is running. To keep Sozoro running in the background and let agents access your project folders without repeated prompts, allow the permissions below in System Settings. You can also change them later.';
+
+  @override
+  String get localBridgePermissionLoginItem => 'Run in the background';
+
+  @override
+  String get localBridgePermissionLoginItemDesc =>
+      'Starts the Bridge at login and keeps it running after the app is closed';
+
+  @override
+  String get localBridgePermissionFullDisk => 'Full Disk Access';
+
+  @override
+  String get localBridgePermissionFullDiskDesc =>
+      'Lets agents work on projects in Documents, Desktop, Downloads and external disks without confirmation dialogs on the Mac';
+
+  @override
+  String get localBridgePermissionScreenCapture => 'Screen Recording';
+
+  @override
+  String get localBridgePermissionScreenCaptureDesc =>
+      'Used to take screenshots of this Mac from your phone';
+
+  @override
+  String get localBridgePermissionLocalNetwork => 'Local Network';
+
+  @override
+  String get localBridgePermissionLocalNetworkDesc =>
+      'Used when agents connect to devices on the same network, such as dev servers and test devices';
+
+  @override
+  String get localBridgePermissionRequired => 'Required';
+
+  @override
+  String get localBridgePermissionRecommended => 'Recommended';
+
+  @override
+  String get localBridgePermissionOptional => 'Optional';
+
+  @override
+  String get localBridgePermissionGranted => 'Allowed';
+
+  @override
+  String get localBridgePermissionMissing => 'Not allowed';
+
+  @override
+  String get localBridgePermissionUnknown =>
+      'Check the state in System Settings';
+
+  @override
+  String get localBridgePermissionOpenSettings => 'Open Settings';
+
+  @override
+  String get localBridgePermissionsDialogLater => 'Later';
+
+  @override
+  String get localBridgePermissionsDialogFooter =>
+      'In Full Disk Access, the Bridge is listed as \"Sozoro\". Changes apply after restarting the Bridge.';
+
+  @override
+  String get localBridgeOptionalPermissionsToggle => 'Optional permissions';
+
+  @override
+  String get localBridgeOptionalPermissionsSubtitle =>
+      'Screen Recording, Local Network';
+
+  @override
+  String get localBridgeFirstRunReadyTitle => 'Your Mac Bridge is ready';
+
+  @override
+  String get localBridgeFirstRunReadyBody =>
+      'Connect this Mac to start a session now, or scan the QR code below with Sozoro on your phone.';
+
+  @override
+  String get localBridgeFirstRunConnectHere => 'Connect on this Mac';
+
+  @override
+  String get localBridgeDownloadNodeInstaller =>
+      'Download Node.js installer (.pkg)';
+
+  @override
+  String get localBridgeDownloadNodeInstallerHint =>
+      'You can install Node.js with the official macOS installer without Homebrew or Terminal.';
+
+  @override
+  String get guideLocalBridgeStepPermissions => 'Allow the macOS permissions';
+
+  @override
+  String get guideLocalBridgeStepPermissionsDetail =>
+      'After starting, a prompt takes you to System Settings to turn on Full Disk Access and others. You can review them any time on the Bridge screen.';
+
+  @override
+  String get localBridgeSettingPortDesc =>
+      'Port that phones and other devices connect to (default: 8765)';
+
+  @override
+  String get localBridgeSettingHostDesc =>
+      'Address to accept connections on. 0.0.0.0 is every network, 127.0.0.1 is this Mac only (default: 0.0.0.0)';
+
+  @override
+  String get localBridgeSettingAllowedDirsDesc =>
+      'Only folders inside these can be opened as projects (default: your home folder)';
+
+  @override
+  String get localBridgeSettingReadOnlyDirsDesc =>
+      'Outside projects, files here can still be previewed, downloaded and shown in Finder, and nothing else';
+
+  @override
+  String get localBridgeSettingAllowClaudeOAuthDesc =>
+      'Runs Claude Code on your Claude subscription instead of an API key. Review the terms-of-service risk before turning it on';
+
+  @override
+  String get localBridgeSettingAntigravityApiKeyDesc =>
+      'Gemini API key for Antigravity. Without one, the Google login of agy is used';
+
+  @override
+  String get localBridgeSettingCodexAppServerModeDesc =>
+      'Whether the Codex app-server is shared with Codex in the terminal (experimental)';
+
+  @override
+  String get localBridgeSettingCodexSharedAppServerUrlDesc =>
+      'ws:// URL of the shared app-server. Required when using an external app-server';
+
+  @override
+  String get localBridgeSettingCodexAssistModelDesc =>
+      'Model used to name sessions and write commit messages';
+
+  @override
+  String get localBridgeSettingCodexAssistReasoningEffortDesc =>
+      'Reasoning effort for those helper tasks (default: none)';
+
+  @override
+  String get localBridgeSettingNotifyGoalTurnCompletedDesc =>
+      'Notifies after every turn even while a Codex Goal is still in progress';
+
+  @override
+  String get localBridgeChooseFolder => 'Choose folder…';
+
+  @override
+  String get localBridgeFolderPathLabel => 'Type a path to add';
+
+  @override
+  String get localBridgeFoldersEmpty => 'No folders yet';
+
+  @override
+  String get localBridgeFolderSuggestionsTitle => 'Commonly used folders';
+
+  @override
+  String get localBridgeFolderSuggestionAdded => 'Added';
+
+  @override
+  String get localBridgeFolderSuggestionTmpTitle => 'Temporary folder';
+
+  @override
+  String get localBridgeFolderSuggestionTmpDesc =>
+      'Agents often put screenshots and generated files here';
+
+  @override
+  String get localBridgeFolderSuggestionAntigravityTitle =>
+      'Antigravity artifacts';
+
+  @override
+  String get localBridgeFolderSuggestionAntigravityDesc =>
+      'Antigravity saves its plans and generated images here';
+
+  @override
+  String get localBridgeUnsavedChanges => 'You have unsaved changes';
+
+  @override
+  String get localBridgeDiscard => 'Discard';
+
+  @override
+  String get localBridgeSaved => 'Saved';
+
+  @override
+  String get localBridgeLogsTitle => 'Logs';
+
+  @override
+  String get localBridgeLogsSubtitle => 'Recent Bridge output';
+
+  @override
+  String get localBridgeLogsEmpty => 'No logs';
+
+  @override
+  String get localBridgeConnectHere => 'Connect from this app';
+
+  @override
+  String get localBridgeStart => 'Start the Bridge';
+
+  @override
+  String get localBridgeStop => 'Stop';
+
+  @override
+  String get localBridgeStarting =>
+      'Starting… (the first start can take about a minute)';
+
+  @override
+  String get localBridgeStopping => 'Stopping…';
+
+  @override
+  String get localBridgeStartBody =>
+      'Press the button to start the Bridge on this Mac.';
+
+  @override
+  String get localBridgeManagedNote =>
+      'The Bridge keeps running after you close the app and starts at login.';
+
+  @override
+  String get localBridgeManualStartHint =>
+      'You can also start it from a terminal.';
+
+  @override
+  String get localBridgeStopConfirmTitle => 'Stop the Bridge?';
+
+  @override
+  String get localBridgeStopConfirmBody =>
+      'Connected devices are disconnected and the Bridge no longer starts at login.';
+
+  @override
+  String get localBridgeRequiresApproval =>
+      'Allow \"CC Pocket Bridge\" in System Settings > General > Login Items & Extensions.';
+
+  @override
+  String get localBridgeNodeMissing =>
+      'Node.js was not found. The Bridge starts by itself once it is installed.';
+
+  @override
+  String localBridgeNodeTooOld(String version) {
+    return 'Node.js $version is too old. The Bridge starts by itself once Node.js is 22.19 or newer.';
+  }
+
+  @override
+  String localBridgePortInUse(int port) {
+    return 'Port $port is in use by another program.';
+  }
+
+  @override
+  String get localBridgeStartFailed => 'The Bridge did not start';
+
+  @override
+  String get localBridgeInstallFailed =>
+      'The Bridge could not be downloaded with npm. The app keeps retrying; check the network connection. Details are in ~/.ccpocket/logs/bridge.log.';
+
+  @override
+  String get localBridgeSafeMode =>
+      'The saved settings kept the Bridge from starting, so it is running on defaults. Review the settings and restart.';
+
+  @override
+  String get guideLocalBridgeTitle => 'Run the Bridge\non this Mac';
+
+  @override
+  String get guideLocalBridgeDescription =>
+      'The Bridge is a small server that connects your phone to the agents on this Mac. On macOS the app starts and manages it for you.';
+
+  @override
+  String get guideLocalBridgeStep1 => 'Press \"Start the Bridge\"';
+
+  @override
+  String get guideLocalBridgeStep1Detail =>
+      'It keeps running after you close the app and starts at login.';
+
+  @override
+  String get guideLocalBridgeStep2 => 'Check the required tools';
+
+  @override
+  String get guideLocalBridgeStep2Detail =>
+      'See whether Node.js, Git, and agents like Codex, Claude Code, or Antigravity are installed, with copyable install commands.';
+
+  @override
+  String get guideLocalBridgeStep3 => 'Connect here or scan with your phone';
+
+  @override
+  String get guideLocalBridgeStep3Detail =>
+      'Press \"Connect from this app\" to start right away, or scan the QR code on the same screen from your phone.';
+
+  @override
+  String get guideLocalBridgeOpen => 'Open Bridge management';
+
+  @override
+  String get guideBridgeMacAppNote =>
+      'On a Mac, Sozoro for macOS can start the Bridge for you, without the commands below.';
+
+  @override
+  String bridgeAuthRequiredLocalBody(String host) {
+    return 'The Bridge at $host requires an API key. You can connect this app from the management screen of the Bridge on this Mac.';
+  }
+
+  @override
+  String get localBridgeUnregister => 'Stop starting at login';
+
+  @override
+  String guideStepProgress(int current, int total) {
+    return 'STEP $current / $total';
+  }
+
+  @override
+  String get guideCopyLink => 'Copy link';
+
+  @override
+  String get guideSendToMac => 'Send to Mac';
+
+  @override
+  String get guideSendToPc => 'Send to PC';
+
+  @override
+  String get guideOpenWebsite => 'Open page';
+
+  @override
+  String guideShareMacDownloadMessage(String url) {
+    return 'Sozoro for macOS: $url';
+  }
+
+  @override
+  String guideShareBridgeCommandMessage(String command) {
+    return 'Sozoro Bridge:\n$command';
+  }
+
+  @override
+  String get guideAboutDesktopTitle => 'Welcome to Sozoro';
+
+  @override
+  String get guideAboutMacDescription =>
+      'Run Codex, Claude, and Antigravity on this Mac, and pick up the exact same session from your phone.';
+
+  @override
+  String get guideAboutDesktopDescription =>
+      'Steer Codex, Claude, and Antigravity running on your own Mac or PC from this app or your phone.';
+
+  @override
+  String get guideAboutDiagramDesktop => 'Mac & Phone';
+
+  @override
+  String get guideAboutHighlightLocal =>
+      'Your code and credentials stay on your own Mac or PC';
+
+  @override
+  String get guideAboutHighlightMac =>
+      'On Mac, just install the macOS app — no terminal setup';
+
+  @override
+  String get guideAboutHighlightMacLocal =>
+      'Start and manage the Bridge right from this Mac app';
+
+  @override
+  String get guideAboutHighlightHandoff =>
+      'Resume the same sessions across CLI, desktop, and phone';
+
+  @override
+  String get guideHostSetupTitle => 'Set up your Mac or PC';
+
+  @override
+  String get guideHostSetupDescription =>
+      'Choose what you use. If you use a Mac, the macOS app is by far the easiest way.';
+
+  @override
+  String get guideHostTabMac => 'Mac (Recommended)';
+
+  @override
+  String get guideHostTabCli => 'Linux / Windows / CLI';
+
+  @override
+  String get guideMacRecommendTitle => 'Sozoro for macOS';
+
+  @override
+  String get guideMacRecommendSubtitle =>
+      'No terminal commands or daemon setup. Just install the app on your Mac and click Start.';
+
+  @override
+  String get guideMacBenefit1 => 'One-click Bridge start & auto-start at login';
+
+  @override
+  String get guideMacBenefit2 =>
+      'Checks Node.js, Git, and agent CLIs automatically';
+
+  @override
+  String get guideMacBenefit3 => 'Shows a pairing QR code right inside the app';
+
+  @override
+  String get guideMacInstallMethodDownload => 'Download page (.dmg)';
+
+  @override
+  String get guideMacInstallMethodHomebrew => 'Install with Homebrew';
+
+  @override
+  String get guideMacAppleSiliconNote =>
+      'For Apple Silicon Macs (macOS 13+). Using an Intel Mac or prefer the terminal? Switch to the Linux / Windows / CLI tab.';
+
+  @override
+  String get guideMacAfterInstallTitle => '3 quick steps on your Mac';
+
+  @override
+  String get guideMacAfterInstallStep1 =>
+      'Open Sozoro on Mac and click \"Bridge on this Mac\"';
+
+  @override
+  String get guideMacAfterInstallStep2 =>
+      'Click \"Start the Bridge\" and check required tools';
+
+  @override
+  String get guideMacAfterInstallStep3 =>
+      'Scan the QR code shown there with this phone';
+
+  @override
+  String get guideCliPrerequisitesNote =>
+      'Requires Node.js 22.19+ and at least one agent CLI (Codex, Claude, or Antigravity).';
+
+  @override
+  String get guideCliRunTitle => 'Start the Bridge in your terminal';
+
+  @override
+  String get guideCliAutostartToggle =>
+      'Optional: Auto-start in the background';
+
+  @override
+  String get guideCliAuthToggle => 'Agent authentication notes';
+
+  @override
+  String get guideCliAuthCodex =>
+      'Codex: Sign in with codex CLI (or set OPENAI_API_KEY)';
+
+  @override
+  String get guideCliAuthClaude =>
+      'Claude: Set ANTHROPIC_API_KEY (or BRIDGE_ALLOW_CLAUDE_OAUTH=1 for subscription opt-in)';
+
+  @override
+  String get guideCliAuthAntigravity =>
+      'Antigravity: Sign in once with agy CLI (or set a Gemini API key)';
+
+  @override
+  String get guideTailscaleSectionTitle => 'Using away from home? (Tailscale)';
+
+  @override
+  String get guideReadyScanQr => 'Scan QR code to connect';
+
+  @override
+  String get guideReadyLater => 'Connect later and go home';
+
+  @override
+  String get guideReadyDesktopTitle => 'Continue on your phone';
+
+  @override
+  String get guideReadyDesktopDescription =>
+      'You\'re ready to go! Install Sozoro on iOS or Android and scan the QR code to keep working from anywhere.';
+
+  @override
+  String get guideMobileAppCardTitle => 'Sozoro Mobile (iOS / Android)';
+
+  @override
+  String get guideMobileAppCardBody =>
+      'Open the install page for App Store and Google Play links.';
+
+  @override
+  String get guideDesktopLocalConnectTip =>
+      'To connect to a Bridge on this computer, use ws://127.0.0.1:8765 and the API key shown at startup.';
+
+  @override
+  String get settingsCategoryLocalBridge => 'Bridge on this Mac';
+
+  @override
+  String get settingsCategoryShortcuts => 'Keyboard Shortcuts';
+
+  @override
+  String get settingsCategoryShortcutsSummary =>
+      'Navigation, session & view shortcuts';
+
+  @override
+  String get settingsConnectedBridgeSectionTitle => 'Connected Mac or PC';
+
+  @override
+  String get settingsEditBridgeMachine => 'Edit connection';
+
+  @override
+  String get settingsReconnectBridge => 'Reconnect';
+
+  @override
+  String get settingsCopyBridgeUrl => 'Copy URL';
+
+  @override
+  String get settingsSwitchBridge => 'Switch Mac or PC';
+
+  @override
+  String get settingsBridgeDiagnosticsTitle => 'Connected Bridge Info';
+
+  @override
+  String get settingsBridgeEndpointLabel => 'Endpoint';
+
+  @override
+  String get settingsBridgeTransportLabel => 'Transport';
+
+  @override
+  String get settingsBridgeTransportSecure => 'WSS (Encrypted)';
+
+  @override
+  String get settingsBridgeTransportStandard => 'WS (Standard)';
+
+  @override
+  String get settingsBridgeTransportSshTunnel => 'SSH Tunnel';
+
+  @override
+  String get settingsBridgeProtocolLabel => 'Protocol';
+
+  @override
+  String get settingsBridgeAllowedDirsLabel => 'Allowed directories';
+
+  @override
+  String get settingsBridgeAllowedDirsAll => 'Unrestricted (*)';
+
+  @override
+  String get settingsConnectedBridgeToolsTitle =>
+      'Tools on the Connected Mac or PC';
+
+  @override
+  String get settingsConnectedBridgeToolsError =>
+      'Could not load tool status from the connected host';
+
+  @override
+  String get settingsCheckForUpdates => 'Check for Updates…';
+
+  @override
+  String get settingsCheckingForUpdates => 'Checking for updates…';
+
+  @override
+  String get settingsUpToDate => 'You\'re up to date';
+
+  @override
+  String get settingsUpdateCheckFailed => 'Failed to check for updates';
+
+  @override
+  String get shortcutsDialogTitle => 'Keyboard Shortcuts';
+
+  @override
+  String get shortcutsGroupApplication => 'Application';
+
+  @override
+  String get shortcutsGroupNavigation => 'Navigation';
+
+  @override
+  String get shortcutsGroupSession => 'Session';
+
+  @override
+  String get shortcutsGroupViewPanes => 'View & Panes';
+
+  @override
+  String get shortcutsGroupComposer => 'Composer & Editing';
+
+  @override
+  String get shortcutOpenSettings => 'Open Settings';
+
+  @override
+  String get shortcutOpenLocalBridge => 'Bridge on this Mac Settings';
+
+  @override
+  String get shortcutShowShortcuts => 'Show Keyboard Shortcuts';
+
+  @override
+  String get shortcutNewSession => 'New Session';
+
+  @override
+  String get shortcutQuickSearch => 'Quick Search / Switch Session';
+
+  @override
+  String get shortcutSwitchSessionNumber => 'Switch to Session 1–9';
+
+  @override
+  String get shortcutCloseActive => 'Close Overlay, Session, or Window';
+
+  @override
+  String get shortcutRefresh => 'Refresh Sessions / History';
+
+  @override
+  String get shortcutApproveTool => 'Approve Pending Tool Use';
+
+  @override
+  String get shortcutPermissionMode => 'Open Permission Mode Menu';
+
+  @override
+  String get shortcutStopGeneration => 'Stop Generation';
+
+  @override
+  String get shortcutToggleSidebar => 'Toggle Sidebar';
+
+  @override
+  String get shortcutToggleGitPane => 'Toggle Git Diff Pane';
+
+  @override
+  String get shortcutToggleExplorerPane => 'Toggle File Explorer Pane';
+
+  @override
+  String get shortcutToggleGalleryPane => 'Toggle Gallery Pane';
+
+  @override
+  String get shortcutToggleTerminalPane => 'Toggle Terminal Pane';
+
+  @override
+  String get shortcutZoomIn => 'Zoom In';
+
+  @override
+  String get shortcutZoomOut => 'Zoom Out';
+
+  @override
+  String get shortcutZoomReset => 'Actual Size';
+
+  @override
+  String get shortcutSendMessage => 'Send Message';
+
+  @override
+  String get shortcutInsertNewline => 'Insert Newline';
+
+  @override
+  String get shortcutFindInBrowser => 'Find in File Browser';
+
+  @override
+  String get shortcutDismissOverlay => 'Dismiss Popup or Sheet';
+
+  @override
+  String get menuFile => 'File';
+
+  @override
+  String get menuView => 'View';
+
+  @override
+  String get menuSession => 'Session';
+
+  @override
+  String get menuNewSession => 'New Session';
+
+  @override
+  String get menuCloseWindow => 'Close Window';
+
+  @override
+  String get menuCloseSession => 'Close Session';
+
+  @override
+  String get menuCloseSettings => 'Close Settings';
+
+  @override
+  String get menuReconnect => 'Reconnect / Refresh';
+
+  @override
+  String get menuDisconnect => 'Disconnect';
+
+  @override
+  String get menuToggleSidebar => 'Toggle Sidebar';
+
+  @override
+  String get menuQuickSearch => 'Quick Search';
+
+  @override
+  String get menuGitDiff => 'Git Diff';
+
+  @override
+  String get menuFileExplorer => 'File Explorer';
+
+  @override
+  String get menuGallery => 'Gallery';
+
+  @override
+  String get menuActualSize => 'Actual Size';
+
+  @override
+  String get menuZoomIn => 'Zoom In';
+
+  @override
+  String get menuZoomOut => 'Zoom Out';
+
+  @override
+  String get menuStopGeneration => 'Stop Generation';
+
+  @override
+  String get menuPermissionMode => 'Permission Mode…';
+
+  @override
+  String get menuLocalBridgeSettings => 'Bridge on this Mac…';
+
+  @override
+  String get menuCheckForUpdates => 'Check for Updates…';
+
+  @override
+  String get menuKeyboardShortcuts => 'Keyboard Shortcuts';
+
+  @override
+  String get menuSetupGuide => 'Setup Guide';
+
+  @override
+  String get menuChangelog => 'Changelog';
+
+  @override
+  String get menuGitHubRepo => 'GitHub Repository';
+
+  @override
+  String get plainText => 'Plain text';
+
+  @override
+  String get resizeSidebar => 'Resize sidebar';
+
+  @override
+  String get resizeRightPane => 'Resize right pane';
+
+  @override
+  String get displayPresetAll => 'All';
+
+  @override
+  String get displayPresetRecommended => 'Recommended';
+
+  @override
+  String get displayPresetCustom => 'Custom';
+
+  @override
+  String displayPresetCustomSummary(int enabled, int total) {
+    return 'Custom ($enabled/$total)';
+  }
+
+  @override
+  String get displayPresetAllDescription =>
+      'Show every tool call, edit diff, and result.';
+
+  @override
+  String get displayPresetRecommendedDescription =>
+      'Keep tasks, thinking, and subagents while reducing tool logs and work-in-progress images sent by Bridge.';
+
+  @override
+  String get displayPresetCustomDescription =>
+      'Choose which transcript items to receive and display.';
+
+  @override
+  String get displayItemsSectionTitle => 'Visible items';
+
+  @override
+  String get displayItemsAlwaysVisibleNote =>
+      'Messages, plans, approvals, questions, generated images, and errors are always shown.';
+
+  @override
+  String get displayItemTasks => 'Tasks / TODO';
+
+  @override
+  String get displayItemTasksSubtitle => 'Task lists and progress checklists';
+
+  @override
+  String get displayItemThinking => 'Thinking';
+
+  @override
+  String get displayItemThinkingSubtitle =>
+      'Model reasoning blocks and live thinking';
+
+  @override
+  String get displayItemSubagents => 'Subagents & Swarm';
+
+  @override
+  String get displayItemSubagentsSubtitle =>
+      'Subagent launches, summaries, and Swarm posts';
+
+  @override
+  String get displayItemCodeEdits => 'Code edits & diffs';
+
+  @override
+  String get displayItemCodeEditsSubtitle =>
+      'File edits, creations, and inline diffs';
+
+  @override
+  String get displayItemOtherTools => 'Other tool calls';
+
+  @override
+  String get displayItemOtherToolsSubtitle =>
+      'Commands, file reads, searches, web, and MCP';
+
+  @override
+  String get displayItemToolResults => 'Tool outputs & screenshots';
+
+  @override
+  String get displayItemToolResultsSubtitle =>
+      'Tool result bodies and work-in-progress images';
+
+  @override
+  String get stopSessionConfirmActive =>
+      'This session is currently active. Are you sure you want to stop it?';
+
+  @override
+  String get stopSessionConfirmBackground =>
+      'This session still has running background tasks. Are you sure you want to stop it?';
+
+  @override
+  String get stopSessionConfirmActiveAndBackground =>
+      'This session is currently active and has running background tasks. Are you sure you want to stop it?';
+
+  @override
+  String get settingsCategoryGallerySummary => 'Saved images and screenshots';
+
+  @override
+  String get addMachine => 'Add a Mac or PC';
+
+  @override
+  String get openMacDownloadPage => 'Open Mac Download Page';
+
+  @override
+  String get onboardingWelcomeTitle => 'Welcome to Sozoro';
+
+  @override
+  String get onboardingWelcomeSubtitle =>
+      'Control Codex, Claude, and Antigravity running on your Mac or PC right from your phone.';
+
+  @override
+  String get onboardingMacRecommendedBadge => 'Mac recommended';
+
+  @override
+  String get onboardingSetupHostTitle => 'Set up your Mac / PC';
+
+  @override
+  String get onboardingSetupHostSubtitle =>
+      'First time? Install the Mac app (no terminal needed) or start the CLI Bridge on Linux / Windows.';
+
+  @override
+  String get onboardingOpenSetupGuide => 'Open Setup Guide';
+
+  @override
+  String get onboardingAlreadyReadyLabel => 'Is your Mac or PC already set up?';
+
+  @override
+  String get onboardingAddMachineManually => 'Add manually (IP / SSH)';
+
+  @override
+  String get onboardingMacWelcomeSubtitle =>
+      'Start the Bridge on this Mac to steer Codex, Claude, and Antigravity here or from your phone.';
+
+  @override
+  String get onboardingMacHeroTitle => 'Get started on this Mac';
+
+  @override
+  String get onboardingMacHeroSubtitle =>
+      'Start the built-in Bridge in one click and display a QR code to pair your phone.';
+
+  @override
+  String get clipboardConnectButton => 'Connect from copied link';
+
+  @override
+  String get clipboardConnectEmpty =>
+      'Clipboard is empty. Copy the pairing link in Sozoro on Mac (or from your Bridge terminal) and try again.';
+
+  @override
+  String get clipboardConnectInvalid =>
+      'No Sozoro connection link found in clipboard. Copy the pairing link from Sozoro on Mac (ccpocket://connect?...) or your Bridge terminal.';
+
+  @override
+  String get guideMacHomebrewToggle => 'Prefer Homebrew?';
+
+  @override
+  String get guideClipboardHint =>
+      'Copied the pairing link on your Mac? Universal Clipboard lets you connect in one tap.';
+
+  @override
+  String get guideManualConnectToggle => 'Manual entry or SSH connection';
+
+  @override
+  String get guideOpenDocs => 'Open Official Docs';
+
+  @override
+  String get guideOpenDocsSubtitle =>
+      'Setup guides, agents, remote access, and troubleshooting';
+
+  @override
+  String get serverUnreachableMacStepTitle => 'Using Sozoro for macOS?';
+
+  @override
+  String get serverUnreachableMacStepBody =>
+      'Open \"Bridge on this Mac\" in the Mac app and make sure the Bridge is running.';
+
+  @override
+  String get openTroubleshootingDocs => 'Troubleshooting';
+
+  @override
+  String get fileEditorDiscardTitle => 'Discard changes?';
+
+  @override
+  String get fileEditorDiscardBody =>
+      'Your edits to this file have not been saved.';
+
+  @override
+  String get fileEditorDiscard => 'Discard';
+
+  @override
+  String get fileEditorConflictTitle => 'File changed on disk';
+
+  @override
+  String get fileEditorConflictBody =>
+      'This file was changed after you opened it. Reload it and lose your edits, or overwrite it with yours.';
+
+  @override
+  String get fileEditorReload => 'Reload';
+
+  @override
+  String get fileEditorOverwrite => 'Overwrite';
+
+  @override
+  String get fileEditorSaveFailed => 'Couldn\'t save the file';
+
+  @override
+  String get fileEditorErrorTitle => 'Can\'t edit this file';
+
+  @override
+  String get fileEditorErrorUnsupportedBody =>
+      'This Bridge does not support editing files yet. Update Bridge to the latest version, then try again.';
+
+  @override
+  String get fileEditorErrorNotAllowedBody =>
+      'This Bridge does not allow editing this file.';
+
+  @override
+  String get fileEditorErrorTooLargeBody =>
+      'Files over 1 MB can\'t be edited here.';
+
+  @override
+  String get fileEditorErrorNotTextBody =>
+      'Only UTF-8 text files can be edited.';
+
+  @override
+  String get fileEditorErrorReadOnlyBody =>
+      'This file is read-only on the connected Mac or PC.';
+
+  @override
+  String get aiSettingsFilesTitle => 'AI settings files';
+
+  @override
+  String get aiSettingsFilesSubtitle =>
+      'Edit the global settings and skills of Claude Code and Codex';
+
+  @override
+  String get aiSettingsFilesHostNote =>
+      'These files are on the connected Mac or PC.';
+
+  @override
+  String get aiSettingsFilesEmpty => 'No settings files found.';
+
+  @override
+  String get aiSettingsFilesTruncated => 'Some files are not listed.';
+
+  @override
+  String get aiSettingsFilesErrorTitle => 'Couldn\'t load settings files';
+
+  @override
+  String get aiSettingsFilesUnsupportedBody =>
+      'This Bridge does not support editing AI settings yet. Update Bridge to the latest version, then try again.';
+
+  @override
+  String get aiSettingsFilesDisconnectedBody =>
+      'Connect to a Mac or PC to edit AI settings.';
+
+  @override
+  String get quickConnectTitle => 'Connect to a Mac or PC';
+
+  @override
+  String get quickConnectDescription =>
+      'Enter the connection link, URL, or address of your Mac or PC.';
+
+  @override
+  String get quickConnectFieldLabel => 'Pairing link or address';
+
+  @override
+  String get quickConnectPaste => 'Paste';
+
+  @override
+  String get quickConnectLinkWithKey => 'Link with API key';
+
+  @override
+  String get quickConnectClear => 'Clear input';
+
+  @override
+  String get quickConnectInvalid =>
+      'That is not a connection target. Enter a pairing link, a URL, or host:port.';
+
+  @override
+  String quickConnectUnreachable(String target) {
+    return 'Could not connect to $target. Check that the Bridge is running and the address is correct.';
+  }
+
+  @override
+  String get quickConnectKeyRequired =>
+      'This Mac or PC requires an API key. Enter the key and connect again.';
+
+  @override
+  String get quickConnectLinkHint =>
+      'The link is printed in the terminal when the Bridge starts. In Sozoro for Mac, use \"Copy pairing link\".';
+
+  @override
+  String get quickConnectAdvanced => 'Set up SSH startup and other details';
+
+  @override
+  String get quickConnectChecking => 'Checking…';
+
+  @override
+  String get terminalTitle => 'Terminal';
+
+  @override
+  String get terminalNewTab => 'New terminal';
+
+  @override
+  String get terminalCloseTab => 'Close terminal';
+
+  @override
+  String get terminalRestart => 'Restart';
+
+  @override
+  String get terminalClear => 'Clear';
+
+  @override
+  String get terminalPaste => 'Paste';
+
+  @override
+  String get terminalHideKeyboard => 'Hide keyboard';
+
+  @override
+  String get terminalCopyCommand => 'Copy command';
+
+  @override
+  String get terminalCommandCopied => 'Command copied';
+
+  @override
+  String get terminalErrorUnsupportedTitle => 'Bridge update required';
+
+  @override
+  String get terminalErrorUnsupportedBody =>
+      'This Bridge does not support Remote Terminal yet. Update Bridge to the latest version, then reconnect.';
+
+  @override
+  String get terminalErrorDisabledTitle => 'Terminal is disabled';
+
+  @override
+  String get terminalErrorDisabledBody =>
+      'Remote terminal is disabled on this Bridge (BRIDGE_DISABLE_TERMINAL=1). Remove the flag and restart Bridge to use it.';
+
+  @override
+  String get terminalErrorUnavailableTitle =>
+      'Terminal unavailable on this Bridge';
+
+  @override
+  String get terminalErrorUnavailableBody =>
+      'The PTY backend could not be loaded on the Bridge host. Run doctor on the host machine to check installation.';
+
+  @override
+  String get terminalErrorNotAllowedTitle => 'Directory not allowed';
+
+  @override
+  String get terminalErrorNotAllowedBody =>
+      'The target directory is outside BRIDGE_ALLOWED_DIRS or does not exist.';
+
+  @override
+  String get terminalErrorLimitTitle => 'Terminal limit reached';
+
+  @override
+  String get terminalErrorLimitBody =>
+      'Close an existing terminal before opening a new one.';
+
+  @override
+  String get terminalErrorDisconnectedTitle => 'Disconnected from Bridge';
+
+  @override
+  String get terminalErrorDisconnectedBody =>
+      'Reconnect to Bridge to resume the terminal.';
+
+  @override
+  String get terminalErrorFailedTitle => 'Could not start terminal';
+
+  @override
+  String get terminalToggleTooltip => 'Toggle terminal';
+
+  @override
+  String get terminalEmptyHint => 'Open a shell on the Bridge host';
+
+  @override
+  String get frostedGlassEffect => 'Frosted glass effect';
+
+  @override
+  String get frostedGlassEffectDescription =>
+      'Blurs floating chat bars over scrolling messages. Turning it on may increase GPU and battery usage on Android.';
+
+  @override
+  String get forkSession => 'Fork session';
+
+  @override
+  String get forkSessionTitle => 'Fork session?';
+
+  @override
+  String get forkSessionBody =>
+      'Create a new session from the current end of this conversation. The current session will remain unchanged.';
+
+  @override
+  String get autoReviewEscalated => 'Auto Review';
+
+  @override
+  String autoReviewEscalatedWithMode(String mode) {
+    return 'Auto Review ($mode)';
+  }
+
+  @override
+  String get autoReviewEscalatedFallback => 'Escalated for manual approval';
+
+  @override
+  String get autoReviewTriggerDefaultFallback =>
+      'Requires manual approval in this mode';
+
+  @override
+  String get autoReviewTriggerOutsideWorkspace =>
+      'Accesses files outside the workspace';
+
+  @override
+  String get autoReviewTriggerHighRisk => 'Flagged as potentially risky';
+
+  @override
+  String autoReviewTriggerRule(String rule) {
+    return 'Matched rule: $rule';
   }
 
   @override

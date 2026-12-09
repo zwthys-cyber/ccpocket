@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart'
+    show ValueListenable, visibleForTesting;
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
-import 'package:scroll_to_index/scroll_to_index.dart';
 
-import '../features/chat_session/widgets/anchor_maintaining_auto_scroll_controller.dart';
+import '../widgets/indexed_scroll_controller.dart';
 
 /// Cross-session scroll position persistence.
 final Map<String, double> _scrollOffsets = {};
@@ -24,15 +26,66 @@ bool shouldShowScrollToLatestAt(double distanceFromLatest) =>
 
 bool shouldAutoCollapseToolResults(bool isReadingHistory) => !isReadingHistory;
 
-/// Result record returned by [useScrollTracking].
-typedef ScrollTrackingResult = ({
-  AutoScrollController controller,
-  bool isReadingHistory,
-  bool showScrollToLatest,
-  bool Function() isReadingHistoryNow,
-  VoidCallback onScrollMetricsChanged,
-  void Function() goToLatest,
-});
+/// Result returned by [useScrollTracking].
+///
+/// Exposes [ValueListenable]s for [isReadingHistoryListenable] and
+/// [showScrollToLatestListenable] so scroll threshold crossings do not rebuild
+/// the entire chat screen mid-scroll.
+class ScrollTrackingResult {
+  const ScrollTrackingResult({
+    required this.controller,
+    required this.isReadingHistoryListenable,
+    required this.showScrollToLatestListenable,
+    required this.onScrollMetricsChanged,
+    required this.goToLatest,
+  });
+
+  final IndexedScrollController controller;
+  final ValueListenable<bool> isReadingHistoryListenable;
+  final ValueListenable<bool> showScrollToLatestListenable;
+  final VoidCallback onScrollMetricsChanged;
+  final VoidCallback goToLatest;
+
+  bool get isReadingHistory => isReadingHistoryListenable.value;
+  bool get showScrollToLatest => showScrollToLatestListenable.value;
+  bool isReadingHistoryNow() => isReadingHistoryListenable.value;
+}
+
+class _ScrollFlagNotifier extends ChangeNotifier
+    implements ValueListenable<bool> {
+  bool _value = false;
+  bool _disposed = false;
+
+  bool get isDisposed => _disposed;
+
+  @override
+  bool get value => _value;
+
+  set value(bool next) {
+    if (_disposed || _value == next) return;
+    _value = next;
+    notifyListeners();
+  }
+
+  void resetForSessionSwitch() {
+    if (_disposed || !_value) return;
+    _value = false;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) notifyListeners();
+      });
+    } else {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
 
 /// Tracks the single piece of intent the chat needs: whether the user is
 /// reading away from the latest message.
@@ -41,35 +94,33 @@ typedef ScrollTrackingResult = ({
 /// persists offsets across sessions and exposes an explicit way to return to
 /// latest; it does not infer intent from scroll direction or content extent.
 ScrollTrackingResult useScrollTracking(String sessionId) {
-  final controller = useMemoized(AnchorMaintainingAutoScrollController.new);
+  final controller = useMemoized(IndexedScrollController.new);
   useEffect(() => controller.dispose, const []);
 
-  final isReadingHistory = useState(false);
-  final showScrollToLatest = useState(false);
-  final isReadingHistoryRef = useRef(false);
+  final isReadingHistory = useMemoized(_ScrollFlagNotifier.new);
+  useEffect(() => isReadingHistory.dispose, const []);
+
+  final showScrollToLatest = useMemoized(_ScrollFlagNotifier.new);
+  useEffect(() => showScrollToLatest.dispose, const []);
+
   final isGoingToLatest = useRef(false);
   final restorationVersion = useRef(0);
   final onScrollMetricsChangedRef = useRef<VoidCallback>(() {});
 
   void updateState(double distanceFromLatest) {
+    if (isReadingHistory.isDisposed || showScrollToLatest.isDisposed) return;
     final reading = isReadingHistoryAt(distanceFromLatest);
     final showButton = shouldShowScrollToLatestAt(distanceFromLatest);
-    isReadingHistoryRef.value = reading;
-    if (isReadingHistory.value != reading) {
-      isReadingHistory.value = reading;
-    }
-    if (showScrollToLatest.value != showButton) {
-      showScrollToLatest.value = showButton;
-    }
+    isReadingHistory.value = reading;
+    showScrollToLatest.value = showButton;
   }
 
   useEffect(() {
     var cancelled = false;
     final currentRestorationVersion = ++restorationVersion.value;
     isGoingToLatest.value = false;
-    isReadingHistoryRef.value = false;
-    isReadingHistory.value = false;
-    showScrollToLatest.value = false;
+    isReadingHistory.resetForSessionSwitch();
+    showScrollToLatest.resetForSessionSwitch();
 
     final savedOffset = _scrollOffsets[sessionId] ?? 0;
     var lastRestoreMaxExtent = double.negativeInfinity;
@@ -206,11 +257,10 @@ ScrollTrackingResult useScrollTracking(String sessionId) {
     });
   }
 
-  return (
+  return ScrollTrackingResult(
     controller: controller,
-    isReadingHistory: isReadingHistory.value,
-    showScrollToLatest: showScrollToLatest.value,
-    isReadingHistoryNow: () => isReadingHistoryRef.value,
+    isReadingHistoryListenable: isReadingHistory,
+    showScrollToLatestListenable: showScrollToLatest,
     onScrollMetricsChanged: () => onScrollMetricsChangedRef.value(),
     goToLatest: goToLatest,
   );

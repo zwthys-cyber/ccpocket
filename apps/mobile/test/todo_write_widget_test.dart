@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/theme/app_theme.dart';
@@ -224,5 +224,72 @@ void main() {
       expect(find.text('Task 5'), findsOneWidget);
       expect(find.text('Task 6'), findsOneWidget);
     });
+  });
+  group('TodoWriteWidget - steps that ended without being done', () {
+    testWidgets('shows a skipped and a failed step with their own icons', (
+      tester,
+    ) async {
+      final input = _buildInput([
+        _todo('Create x.txt', 'completed'),
+        {
+          ..._todo('Run the command (failed)', 'completed'),
+          'outcome': 'failed',
+        },
+        {..._todo('Push (skipped)', 'completed'), 'outcome': 'skipped'},
+      ]);
+      await tester.pumpWidget(_wrap(TodoWriteWidget(input: input)));
+
+      // The outcome is shown by the icon, not repeated in the title.
+      expect(find.text('Run the command'), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsOneWidget);
+      expect(find.byIcon(Icons.remove_circle_outline), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      // All three are finished.
+      expect(find.textContaining('3/3'), findsOneWidget);
+    });
+
+    testWidgets(
+      'uses neutral surface and 3px progress bar in dark and light themes',
+      (tester) async {
+        final input = _buildInput([
+          _todo('Done task', 'completed'),
+          _todo('Active task', 'in_progress', 'Working'),
+        ]);
+        for (final theme in [AppTheme.darkTheme, AppTheme.lightTheme]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              themeAnimationDuration: Duration.zero,
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: TodoWriteWidget(input: input),
+                ),
+              ),
+            ),
+          );
+
+          final cs = theme.colorScheme;
+          final expectedBg = theme.brightness == Brightness.dark
+              ? cs.surfaceContainerLow
+              : cs.surfaceContainerLowest;
+          final card = tester.widget<Container>(
+            find
+                .descendant(
+                  of: find.byType(TodoWriteWidget),
+                  matching: find.byType(Container),
+                )
+                .first,
+          );
+          final deco = card.decoration! as BoxDecoration;
+          expect(deco.color, expectedBg);
+
+          final bar = tester.widget<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          );
+          expect(bar.minHeight, 3);
+        }
+      },
+    );
   });
 }

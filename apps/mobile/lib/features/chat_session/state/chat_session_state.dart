@@ -15,6 +15,10 @@ abstract class ChatSessionState with _$ChatSessionState {
     // Messages
     @Default([]) List<ChatEntry> entries,
 
+    // Older messages were dropped from the live history window; the full
+    // transcript is available from the Bridge.
+    @Default(false) bool olderHistoryAvailable,
+
     // Approval / AskUserQuestion
     @Default(ApprovalState.none()) ApprovalState approval,
 
@@ -47,6 +51,16 @@ abstract class ChatSessionState with _$ChatSessionState {
     String? codexModel,
     ReasoningEffort? codexModelReasoningEffort,
     @Default(CodexSpeed.standard) CodexSpeed codexSpeed,
+
+    // Claude model settings selected for this session (claude_settings).
+    String? claudeModel,
+    ClaudeEffort? claudeEffort,
+    @Default(false) bool claudeFastMode,
+    @Default(false) bool claudeUltracode,
+
+    // Antigravity model / permission modes (system init, antigravity_settings
+    // and session summaries). Null until the Bridge reports them.
+    AntigravitySettings? antigravitySettings,
     @Default(false) bool planMode,
 
     // Sandbox mode - Freezed default is .on but Cubit constructor overrides
@@ -69,10 +83,21 @@ abstract class ChatSessionState with _$ChatSessionState {
     // Codex conversation queue (Bridge is the source of truth).
     QueuedInputItem? queuedInput,
 
+    // Live Claude background tasks (shells, monitors, subagents). The turn can
+    // be idle while these keep running.
+    @Default([]) List<BackgroundTaskInfo> backgroundTasks,
+
     // Persisted Codex thread goal (Bridge/app-server is the source of truth).
     CodexGoal? goal,
     CodexRecoveryInfo? recovery,
   }) = _ChatSessionState;
+}
+
+extension ChatSessionStateBackground on ChatSessionState {
+  /// Claude starts a follow-up turn when a background agent reports back, so
+  /// a result is not final while one is live. Shells and monitors may run
+  /// indefinitely and do not count.
+  bool get hasBackgroundAgents => backgroundTasks.any((task) => task.isAgent);
 }
 
 /// Represents the current approval/question state.

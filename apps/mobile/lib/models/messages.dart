@@ -2,7 +2,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../utils/request_user_input.dart';
+import 'github.dart';
+import 'input_delivery.dart';
 import 'protocol_version.dart';
+
+export 'github.dart';
+export 'input_delivery.dart';
 
 bool isCodexAutoReviewApprovalsReviewer(String? value) {
   return value == 'auto_review' || value == 'guardian_subagent';
@@ -79,6 +84,37 @@ class AssistantMessage {
 // ---- Bridge connection state ----
 
 enum BridgeConnectionState { disconnected, connecting, connected, reconnecting }
+
+/// WebSocket close code the Bridge uses when the API key is missing or wrong.
+const bridgeUnauthorizedCloseCode = 4001;
+
+/// The Bridge rejected the connection because it requires an API key that the
+/// app does not have (or has an outdated one). Reconnecting cannot succeed
+/// until the user re-pairs, e.g. by scanning the Bridge's QR code again.
+class BridgeAuthRejection {
+  final String host;
+  final int? port;
+
+  const BridgeAuthRejection({required this.host, this.port});
+
+  factory BridgeAuthRejection.fromUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return BridgeAuthRejection(
+      host: uri?.host ?? url,
+      port: uri != null && uri.hasPort ? uri.port : null,
+    );
+  }
+
+  /// `host:port` for display.
+  String get label => port == null ? host : '$host:$port';
+
+  @override
+  bool operator ==(Object other) =>
+      other is BridgeAuthRejection && other.host == host && other.port == port;
+
+  @override
+  int get hashCode => Object.hash(host, port);
+}
 
 // ---- Message status (for user messages) ----
 
@@ -203,11 +239,385 @@ class CodexGoal {
 
 enum Provider {
   claude('claude', 'Claude'),
-  codex('codex', 'Codex');
+  codex('codex', 'Codex'),
+  antigravity('antigravity', 'Antigravity');
 
   final String value;
   final String label;
   const Provider(this.value, this.label);
+
+  /// Look up a provider by its wire-format value.
+  static Provider? fromValue(String? value) {
+    for (final provider in values) {
+      if (provider.value == value) return provider;
+    }
+    return null;
+  }
+}
+
+// ---- Antigravity session settings ----
+
+/// A model Antigravity offers for the current account.
+class AntigravityModel {
+  final String id;
+  final String name;
+
+  const AntigravityModel({required this.id, required this.name});
+
+  factory AntigravityModel.fromJson(Map<String, dynamic> json) {
+    final id = json['id'] as String? ?? '';
+    final name = json['name'] as String?;
+    return AntigravityModel(
+      id: id,
+      name: name == null || name.trim().isEmpty ? id : name,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AntigravityModel && other.id == id && other.name == name;
+
+  @override
+  int get hashCode => Object.hash(id, name);
+}
+
+/// A model family Antigravity offers (`gemini-3.8-flash`) with the thinking
+/// levels it can run at. Family and level together make an [AntigravityModel]
+/// id (`gemini-3.8-flash-high`).
+class AntigravityModelOption {
+  final String id;
+  final String name;
+  final List<String> thoughtLevels;
+
+  const AntigravityModelOption({
+    required this.id,
+    required this.name,
+    this.thoughtLevels = const [],
+  });
+
+  static AntigravityModelOption? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    final id = json['id'];
+    if (id is! String || id.isEmpty) return null;
+    final name = json['name'];
+    return AntigravityModelOption(
+      id: id,
+      name: name is String && name.trim().isNotEmpty ? name : id,
+      thoughtLevels: [
+        for (final level in json['thoughtLevels'] as List? ?? const [])
+          if (level is String && level.isNotEmpty) level,
+      ],
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AntigravityModelOption &&
+      other.id == id &&
+      other.name == name &&
+      _listEquals(other.thoughtLevels, thoughtLevels);
+
+  @override
+  int get hashCode => Object.hash(id, name, Object.hashAll(thoughtLevels));
+}
+
+/// Tokens in an Antigravity session's context window.
+class AntigravityContextUsage {
+  final int used;
+  final int size;
+
+  const AntigravityContextUsage({required this.used, required this.size});
+
+  static AntigravityContextUsage? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    final used = json['used'];
+    final size = json['size'];
+    if (used is! num || size is! num || size <= 0) return null;
+    return AntigravityContextUsage(used: used.toInt(), size: size.toInt());
+  }
+
+  /// Share of the window in use, 0 to 1.
+  double get fraction => (used / size).clamp(0, 1).toDouble();
+
+  /// Whole percent in use; at least 1 once anything is used.
+  int get percent => used <= 0 ? 0 : (fraction * 100).round().clamp(1, 100);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AntigravityContextUsage &&
+      other.used == used &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(used, size);
+}
+
+/// Permission modes offered when the Bridge has not reported the account's
+/// own list yet.
+const defaultAntigravityPermissionModes = <PermissionMode>[
+  PermissionMode.defaultMode,
+  PermissionMode.acceptEdits,
+  PermissionMode.plan,
+];
+
+/// Clamp [mode] to a mode a new Antigravity session can start in. [available]
+/// is the account's list from the Bridge, when known.
+PermissionMode antigravityStartPermissionMode(
+  PermissionMode? mode, {
+  List<PermissionMode>? available,
+}) {
+  final modes = available == null || available.isEmpty
+      ? defaultAntigravityPermissionModes
+      : available;
+  return modes.contains(mode) ? mode! : PermissionMode.defaultMode;
+}
+
+PermissionMode? _antigravityPermissionMode(Object? raw) => switch (raw) {
+  'default' => PermissionMode.defaultMode,
+  'acceptEdits' => PermissionMode.acceptEdits,
+  'auto' => PermissionMode.auto,
+  'plan' => PermissionMode.plan,
+  'bypassPermissions' => PermissionMode.bypassPermissions,
+  _ => null,
+};
+
+/// Short label for a thinking level id (`xhigh` -> `XHigh`).
+String antigravityThoughtLevelLabel(String level) => switch (level) {
+  'minimal' => 'Minimal',
+  'low' => 'Low',
+  'medium' => 'Medium',
+  'high' => 'High',
+  'xhigh' => 'XHigh',
+  'max' => 'Max',
+  _ => level,
+};
+
+/// Current and selectable model / permission mode of an Antigravity session
+/// (`antigravity` on system messages, `antigravitySettings` on summaries),
+/// and what a new session offers (`antigravity_catalog`).
+/// The Bridge always sends the whole object, so it replaces the previous one.
+class AntigravitySettings {
+  /// Model id: family and thinking level in one (`gemini-3.8-flash-high`).
+  final String? model;
+  final List<AntigravityModel> models;
+
+  /// Current model family (`gemini-3.8-flash`). Bridges before
+  /// `antigravity_v2` do not report it.
+  final String? baseModel;
+  final List<AntigravityModelOption> modelOptions;
+  final String? thoughtLevel;
+
+  /// Thinking levels the current model offers.
+  final List<String> thoughtLevels;
+  final PermissionMode? permissionMode;
+
+  /// Modes this account can use, in the Bridge's order.
+  final List<PermissionMode> permissionModes;
+
+  /// `login` (Google account) or `api_key`.
+  final String? authMode;
+
+  /// Name of the plan the account is on (`Google AI Ultra`).
+  final String? tierName;
+  final AntigravityContextUsage? contextUsage;
+
+  /// Version of the `agy` CLI on the Bridge machine.
+  final String? agentVersion;
+
+  /// Whether the `agy` CLI for this session advertises `sessionCapabilities.fork`.
+  /// `null` on older Bridges or before initialization completes.
+  final bool? supportsFork;
+
+  const AntigravitySettings({
+    this.model,
+    this.models = const [],
+    this.baseModel,
+    this.modelOptions = const [],
+    this.thoughtLevel,
+    this.thoughtLevels = const [],
+    this.permissionMode,
+    this.permissionModes = const [],
+    this.authMode,
+    this.tierName,
+    this.contextUsage,
+    this.agentVersion,
+    this.supportsFork,
+  });
+
+  static AntigravitySettings? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    String? text(Object? raw) => raw is String && raw.isNotEmpty ? raw : null;
+    final tier = json['tier'];
+    return AntigravitySettings(
+      model: text(json['model']),
+      models: [
+        for (final entry in json['models'] as List? ?? const [])
+          if (entry is Map && entry['id'] is String)
+            AntigravityModel.fromJson(Map<String, dynamic>.from(entry)),
+      ],
+      baseModel: text(json['baseModel']),
+      modelOptions: [
+        for (final entry in json['modelOptions'] as List? ?? const [])
+          ?AntigravityModelOption.fromJsonOrNull(entry),
+      ],
+      thoughtLevel: text(json['thoughtLevel']),
+      thoughtLevels: [
+        for (final level in json['thoughtLevels'] as List? ?? const [])
+          if (level is String && level.isNotEmpty) level,
+      ],
+      permissionMode: _antigravityPermissionMode(json['permissionMode']),
+      permissionModes: [
+        for (final entry in json['permissionModes'] as List? ?? const [])
+          ?_antigravityPermissionMode(entry),
+      ],
+      authMode: json['authMode'] as String?,
+      tierName: tier is Map ? text(tier['name']) : null,
+      contextUsage: AntigravityContextUsage.fromJsonOrNull(
+        json['contextUsage'],
+      ),
+      agentVersion: text(json['agentVersion']),
+      supportsFork: json['supportsFork'] is bool
+          ? json['supportsFork'] as bool
+          : null,
+    );
+  }
+
+  /// Modes to offer in the UI: the account's list, or the safe fallback.
+  List<PermissionMode> get selectablePermissionModes => permissionModes.isEmpty
+      ? defaultAntigravityPermissionModes
+      : permissionModes;
+
+  /// Whether the Bridge reports model families and thinking levels apart.
+  bool get hasModelOptions => modelOptions.isNotEmpty;
+
+  /// The current model family, when the Bridge reports families.
+  AntigravityModelOption? get currentModelOption {
+    final current = baseModel;
+    if (current == null) return null;
+    for (final option in modelOptions) {
+      if (option.id == current) return option;
+    }
+    return null;
+  }
+
+  /// Display name of [model], falling back to its id.
+  String? get modelLabel {
+    final current = model;
+    if (current == null) return null;
+    for (final entry in models) {
+      if (entry.id == current) return entry.name;
+    }
+    return current;
+  }
+
+  /// Display name of the model family, falling back to [modelLabel].
+  String? get baseModelLabel => currentModelOption?.name ?? modelLabel;
+
+  /// Model family with its thinking level (`Gemini 3.8 Flash · High`), or
+  /// the full model name on Bridges that do not report families.
+  String? get modelSummary {
+    final family = currentModelOption?.name;
+    if (family == null) return modelLabel;
+    final level = thoughtLevel;
+    return level == null || !thoughtLevels.contains(level)
+        ? family
+        : '$family · ${antigravityThoughtLevelLabel(level)}';
+  }
+
+  /// What a session just asked for shows until the agent reports its own
+  /// settings: this catalog with the chosen family, level and mode. A
+  /// [model] or [thoughtLevel] the catalog does not list keeps its default.
+  AntigravitySettings forNewSession({
+    String? model,
+    String? thoughtLevel,
+    PermissionMode? permissionMode,
+  }) {
+    AntigravityModelOption? family;
+    for (final option in modelOptions) {
+      if (option.id == (model ?? baseModel)) family = option;
+    }
+    if (family == null) return copyWith(permissionMode: permissionMode);
+    final levels = family.thoughtLevels;
+    final level =
+        thoughtLevel ?? (family.id == baseModel ? this.thoughtLevel : null);
+    return copyWith(
+      baseModel: family.id,
+      thoughtLevel: level != null && levels.contains(level) ? level : null,
+      thoughtLevels: levels,
+      permissionMode: permissionMode,
+    );
+  }
+
+  static const _unset = Object();
+
+  AntigravitySettings copyWith({
+    String? model,
+    String? baseModel,
+    Object? thoughtLevel = _unset,
+    List<String>? thoughtLevels,
+    PermissionMode? permissionMode,
+    Object? supportsFork = _unset,
+  }) => AntigravitySettings(
+    model: model ?? this.model,
+    models: models,
+    baseModel: baseModel ?? this.baseModel,
+    modelOptions: modelOptions,
+    thoughtLevel: identical(thoughtLevel, _unset)
+        ? this.thoughtLevel
+        : thoughtLevel as String?,
+    thoughtLevels: thoughtLevels ?? this.thoughtLevels,
+    permissionMode: permissionMode ?? this.permissionMode,
+    permissionModes: permissionModes,
+    authMode: authMode,
+    tierName: tierName,
+    contextUsage: contextUsage,
+    agentVersion: agentVersion,
+    supportsFork: identical(supportsFork, _unset)
+        ? this.supportsFork
+        : supportsFork as bool?,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AntigravitySettings &&
+      other.model == model &&
+      other.baseModel == baseModel &&
+      other.thoughtLevel == thoughtLevel &&
+      other.permissionMode == permissionMode &&
+      other.authMode == authMode &&
+      other.tierName == tierName &&
+      other.contextUsage == contextUsage &&
+      other.agentVersion == agentVersion &&
+      other.supportsFork == supportsFork &&
+      _listEquals(other.models, models) &&
+      _listEquals(other.modelOptions, modelOptions) &&
+      _listEquals(other.thoughtLevels, thoughtLevels) &&
+      _listEquals(other.permissionModes, permissionModes);
+
+  @override
+  int get hashCode => Object.hash(
+    model,
+    baseModel,
+    thoughtLevel,
+    permissionMode,
+    authMode,
+    tierName,
+    contextUsage,
+    agentVersion,
+    supportsFork,
+    Object.hashAll(models),
+    Object.hashAll(modelOptions),
+    Object.hashAll(thoughtLevels),
+    Object.hashAll(permissionModes),
+  );
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 String? sanitizeCodexModelName(String? model) {
@@ -488,6 +898,15 @@ enum ClaudeEffort {
   const ClaudeEffort(this.value, this.label);
 }
 
+ClaudeEffort? claudeEffortByValue(String? raw) {
+  final value = raw?.trim();
+  if (value == null || value.isEmpty) return null;
+  for (final effort in ClaudeEffort.values) {
+    if (effort.value == value) return effort;
+  }
+  return null;
+}
+
 // ---- Sandbox mode (Claude & Codex) ----
 
 enum SandboxMode {
@@ -542,19 +961,37 @@ ReasoningEffort? reasoningEffortByValue(String? raw) {
   return ReasoningEffort.fromValue(value);
 }
 
-enum CodexSpeed {
-  standard('standard', 'Standard'),
-  fast('fast', 'Fast');
+/// A service tier retains its wire id even when this app does not know it.
+class CodexSpeed {
+  static const standard = CodexSpeed('standard', 'Standard');
+  static const fast = CodexSpeed('fast', 'Fast');
 
   final String value;
   final String label;
-  const CodexSpeed(this.value, this.label);
+  final String? description;
+  const CodexSpeed(this.value, this.label, {this.description});
+
+  factory CodexSpeed.fromJson(Map<String, dynamic> json) => CodexSpeed(
+    codexSpeedFromRaw(json['id'] as String).value,
+    json['name'] as String,
+    description: json['description'] as String?,
+  );
+
+  @override
+  bool operator ==(Object other) => other is CodexSpeed && value == other.value;
+
+  @override
+  int get hashCode => value.hashCode;
 }
 
-CodexSpeed codexSpeedFromRaw(String? raw) => switch (raw?.trim()) {
-  'fast' || 'priority' => CodexSpeed.fast,
-  _ => CodexSpeed.standard,
-};
+CodexSpeed codexSpeedFromRaw(String? raw) {
+  final value = raw?.trim();
+  return switch (value) {
+    null || '' || 'standard' || 'default' => CodexSpeed.standard,
+    'fast' || 'priority' => CodexSpeed.fast,
+    _ => CodexSpeed(value, value),
+  };
+}
 
 enum WebSearchMode {
   disabled('disabled', 'Disabled'),
@@ -574,11 +1011,20 @@ class ImageRef {
   final String mimeType;
   final String? thumbnailUrl;
 
+  /// Source file on the Bridge host, set for images the assistant embedded
+  /// with markdown image syntax.
+  final String? path;
+
+  /// Label the assistant wrote as the image's alt text.
+  final String? alt;
+
   const ImageRef({
     required this.id,
     required this.url,
     required this.mimeType,
     this.thumbnailUrl,
+    this.path,
+    this.alt,
   });
 
   factory ImageRef.fromJson(Map<String, dynamic> json) {
@@ -587,6 +1033,8 @@ class ImageRef {
       url: json['url'] as String,
       mimeType: json['mimeType'] as String,
       thumbnailUrl: json['thumbnailUrl'] as String?,
+      path: json['path'] as String?,
+      alt: json['alt'] as String?,
     );
   }
 }
@@ -654,6 +1102,9 @@ class GalleryImage {
 }
 
 class QueuedInputItem {
+  final String? clientMessageId;
+  final bool waitingForUsageLimit;
+  final String? retryAt;
   final String itemId;
   final String text;
   final String createdAt;
@@ -663,6 +1114,9 @@ class QueuedInputItem {
   final List<Map<String, String>> mentions;
 
   const QueuedInputItem({
+    this.clientMessageId,
+    this.waitingForUsageLimit = false,
+    this.retryAt,
     required this.itemId,
     required this.text,
     required this.createdAt,
@@ -674,6 +1128,9 @@ class QueuedInputItem {
 
   factory QueuedInputItem.fromJson(Map<String, dynamic> json) {
     return QueuedInputItem(
+      clientMessageId: json['clientMessageId'] as String?,
+      waitingForUsageLimit: json['waitingForUsageLimit'] as bool? ?? false,
+      retryAt: json['retryAt'] as String?,
       itemId: json['itemId'] as String? ?? '',
       text: json['text'] as String? ?? '',
       createdAt: json['createdAt'] as String? ?? '',
@@ -704,17 +1161,46 @@ class UsageWindow {
   DateTime? get resetsAtDateTime => DateTime.tryParse(resetsAt);
 }
 
+/// A weekly window scoped to one model (e.g. Fable), labeled by the server.
+class UsageModelWindow extends UsageWindow {
+  final String label;
+
+  const UsageModelWindow({
+    required this.label,
+    required super.utilization,
+    required super.resetsAt,
+  });
+
+  factory UsageModelWindow.fromJson(Map<String, dynamic> json) {
+    return UsageModelWindow(
+      label: json['label'] as String,
+      utilization: (json['utilization'] as num).toDouble(),
+      resetsAt: json['resetsAt'] as String,
+    );
+  }
+}
+
 class UsageInfo {
   final String provider;
+
+  /// Name of the quota group, for providers that report several (Antigravity:
+  /// `Gemini Models`, `Claude and GPT models`).
+  final String? label;
   final UsageWindow? fiveHour;
   final UsageWindow? sevenDay;
+
+  /// Model-scoped weekly windows; empty when the account has none or the
+  /// Bridge predates the field.
+  final List<UsageModelWindow> modelWindows;
   final String? error;
   final UsageResetCredits? resetCredits;
 
   const UsageInfo({
     required this.provider,
+    this.label,
     this.fiveHour,
     this.sevenDay,
+    this.modelWindows = const [],
     this.error,
     this.resetCredits,
   });
@@ -722,12 +1208,17 @@ class UsageInfo {
   factory UsageInfo.fromJson(Map<String, dynamic> json) {
     return UsageInfo(
       provider: json['provider'] as String,
+      label: json['label'] as String?,
       fiveHour: json['fiveHour'] != null
           ? UsageWindow.fromJson(json['fiveHour'] as Map<String, dynamic>)
           : null,
       sevenDay: json['sevenDay'] != null
           ? UsageWindow.fromJson(json['sevenDay'] as Map<String, dynamic>)
           : null,
+      modelWindows: [
+        for (final entry in json['modelWindows'] as List? ?? const [])
+          if (entry is Map<String, dynamic>) UsageModelWindow.fromJson(entry),
+      ],
       error: json['error'] as String?,
       resetCredits: json['resetCredits'] is Map<String, dynamic>
           ? UsageResetCredits.fromJson(json['resetCredits'] as Map<String, dynamic>)
@@ -737,6 +1228,23 @@ class UsageInfo {
 
   bool get hasData => fiveHour != null || sevenDay != null;
   bool get hasError => error != null && !hasData;
+
+  /// Short name of the quota group (`Gemini`, `Claude · GPT`), or null when
+  /// the provider has a single set of limits.
+  String? get groupLabel {
+    final raw = label?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return raw
+        .replaceFirst(RegExp(r'\s+models$', caseSensitive: false), '')
+        .replaceAll(' and ', ' · ');
+  }
+
+  /// [groupLabel] without the spaces around its separators, for narrow
+  /// columns (`Gemini`, `Claude·GPT`).
+  String? get compactGroupLabel => groupLabel?.replaceAll(' · ', '·');
+
+  /// Key that tells groups of one provider apart.
+  String get usageKey => label == null ? provider : '$provider:$label';
 }
 
 class UsageResetCredits {
@@ -805,9 +1313,28 @@ String _normalizeToolResultContent(dynamic content) {
 
 // ---- Server messages ----
 
+class ProjectSetupResultMessage implements ServerMessage {
+  final String requestId;
+  final String? projectPath;
+  final String? error;
+  final List<String> copiedFiles;
+  ProjectSetupResultMessage({
+    required this.requestId,
+    this.projectPath,
+    this.error,
+    this.copiedFiles = const [],
+  });
+}
+
 sealed class ServerMessage {
   factory ServerMessage.fromJson(Map<String, dynamic> json) {
     return switch (json['type'] as String) {
+      'project_setup_result' => ProjectSetupResultMessage(
+        requestId: json['requestId'] as String,
+        projectPath: json['projectPath'] as String?,
+        error: json['error'] as String?,
+        copiedFiles: (json['copiedFiles'] as List?)?.cast<String>() ?? const [],
+      ),
       'system' => SystemMessage(
         subtype: json['subtype'] as String? ?? '',
         sessionId: json['sessionId'] as String?,
@@ -830,6 +1357,9 @@ sealed class ServerMessage {
         sandboxMode: json['sandboxMode'] as String?,
         modelReasoningEffort: json['modelReasoningEffort'] as String?,
         serviceTier: json['serviceTier'] as String?,
+        effort: json['effort'] as String?,
+        fastMode: json['fastMode'] as bool?,
+        ultracode: json['ultracode'] as bool?,
         networkAccessEnabled: json['networkAccessEnabled'] as bool?,
         webSearchMode: json['webSearchMode'] as String?,
         slashCommands:
@@ -837,6 +1367,13 @@ sealed class ServerMessage {
                 ?.map((e) => e as String)
                 .toList() ??
             const [],
+        slashCommandDescriptions: {
+          for (final entry
+              in (json['slashCommandDescriptions'] as Map?)?.entries ??
+                  const <MapEntry<Object?, Object?>>[])
+            if (entry.key is String && entry.value is String)
+              entry.key as String: entry.value as String,
+        },
         skills:
             (json['skills'] as List?)?.map((e) => e as String).toList() ??
             const [],
@@ -872,6 +1409,8 @@ sealed class ServerMessage {
         worktreeBranch: json['worktreeBranch'] as String?,
         clearContext: json['clearContext'] as bool? ?? false,
         sourceSessionId: json['sourceSessionId'] as String?,
+        forked: json['forked'] == true,
+        handoff: json['handoff'] == true,
         resumeRequestId: json['resumeRequestId'] as String?,
         requestId: json['requestId'] as String?,
         tipCode: json['tipCode'] as String?,
@@ -880,12 +1419,19 @@ sealed class ServerMessage {
                 json['codexCliJoin'] as Map<String, dynamic>,
               )
             : null,
+        antigravity: AntigravitySettings.fromJsonOrNull(json['antigravity']),
       ),
       'assistant' => AssistantServerMessage(
         message: AssistantMessage.fromJson(
           json['message'] as Map<String, dynamic>,
         ),
         messageUuid: json['messageUuid'] as String?,
+        images:
+            (json['images'] as List?)
+                ?.whereType<Map<String, dynamic>>()
+                .map(ImageRef.fromJson)
+                .toList() ??
+            const [],
       ),
       'tool_result' => ToolResultMessage(
         toolUseId: json['toolUseId'] as String,
@@ -913,6 +1459,7 @@ sealed class ServerMessage {
         inputTokens: json['inputTokens'] as int?,
         cachedInputTokens: json['cachedInputTokens'] as int?,
         outputTokens: json['outputTokens'] as int?,
+        thoughtTokens: (json['thoughtTokens'] as num?)?.toInt(),
         toolCalls: json['toolCalls'] as int?,
         fileEdits: json['fileEdits'] as int?,
       ),
@@ -970,7 +1517,12 @@ sealed class ServerMessage {
         messages: (json['messages'] as List)
             .map((m) => ServerMessage.fromJson(m as Map<String, dynamic>))
             .toList(),
+        olderHistoryAvailable: json['olderHistoryAvailable'] == true,
       ),
+      'context_compaction' => ContextCompactionMessage.fromJson(json),
+      'agent_activity' => AgentActivityMessage.fromJson(json),
+      'session_recap' => SessionRecapMessage.fromJson(json),
+      'session_transcript' => SessionTranscriptMessage.fromJson(json),
       'history_delta' => HistoryDeltaMessage(
         filtered: json['filtered'] == true,
         sessionId: json['sessionId'] as String?,
@@ -994,6 +1546,21 @@ sealed class ServerMessage {
             ? ProcessStatus.fromString(json['status'] as String)
             : null,
         reason: json['reason'] as String? ?? 'compacted',
+        olderHistoryAvailable: json['olderHistoryAvailable'] == true,
+      ),
+      'background_tasks' => BackgroundTasksMessage(
+        sessionId: json['sessionId'] as String?,
+        tasks:
+            (json['tasks'] as List?)
+                ?.whereType<Map>()
+                .map(
+                  (task) => BackgroundTaskInfo.fromJson(
+                    Map<String, dynamic>.from(task),
+                  ),
+                )
+                .whereType<BackgroundTaskInfo>()
+                .toList() ??
+            const [],
       ),
       'conversation_queue' => ConversationQueueMessage(
         sessionId: json['sessionId'] as String?,
@@ -1024,6 +1591,7 @@ sealed class ServerMessage {
         toolUseId: json['toolUseId'] as String,
         toolName: json['toolName'] as String,
         input: Map<String, dynamic>.from(json['input'] as Map),
+        autoReview: PermissionAutoReview.fromJsonOrNull(json['autoReview']),
       ),
       'permission_resolved' => PermissionResolvedMessage(
         toolUseId: json['toolUseId'] as String,
@@ -1040,6 +1608,7 @@ sealed class ServerMessage {
         claudeModels:
             (json['claudeModels'] as List?)?.map((e) => e as String).toList() ??
             const [],
+        claudeModelOptions: ClaudeModelOption.listFromSessionList(json),
         claudeModelEfforts:
             (json['claudeModelEfforts'] as Map?)?.map(
               (key, value) => MapEntry(
@@ -1067,6 +1636,20 @@ sealed class ServerMessage {
               ),
             ) ??
             const {},
+        codexModelServiceTierMetadata:
+            (json['codexModelServiceTierMetadata'] as Map?)?.map(
+              (key, value) => MapEntry(
+                key as String,
+                (value as List)
+                    .map(
+                      (entry) => CodexSpeed.fromJson(
+                        Map<String, dynamic>.from(entry as Map),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ) ??
+            const {},
         codexProfiles:
             (json['codexProfiles'] as List?)
                 ?.map((e) => e as String)
@@ -1076,6 +1659,7 @@ sealed class ServerMessage {
         codexAutoReviewDisabled:
             json['codexAutoReviewDisabled'] as bool? ?? false,
         bridgeVersion: json['bridgeVersion'] as String?,
+        bridgeInstanceId: json['bridgeInstanceId'] as String?,
         protocolVersion: json['protocolVersion'] as int?,
         minimumProtocolVersion: json['minimumProtocolVersion'] as int?,
         protocolCapabilities:
@@ -1096,6 +1680,10 @@ sealed class ServerMessage {
         workspaceKind: json['workspaceKind'] as String?,
         requestScope: json['requestScope'] as String?,
         requestId: json['requestId'] as String?,
+        pinnedSessions: (json['pinnedSessions'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(RecentSession.fromJson)
+            .toList(),
       ),
       'past_history' => PastHistoryMessage(
         claudeSessionId: json['claudeSessionId'] as String? ?? '',
@@ -1220,6 +1808,7 @@ sealed class ServerMessage {
         requestId: json['requestId'] as String?,
       ),
       'diff_result' => DiffResultMessage(
+        hasCommits: json['hasCommits'] as bool?,
         projectPath: json['projectPath'] as String?,
         requestId: json['requestId'] as String?,
         staged: json['staged'] as bool?,
@@ -1253,6 +1842,159 @@ sealed class ServerMessage {
             .toList(),
         mainBranch: json['mainBranch'] as String?,
         error: json['error'] as String?,
+      ),
+      'git_log_result' => GitLogResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        skip: (json['skip'] as num?)?.toInt() ?? 0,
+        commits: [
+          for (final commit in json['commits'] as List? ?? const [])
+            if (commit is Map)
+              GitLogCommit.fromJson(Map<String, dynamic>.from(commit)),
+        ],
+        hasMore: json['hasMore'] as bool? ?? false,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'git_commit_diff_result' => GitCommitDiffResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        commit: json['commit'] as String? ?? '',
+        diff: json['diff'] as String? ?? '',
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'file_edit_content' => FileEditContentMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        filePath: json['filePath'] as String? ?? '',
+        content: json['content'] as String? ?? '',
+        sha256: json['sha256'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'ai_settings_list' => AiSettingsListMessage(
+        requestId: json['requestId'] as String?,
+        roots: [
+          for (final root in json['roots'] as List? ?? const [])
+            if (root is Map && root['path'] is String)
+              AiSettingsRoot(
+                id: root['id'] as String? ?? '',
+                path: root['path'] as String,
+                files: [
+                  for (final file in root['files'] as List? ?? const [])
+                    if (file is String) file,
+                ],
+                truncated: root['truncated'] == true,
+              ),
+        ],
+        error: json['error'] as String?,
+      ),
+      'write_file_result' => WriteFileResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        filePath: json['filePath'] as String? ?? '',
+        sha256: json['sha256'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+        currentSha256: json['currentSha256'] as String?,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'github_list_result' => GitHubListResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        kind: GitHubItemKind.fromWire(json['kind']),
+        repository: json['repository'] as String?,
+        items: [
+          for (final item in json['items'] as List? ?? const [])
+            if (item is Map)
+              GitHubItemSummary.fromJson(Map<String, dynamic>.from(item)),
+        ],
+        error: GitHubError.fromJson(json['error']),
+      ),
+      'github_item_result' => GitHubItemResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        kind: GitHubItemKind.fromWire(json['kind']),
+        number: (json['number'] as num?)?.toInt() ?? 0,
+        item: json['item'] is Map
+            ? GitHubItemDetail.fromJson(
+                Map<String, dynamic>.from(json['item'] as Map),
+              )
+            : null,
+        error: GitHubError.fromJson(json['error']),
+      ),
+      'github_runs_result' => GitHubRunsResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        repository: json['repository'] as String?,
+        runs: [
+          for (final run in json['runs'] as List? ?? const [])
+            if (run is Map)
+              GitHubWorkflowRunSummary.fromJson(Map<String, dynamic>.from(run)),
+        ],
+        error: GitHubError.fromJson(json['error']),
+      ),
+      'github_run_result' => GitHubRunResultMessage(
+        requestId: json['requestId'] as String?,
+        projectPath: json['projectPath'] as String?,
+        runId: (json['runId'] as num?)?.toInt() ?? 0,
+        run: json['run'] is Map
+            ? GitHubWorkflowRunDetail.fromJson(
+                Map<String, dynamic>.from(json['run'] as Map),
+              )
+            : null,
+        error: GitHubError.fromJson(json['error']),
+      ),
+      'terminal_list_result' => TerminalListResultMessage(
+        requestId: json['requestId'] as String,
+        terminals: [
+          for (final item in json['terminals'] as List? ?? const [])
+            if (item is Map)
+              TerminalSummary.fromJson(Map<String, dynamic>.from(item)),
+        ],
+        projectCwd: json['projectCwd'] as String?,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'terminal_open_result' => TerminalOpenResultMessage(
+        requestId: json['requestId'] as String,
+        terminal: json['terminal'] is Map
+            ? TerminalSummary.fromJson(
+                Map<String, dynamic>.from(json['terminal'] as Map),
+              )
+            : null,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'terminal_attach_result' => TerminalAttachResultMessage(
+        requestId: json['requestId'] as String,
+        terminalId: json['terminalId'] as String,
+        terminal: json['terminal'] is Map
+            ? TerminalSummary.fromJson(
+                Map<String, dynamic>.from(json['terminal'] as Map),
+              )
+            : null,
+        replayData: json['replayData'] as String?,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
+      ),
+      'terminal_output' => TerminalOutputMessage(
+        terminalId: json['terminalId'] as String,
+        data: json['data'] as String,
+      ),
+      'terminal_exit' => TerminalExitMessage(
+        terminalId: json['terminalId'] as String,
+        exitCode: (json['exitCode'] as num?)?.toInt(),
+        signal: (json['signal'] as num?)?.toInt(),
+        closed: json['closed'] as bool? ?? false,
+      ),
+      'terminal_close_result' => TerminalCloseResultMessage(
+        requestId: json['requestId'] as String,
+        terminalId: json['terminalId'] as String,
+        error: json['error'] as String?,
+        errorCode: json['errorCode'] as String?,
       ),
       'worktree_removed' => WorktreeRemovedMessage(
         projectPath: json['projectPath'] as String?,
@@ -1292,6 +2034,10 @@ sealed class ServerMessage {
         mode: json['mode'] as String? ?? 'both',
         error: json['error'] as String?,
       ),
+      'conversation_rewound' => const ConversationRewoundMessage(),
+      'input_retracted' => InputRetractedMessage(
+        text: json['text'] as String? ?? '',
+      ),
       'input_ack' => InputAckMessage(
         sessionId: json['sessionId'] as String?,
         clientMessageId: json['clientMessageId'] as String?,
@@ -1302,6 +2048,11 @@ sealed class ServerMessage {
         sessionId: json['sessionId'] as String?,
         clientMessageId: json['clientMessageId'] as String?,
         reason: json['reason'] as String?,
+      ),
+      'antigravity_catalog' => AntigravityCatalogMessage(
+        requestId: json['requestId'] as String?,
+        catalog: AntigravitySettings.fromJsonOrNull(json['catalog']),
+        error: json['error'] as String?,
       ),
       'usage_result' => UsageResultMessage(
         providers: (json['providers'] as List)
@@ -1377,6 +2128,36 @@ sealed class ServerMessage {
               )
             : null,
         error: json['error'] as String?,
+      ),
+      'pins' => PinsMessage(
+        sessions: [
+          for (final pin in json['sessions'] as List? ?? const [])
+            if (pin is Map &&
+                pin['provider'] is String &&
+                pin['sessionId'] is String)
+              (
+                provider: pin['provider'] as String,
+                sessionId: pin['sessionId'] as String,
+                projectPath: pin['projectPath'] as String? ?? '',
+              ),
+        ],
+        projects: (json['projects'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+      ),
+      'shared_state' => SharedStateMessage(
+        storeId: json['storeId'] as String? ?? '',
+        entries: Map<String, Object?>.from(
+          json['entries'] as Map? ?? const <String, Object?>{},
+        ),
+      ),
+      'shared_state_changed' => SharedStateChangedMessage(
+        key: json['key'] as String? ?? '',
+        value: json['value'],
+        mutationId: json['mutationId'] as String?,
+      ),
+      'shared_state_seeded' => SharedStateSeededMessage(
+        storeId: json['storeId'] as String? ?? '',
       ),
       'prompt_history_status' => PromptHistoryStatusMessage(
         bridgeInstanceId: json['bridgeInstanceId'] as String? ?? '',
@@ -1702,9 +2483,19 @@ class SystemMessage implements ServerMessage {
   final String? sandboxMode;
   final String? modelReasoningEffort;
   final String? serviceTier;
+
+  /// Claude effort level (claude_settings).
+  final String? effort;
+
+  /// Claude fast mode (claude_settings).
+  final bool? fastMode;
+  final bool? ultracode;
   final bool? networkAccessEnabled;
   final String? webSearchMode;
   final List<String> slashCommands;
+
+  /// Descriptions for [slashCommands] the session reported, by command name.
+  final Map<String, String> slashCommandDescriptions;
   final List<String> skills;
   final List<CodexSkillMetadata> skillMetadata;
   final List<String> apps;
@@ -1715,10 +2506,20 @@ class SystemMessage implements ServerMessage {
   final String? worktreeBranch;
   final bool clearContext;
   final String? sourceSessionId;
+
+  /// session_created for a fork: the source session keeps running.
+  final bool forked;
+
+  /// session_created for a handoff: the session continues [sourceSessionId],
+  /// which has been stopped, in another provider.
+  final bool handoff;
   final String? resumeRequestId;
   final String? requestId;
   final String? tipCode;
   final CodexCliJoinTarget? codexCliJoin;
+
+  /// Antigravity session settings (`init`, `antigravity_settings`).
+  final AntigravitySettings? antigravity;
   const SystemMessage({
     required this.subtype,
     this.sessionId,
@@ -1736,9 +2537,13 @@ class SystemMessage implements ServerMessage {
     this.sandboxMode,
     this.modelReasoningEffort,
     this.serviceTier,
+    this.effort,
+    this.fastMode,
+    this.ultracode,
     this.networkAccessEnabled,
     this.webSearchMode,
     this.slashCommands = const [],
+    this.slashCommandDescriptions = const {},
     this.skills = const [],
     this.skillMetadata = const [],
     this.apps = const [],
@@ -1749,10 +2554,13 @@ class SystemMessage implements ServerMessage {
     this.worktreeBranch,
     this.clearContext = false,
     this.sourceSessionId,
+    this.forked = false,
+    this.handoff = false,
     this.resumeRequestId,
     this.requestId,
     this.tipCode,
     this.codexCliJoin,
+    this.antigravity,
   });
 }
 
@@ -1775,7 +2583,15 @@ class CodexCliJoinTarget {
 class AssistantServerMessage implements ServerMessage {
   final AssistantMessage message;
   final String? messageUuid;
-  const AssistantServerMessage({required this.message, this.messageUuid});
+
+  /// Local images the assistant embedded with `![label](path)`, registered
+  /// by the Bridge so they can be shown below the message.
+  final List<ImageRef> images;
+  const AssistantServerMessage({
+    required this.message,
+    this.messageUuid,
+    this.images = const [],
+  });
 }
 
 class ToolResultMessage implements ServerMessage {
@@ -1807,6 +2623,7 @@ class ResultMessage implements ServerMessage {
   final int? inputTokens;
   final int? cachedInputTokens;
   final int? outputTokens;
+  final int? thoughtTokens;
   final int? toolCalls;
   final int? fileEdits;
   const ResultMessage({
@@ -1821,6 +2638,7 @@ class ResultMessage implements ServerMessage {
     this.inputTokens,
     this.cachedInputTokens,
     this.outputTokens,
+    this.thoughtTokens,
     this.toolCalls,
     this.fileEdits,
   });
@@ -1937,7 +2755,216 @@ class StatusMessage implements ServerMessage {
 
 class HistoryMessage implements ServerMessage {
   final List<ServerMessage> messages;
-  const HistoryMessage({required this.messages});
+
+  /// The Bridge or app cache dropped older messages from this window. The
+  /// full conversation is available through `get_session_transcript`.
+  final bool olderHistoryAvailable;
+  const HistoryMessage({
+    required this.messages,
+    this.olderHistoryAvailable = false,
+  });
+}
+
+/// A context compaction boundary. Messages before it are summarized in the
+/// model context. See docs/context-compaction.md.
+class ContextCompactionMessage implements ServerMessage {
+  final String? id;
+  final String provider;
+
+  /// `manual` (/compact) or `auto`.
+  final String? trigger;
+  final int? preTokens;
+  final int? postTokens;
+
+  /// Claude only. Codex summaries are not readable.
+  final String? summary;
+  final String? timestamp;
+
+  const ContextCompactionMessage({
+    this.id,
+    required this.provider,
+    this.trigger,
+    this.preTokens,
+    this.postTokens,
+    this.summary,
+    this.timestamp,
+  });
+
+  factory ContextCompactionMessage.fromJson(
+    Map<String, dynamic> json, {
+    String? fallbackProvider,
+  }) {
+    final summary = json['summary'];
+    return ContextCompactionMessage(
+      id: json['id'] as String?,
+      provider: json['provider'] as String? ?? fallbackProvider ?? 'claude',
+      trigger: json['trigger'] as String?,
+      preTokens: (json['preTokens'] as num?)?.toInt(),
+      postTokens: (json['postTokens'] as num?)?.toInt(),
+      summary: summary is String && summary.trim().isNotEmpty ? summary : null,
+      timestamp: json['timestamp'] as String?,
+    );
+  }
+
+  bool get isManual => trigger == 'manual';
+  bool get isAuto => trigger == 'auto';
+}
+
+/// Ephemeral mid-turn live agent activity state (`agent_activity`).
+class AgentActivityInfo {
+  final String? summary;
+  final String? toolName;
+  final String? toolUseId;
+  final String? toolHint;
+  final bool preparingTool;
+  final int? elapsedSeconds;
+  final int? thinkingTokens;
+  final String? phase;
+
+  const AgentActivityInfo({
+    this.summary,
+    this.toolName,
+    this.toolUseId,
+    this.toolHint,
+    this.preparingTool = false,
+    this.elapsedSeconds,
+    this.thinkingTokens,
+    this.phase,
+  });
+
+  factory AgentActivityInfo.fromJson(Map<String, dynamic> json) {
+    String? nonEmpty(Object? v) =>
+        v is String && v.trim().isNotEmpty ? v.trim() : null;
+    return AgentActivityInfo(
+      summary: nonEmpty(json['summary']),
+      toolName: nonEmpty(json['toolName']),
+      toolUseId: nonEmpty(json['toolUseId']),
+      toolHint: nonEmpty(json['toolHint']),
+      preparingTool: json['preparingTool'] == true,
+      elapsedSeconds: (json['elapsedSeconds'] as num?)?.toInt(),
+      thinkingTokens: (json['thinkingTokens'] as num?)?.toInt(),
+      phase: nonEmpty(json['phase']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgentActivityInfo &&
+          summary == other.summary &&
+          toolName == other.toolName &&
+          toolUseId == other.toolUseId &&
+          toolHint == other.toolHint &&
+          preparingTool == other.preparingTool &&
+          elapsedSeconds == other.elapsedSeconds &&
+          thinkingTokens == other.thinkingTokens &&
+          phase == other.phase;
+
+  @override
+  int get hashCode => Object.hash(
+    summary,
+    toolName,
+    toolUseId,
+    toolHint,
+    preparingTool,
+    elapsedSeconds,
+    thinkingTokens,
+    phase,
+  );
+}
+
+class AgentActivityMessage implements ServerMessage {
+  final String? sessionId;
+  final AgentActivityInfo? activity;
+
+  const AgentActivityMessage({this.sessionId, this.activity});
+
+  factory AgentActivityMessage.fromJson(Map<String, dynamic> json) {
+    final raw = json['activity'];
+    return AgentActivityMessage(
+      sessionId: json['sessionId'] as String?,
+      activity: raw is Map
+          ? AgentActivityInfo.fromJson(Map<String, dynamic>.from(raw))
+          : null,
+    );
+  }
+}
+
+/// Claude session recap (`away_summary` or `/recap` command output).
+class SessionRecapMessage implements ServerMessage {
+  final String content;
+  final String? source;
+  final String? timestamp;
+
+  const SessionRecapMessage({
+    required this.content,
+    this.source,
+    this.timestamp,
+  });
+
+  factory SessionRecapMessage.fromJson(Map<String, dynamic> json) {
+    return SessionRecapMessage(
+      content: (json['content'] as String? ?? '').trim(),
+      source: json['source'] as String?,
+      timestamp: json['timestamp'] as String?,
+    );
+  }
+}
+
+/// Local marker for messages dropped from the live history window; never
+/// received from the wire.
+class OlderHistoryMarkerMessage implements ServerMessage {
+  const OlderHistoryMarkerMessage();
+}
+
+/// Local trailing row while the session status is `compacting`; never
+/// received from the wire.
+class ContextCompactingMessage implements ServerMessage {
+  const ContextCompactingMessage();
+}
+
+/// Request id prefix of `get_session_transcript`; responses and errors with
+/// it belong to the transcript screen, not the chat.
+const sessionTranscriptRequestIdPrefix = 'transcript-';
+
+bool isSessionTranscriptRequestId(String? requestId) =>
+    requestId?.startsWith(sessionTranscriptRequestIdPrefix) ?? false;
+
+/// One page of the full read-only session transcript.
+class SessionTranscriptMessage implements ServerMessage {
+  final String sessionId;
+  final String requestId;
+  final String provider;
+  final int startIndex;
+  final int endIndex;
+  final int total;
+  final List<PastMessage> messages;
+
+  const SessionTranscriptMessage({
+    required this.sessionId,
+    required this.requestId,
+    required this.provider,
+    required this.startIndex,
+    required this.endIndex,
+    required this.total,
+    required this.messages,
+  });
+
+  factory SessionTranscriptMessage.fromJson(Map<String, dynamic> json) =>
+      SessionTranscriptMessage(
+        sessionId: json['sessionId'] as String? ?? '',
+        requestId: json['requestId'] as String? ?? '',
+        provider: json['provider'] as String? ?? 'claude',
+        startIndex: (json['startIndex'] as num?)?.toInt() ?? 0,
+        endIndex: (json['endIndex'] as num?)?.toInt() ?? 0,
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        messages: (json['messages'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PastMessage.fromJson)
+            .toList(),
+      );
+
+  bool get hasOlder => startIndex > 0;
 }
 
 class HistoryEntry {
@@ -1987,6 +3014,7 @@ class HistorySnapshotMessage implements ServerMessage {
   final List<HistoryEntry> entries;
   final ProcessStatus? status;
   final String reason;
+  final bool olderHistoryAvailable;
 
   const HistorySnapshotMessage({
     this.sessionId,
@@ -1995,6 +3023,7 @@ class HistorySnapshotMessage implements ServerMessage {
     required this.entries,
     this.status,
     required this.reason,
+    this.olderHistoryAvailable = false,
   });
 }
 
@@ -2024,14 +3053,93 @@ class ToolSuggestionApp {
   }
 }
 
+/// Optional auto-review escalation metadata attached to a
+/// [PermissionRequestMessage] (e.g. Antigravity ACP 1.5.25+ `autoReview`).
+class PermissionAutoReview {
+  final String? decision;
+  final String? mode;
+  final String? reason;
+  final String? triggerType;
+  final String? triggerReason;
+  final String? triggerRule;
+  final Map<String, dynamic> raw;
+
+  const PermissionAutoReview({
+    this.decision,
+    this.mode,
+    this.reason,
+    this.triggerType,
+    this.triggerReason,
+    this.triggerRule,
+    this.raw = const {},
+  });
+
+  bool get isEscalated => decision == 'escalated';
+
+  String? get effectiveReason {
+    final tReason = triggerReason?.trim();
+    if (tReason != null && tReason.isNotEmpty) return tReason;
+    final topReason = reason?.trim();
+    if (topReason != null && topReason.isNotEmpty) return topReason;
+    return null;
+  }
+
+  static PermissionAutoReview? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    final map = Map<String, dynamic>.from(json);
+    if (map.isEmpty) return null;
+    String? text(Object? raw) {
+      if (raw is! String) return null;
+      final trimmed = raw.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    final trigger = map['trigger'] is Map
+        ? Map<String, dynamic>.from(map['trigger'] as Map)
+        : null;
+    return PermissionAutoReview(
+      decision: text(map['decision']),
+      mode: text(map['mode']),
+      reason: text(map['reason']),
+      triggerType: text(trigger?['type']),
+      triggerReason: text(trigger?['reason']),
+      triggerRule: text(trigger?['rule']),
+      raw: map,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PermissionAutoReview &&
+      other.decision == decision &&
+      other.mode == mode &&
+      other.reason == reason &&
+      other.triggerType == triggerType &&
+      other.triggerReason == triggerReason &&
+      other.triggerRule == triggerRule;
+
+  @override
+  int get hashCode => Object.hash(
+    decision,
+    mode,
+    reason,
+    triggerType,
+    triggerReason,
+    triggerRule,
+  );
+}
+
+/// Bridge prompt request, covering permission approvals and user questions.
 class PermissionRequestMessage implements ServerMessage {
   final String toolUseId;
   final String toolName;
   final Map<String, dynamic> input;
+  final PermissionAutoReview? autoReview;
   const PermissionRequestMessage({
     required this.toolUseId,
     required this.toolName,
     required this.input,
+    this.autoReview,
   });
 
   bool get isRequestUserInputApproval =>
@@ -2453,6 +3561,11 @@ List<String> _buildCommonSecondaryDetails(
 }) {
   final lines = <String>[];
 
+  // An Antigravity swarm worker asks through its coordinator's session.
+  if (_nonEmptyString(input['swarmWorker']) case final worker?) {
+    lines.add('Swarm worker: $worker');
+  }
+
   if (includeReason) {
     final reason = _visibleReason(
       input['reason'],
@@ -2644,18 +3757,86 @@ class ThinkingDeltaMessage implements ServerMessage {
   const ThinkingDeltaMessage({required this.text});
 }
 
+/// A Claude model choice as reported by the Agent SDK (same list as the CLI
+/// `/model` picker). [value] is what gets sent back to the Bridge.
+class ClaudeModelOption {
+  final String value;
+  final String? displayName;
+  final String? description;
+
+  /// Claude Code fast mode is available for this model.
+  final bool supportsFastMode;
+
+  const ClaudeModelOption({
+    required this.value,
+    this.displayName,
+    this.description,
+    this.supportsFastMode = false,
+  });
+
+  /// The SDK labels the default model "Default (recommended)"; the suffix
+  /// pushes the effort label out of the compact settings chips, so drop it.
+  String get label {
+    final name = displayName?.replaceFirst(_recommendedSuffix, '').trim();
+    return name == null || name.isEmpty ? value : name;
+  }
+
+  static final _recommendedSuffix = RegExp(
+    r'\s*\(recommended\)\s*$',
+    caseSensitive: false,
+  );
+
+  static ClaudeModelOption? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final value = json['value'];
+    if (value is! String || value.isEmpty) return null;
+    final displayName = json['displayName'];
+    final description = json['description'];
+    return ClaudeModelOption(
+      value: value,
+      displayName: displayName is String && displayName.isNotEmpty
+          ? displayName
+          : null,
+      description: description is String && description.isNotEmpty
+          ? description
+          : null,
+      supportsFastMode: json['supportsFastMode'] == true,
+    );
+  }
+
+  /// Older Bridges only send `claudeModels`; synthesize plain options then.
+  static List<ClaudeModelOption> listFromSessionList(
+    Map<String, dynamic> json,
+  ) {
+    final options = (json['claudeModelOptions'] as List?)
+        ?.map(fromJson)
+        .whereType<ClaudeModelOption>()
+        .toList();
+    if (options != null && options.isNotEmpty) return options;
+    return [
+      for (final model
+          in (json['claudeModels'] as List?)?.whereType<String>() ??
+              const <String>[])
+        ClaudeModelOption(value: model),
+    ];
+  }
+}
+
 class SessionListMessage implements ServerMessage {
   final List<SessionInfo> sessions;
   final List<String> allowedDirs;
   final List<String> claudeModels;
+  final List<ClaudeModelOption> claudeModelOptions;
   final Map<String, List<String>> claudeModelEfforts;
   final List<String> codexModels;
   final Map<String, List<String>> codexModelReasoningEfforts;
   final Map<String, List<String>> codexModelServiceTiers;
+  final Map<String, List<CodexSpeed>> codexModelServiceTierMetadata;
   final List<String> codexProfiles;
   final String? defaultCodexProfile;
   final bool codexAutoReviewDisabled;
   final String? bridgeVersion;
+  final String? bridgeInstanceId;
   final int? protocolVersion;
   final int? minimumProtocolVersion;
   final Set<String> protocolCapabilities;
@@ -2663,19 +3844,61 @@ class SessionListMessage implements ServerMessage {
     required this.sessions,
     this.allowedDirs = const [],
     this.claudeModels = const [],
+    this.claudeModelOptions = const [],
     this.claudeModelEfforts = const {},
     this.codexModels = const [],
     this.codexModelReasoningEfforts = const {},
     this.codexModelServiceTiers = const {},
+    this.codexModelServiceTierMetadata = const {},
     this.codexProfiles = const [],
     this.defaultCodexProfile,
     this.codexAutoReviewDisabled = false,
     this.bridgeVersion,
+    this.bridgeInstanceId,
     this.protocolVersion,
     this.minimumProtocolVersion,
     this.protocolCapabilities = const {},
   });
 }
+
+/// Provider-qualified identity of a recent (provider) session.
+typedef RecentSessionRef = ({String provider, String sessionId});
+
+/// One project in `list_recent_sessions.projectFilters` / `pinnedProjects`.
+class RecentProjectFilter {
+  final String? projectPath;
+  final String? projectId;
+  final String? workspaceKind;
+
+  const RecentProjectFilter({
+    this.projectPath,
+    this.projectId,
+    this.workspaceKind,
+  });
+
+  /// Decode an app filter key: `project:<id>` or a folder path.
+  factory RecentProjectFilter.fromKey(String key) {
+    const prefix = 'project:';
+    if (key.startsWith(prefix) && key.length > prefix.length) {
+      return RecentProjectFilter(
+        projectId: key.substring(prefix.length),
+        workspaceKind: 'project',
+      );
+    }
+    return RecentProjectFilter(projectPath: key);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'projectPath': ?projectPath,
+    'projectId': ?projectId,
+    'workspaceKind': ?workspaceKind,
+  };
+}
+
+RecentSessionRef recentSessionRefOf(RecentSession session) => (
+  provider: session.provider ?? Provider.claude.value,
+  sessionId: session.sessionId,
+);
 
 class RecentSessionsMessage implements ServerMessage {
   final List<RecentSession> sessions;
@@ -2687,6 +3910,11 @@ class RecentSessionsMessage implements ServerMessage {
   final String? workspaceKind;
   final String? requestScope;
   final String? requestId;
+
+  /// Requested pinned sessions matching the listing filters, independent of
+  /// pagination. Null when the Bridge does not support it or no pins were
+  /// requested.
+  final List<RecentSession>? pinnedSessions;
   const RecentSessionsMessage({
     required this.sessions,
     this.hasMore = false,
@@ -2697,6 +3925,7 @@ class RecentSessionsMessage implements ServerMessage {
     this.workspaceKind,
     this.requestScope,
     this.requestId,
+    this.pinnedSessions,
   });
 
   String? get projectFilterKey {
@@ -3210,6 +4439,7 @@ class DiffResultMessage implements ServerMessage, ProjectCorrelatedMessage {
   @override
   final String? requestId;
   final bool? staged;
+  final bool? hasCommits;
   final String diff;
   final String? error;
   final String? errorCode;
@@ -3218,6 +4448,7 @@ class DiffResultMessage implements ServerMessage, ProjectCorrelatedMessage {
     this.projectPath,
     this.requestId,
     this.staged,
+    this.hasCommits,
     required this.diff,
     this.error,
     this.errorCode,
@@ -3251,6 +4482,436 @@ class DiffImageResultMessage
     this.error,
     this.oldBase64,
     this.newBase64,
+  });
+}
+
+/// One commit of the project's history (`git_log_result`).
+class GitLogCommit {
+  final String hash;
+  final String shortHash;
+  final List<String> parents;
+  final String authorName;
+
+  /// Author date in the device's time zone, or null when unparseable.
+  final DateTime? authoredAt;
+
+  /// Decorations as git prints them: `HEAD -> main`, `origin/main`, `tag: v1`.
+  final List<String> refs;
+  final String subject;
+  final String body;
+
+  const GitLogCommit({
+    required this.hash,
+    required this.shortHash,
+    this.parents = const [],
+    this.authorName = '',
+    this.authoredAt,
+    this.refs = const [],
+    this.subject = '',
+    this.body = '',
+  });
+
+  bool get isMerge => parents.length > 1;
+
+  factory GitLogCommit.fromJson(Map<String, dynamic> json) {
+    final hash = json['hash'] as String? ?? '';
+    final shortHash = json['shortHash'] as String?;
+    return GitLogCommit(
+      hash: hash,
+      shortHash: shortHash == null || shortHash.isEmpty
+          ? (hash.length > 7 ? hash.substring(0, 7) : hash)
+          : shortHash,
+      parents: [
+        for (final parent in json['parents'] as List? ?? const [])
+          if (parent is String) parent,
+      ],
+      authorName: json['authorName'] as String? ?? '',
+      authoredAt: DateTime.tryParse(json['authoredAt'] as String? ?? '')
+          ?.toLocal(),
+      refs: [
+        for (final ref in json['refs'] as List? ?? const [])
+          if (ref is String) ref,
+      ],
+      subject: json['subject'] as String? ?? '',
+      body: json['body'] as String? ?? '',
+    );
+  }
+}
+
+/// One page of the project's commit history, newest first.
+class GitLogResultMessage implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+
+  /// Offset from HEAD this page starts at.
+  final int skip;
+  final List<GitLogCommit> commits;
+  final bool hasMore;
+  final String? error;
+  final String? errorCode;
+
+  const GitLogResultMessage({
+    this.requestId,
+    this.projectPath,
+    this.skip = 0,
+    this.commits = const [],
+    this.hasMore = false,
+    this.error,
+    this.errorCode,
+  });
+}
+
+/// Unified diff of one commit against its first parent.
+class GitCommitDiffResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final String commit;
+  final String diff;
+  final String? error;
+  final String? errorCode;
+
+  const GitCommitDiffResultMessage({
+    this.requestId,
+    this.projectPath,
+    required this.commit,
+    this.diff = '',
+    this.error,
+    this.errorCode,
+  });
+}
+
+/// The whole text of a file, loaded for editing (never truncated).
+class FileEditContentMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final String filePath;
+  final String content;
+
+  /// Hash of the bytes on disk; sent back as `baseSha256` when saving.
+  final String? sha256;
+  final int? sizeBytes;
+  final String? error;
+  final String? errorCode;
+
+  const FileEditContentMessage({
+    this.requestId,
+    this.projectPath,
+    required this.filePath,
+    this.content = '',
+    this.sha256,
+    this.sizeBytes,
+    this.error,
+    this.errorCode,
+  });
+}
+
+/// One global AI settings folder on the Bridge's machine.
+class AiSettingsRoot {
+  /// `claude`, `codex` or `agents`.
+  final String id;
+
+  /// Absolute path; the `projectPath` of edit requests for its files.
+  final String path;
+
+  /// Editable files, relative to [path].
+  final List<String> files;
+  final bool truncated;
+
+  const AiSettingsRoot({
+    required this.id,
+    required this.path,
+    this.files = const [],
+    this.truncated = false,
+  });
+}
+
+/// The global AI settings files the editor may open.
+class AiSettingsListMessage implements ServerMessage {
+  final String? requestId;
+  final List<AiSettingsRoot> roots;
+  final String? error;
+
+  const AiSettingsListMessage({
+    this.requestId,
+    this.roots = const [],
+    this.error,
+  });
+}
+
+/// Outcome of saving a file from the editor.
+class WriteFileResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final String filePath;
+
+  /// Hash of the saved bytes; absent when nothing was written.
+  final String? sha256;
+  final int? sizeBytes;
+
+  /// Hash on disk when the save was refused as a conflict.
+  final String? currentSha256;
+  final String? error;
+  final String? errorCode;
+
+  const WriteFileResultMessage({
+    this.requestId,
+    this.projectPath,
+    required this.filePath,
+    this.sha256,
+    this.sizeBytes,
+    this.currentSha256,
+    this.error,
+    this.errorCode,
+  });
+}
+
+/// Open pull requests or issues of the project's GitHub repository.
+class GitHubListResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final GitHubItemKind kind;
+
+  /// `owner/name`.
+  final String? repository;
+  final List<GitHubItemSummary> items;
+  final GitHubError? error;
+
+  const GitHubListResultMessage({
+    this.requestId,
+    this.projectPath,
+    required this.kind,
+    this.repository,
+    this.items = const [],
+    this.error,
+  });
+}
+
+/// Body and latest comments of one pull request or issue.
+class GitHubItemResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final GitHubItemKind kind;
+  final int number;
+  final GitHubItemDetail? item;
+  final GitHubError? error;
+
+  const GitHubItemResultMessage({
+    this.requestId,
+    this.projectPath,
+    required this.kind,
+    required this.number,
+    this.item,
+    this.error,
+  });
+}
+
+/// Recent GitHub Actions workflow runs of the project's repository.
+class GitHubRunsResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+
+  /// `owner/name`.
+  final String? repository;
+  final List<GitHubWorkflowRunSummary> runs;
+  final GitHubError? error;
+
+  const GitHubRunsResultMessage({
+    this.requestId,
+    this.projectPath,
+    this.repository,
+    this.runs = const [],
+    this.error,
+  });
+}
+
+/// Jobs and steps of one GitHub Actions workflow run.
+class GitHubRunResultMessage
+    implements ServerMessage, ProjectCorrelatedMessage {
+  @override
+  final String? requestId;
+  @override
+  final String? projectPath;
+  final int runId;
+  final GitHubWorkflowRunDetail? run;
+  final GitHubError? error;
+
+  const GitHubRunResultMessage({
+    this.requestId,
+    this.projectPath,
+    required this.runId,
+    this.run,
+    this.error,
+  });
+}
+
+/// Summary of an interactive PTY session running on the Bridge host.
+class TerminalSummary {
+  final String terminalId;
+  final String cwd;
+  final String? sessionId;
+  final String shell;
+  final String title;
+  final int cols;
+  final int rows;
+  final String createdAt;
+  final bool exited;
+  final int? exitCode;
+
+  const TerminalSummary({
+    required this.terminalId,
+    required this.cwd,
+    this.sessionId,
+    required this.shell,
+    required this.title,
+    required this.cols,
+    required this.rows,
+    required this.createdAt,
+    required this.exited,
+    this.exitCode,
+  });
+
+  factory TerminalSummary.fromJson(Map<String, dynamic> json) {
+    return TerminalSummary(
+      terminalId: json['terminalId'] as String? ?? '',
+      cwd: json['cwd'] as String? ?? '',
+      sessionId: json['sessionId'] as String?,
+      shell: json['shell'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      cols: (json['cols'] as num?)?.toInt() ?? 80,
+      rows: (json['rows'] as num?)?.toInt() ?? 24,
+      createdAt: json['createdAt'] as String? ?? '',
+      exited: json['exited'] as bool? ?? false,
+      exitCode: (json['exitCode'] as num?)?.toInt(),
+    );
+  }
+
+  TerminalSummary copyWith({
+    int? cols,
+    int? rows,
+    bool? exited,
+    int? exitCode,
+  }) {
+    return TerminalSummary(
+      terminalId: terminalId,
+      cwd: cwd,
+      sessionId: sessionId,
+      shell: shell,
+      title: title,
+      cols: cols ?? this.cols,
+      rows: rows ?? this.rows,
+      createdAt: createdAt,
+      exited: exited ?? this.exited,
+      exitCode: exitCode ?? this.exitCode,
+    );
+  }
+}
+
+class TerminalListResultMessage implements ServerMessage {
+  final String requestId;
+  final List<TerminalSummary> terminals;
+
+  /// Canonical form of the requested project path, comparable with
+  /// [TerminalSummary.cwd].
+  final String? projectCwd;
+  final String? error;
+  final String? errorCode;
+
+  const TerminalListResultMessage({
+    required this.requestId,
+    this.terminals = const [],
+    this.projectCwd,
+    this.error,
+    this.errorCode,
+  });
+}
+
+class TerminalOpenResultMessage implements ServerMessage {
+  final String requestId;
+  final TerminalSummary? terminal;
+  final String? error;
+  final String? errorCode;
+
+  const TerminalOpenResultMessage({
+    required this.requestId,
+    this.terminal,
+    this.error,
+    this.errorCode,
+  });
+}
+
+class TerminalAttachResultMessage implements ServerMessage {
+  final String requestId;
+  final String terminalId;
+  final TerminalSummary? terminal;
+  final String? replayData;
+  final String? error;
+  final String? errorCode;
+
+  const TerminalAttachResultMessage({
+    required this.requestId,
+    required this.terminalId,
+    this.terminal,
+    this.replayData,
+    this.error,
+    this.errorCode,
+  });
+}
+
+class TerminalOutputMessage implements ServerMessage {
+  final String terminalId;
+  final String data;
+
+  const TerminalOutputMessage({required this.terminalId, required this.data});
+}
+
+class TerminalExitMessage implements ServerMessage {
+  final String terminalId;
+  final int? exitCode;
+  final int? signal;
+
+  /// The terminal was removed from the Bridge (closed by a client or evicted
+  /// while idle) and can no longer be attached.
+  final bool closed;
+
+  const TerminalExitMessage({
+    required this.terminalId,
+    this.exitCode,
+    this.signal,
+    this.closed = false,
+  });
+}
+
+class TerminalCloseResultMessage implements ServerMessage {
+  final String requestId;
+  final String terminalId;
+  final String? error;
+  final String? errorCode;
+
+  const TerminalCloseResultMessage({
+    required this.requestId,
+    required this.terminalId,
+    this.error,
+    this.errorCode,
   });
 }
 
@@ -3364,6 +5025,20 @@ class RewindResultMessage implements ServerMessage {
   });
 }
 
+/// The conversation was rewound in place (message edit or retract). Cached
+/// history is stale; clients drop it and fetch the session history again.
+class ConversationRewoundMessage implements ServerMessage {
+  const ConversationRewoundMessage();
+}
+
+/// The interrupted prompt was removed from the conversation so the user can
+/// edit and resend it. Sent before the replacement session's
+/// `session_created`.
+class InputRetractedMessage implements ServerMessage {
+  final String text;
+  const InputRetractedMessage({required this.text});
+}
+
 class InputAckMessage implements ServerMessage {
   final String? sessionId;
   final String? clientMessageId;
@@ -3379,6 +5054,65 @@ class InputAckMessage implements ServerMessage {
     this.acceptedSeq,
     this.queued = false,
   });
+}
+
+/// A live background task of a Claude session (shell, monitor, subagent).
+class BackgroundTaskInfo {
+  final String taskId;
+  final String taskType;
+  final String? description;
+  final String? subagentType;
+  final String? summary;
+  final String? lastToolName;
+
+  /// For an Antigravity swarm worker: its place in the order workers joined,
+  /// from 0. Picks its colour, the same one as on its board posts.
+  final int? swarmIndex;
+
+  const BackgroundTaskInfo({
+    required this.taskId,
+    required this.taskType,
+    this.description,
+    this.subagentType,
+    this.summary,
+    this.lastToolName,
+    this.swarmIndex,
+  });
+
+  static const _agentTaskTypes = {
+    'local_agent',
+    'remote_agent',
+    'local_workflow',
+    'codex_agent',
+    'antigravity_agent',
+  };
+
+  /// Agents, as opposed to shells, monitors and terminals.
+  bool get isAgent => _agentTaskTypes.contains(taskType);
+
+  static BackgroundTaskInfo? fromJson(Map<String, dynamic> json) {
+    final taskId = json['taskId'];
+    if (taskId is! String || taskId.isEmpty) return null;
+    return BackgroundTaskInfo(
+      taskId: taskId,
+      taskType: json['taskType'] as String? ?? 'unknown',
+      description: json['description'] as String?,
+      subagentType: json['subagentType'] as String?,
+      summary: json['summary'] as String?,
+      lastToolName: json['lastToolName'] as String?,
+      swarmIndex: switch (json['swarmIndex']) {
+        final num index when index >= 0 => index.toInt(),
+        _ => null,
+      },
+    );
+  }
+}
+
+/// Full set of live background tasks for a session; replaces the previous set.
+class BackgroundTasksMessage implements ServerMessage {
+  final String? sessionId;
+  final List<BackgroundTaskInfo> tasks;
+  const BackgroundTasksMessage({this.sessionId, required this.tasks});
 }
 
 class ConversationQueueMessage implements ServerMessage {
@@ -3460,6 +5194,14 @@ class UsageResetResultMessage implements ServerMessage {
   final String? outcome;
   final String? error;
   const UsageResetResultMessage({required this.requestId, this.outcome, this.error});
+}
+
+/// What a new Antigravity session offers, or why it could not be read.
+class AntigravityCatalogMessage implements ServerMessage {
+  final String? requestId;
+  final AntigravitySettings? catalog;
+  final String? error;
+  const AntigravityCatalogMessage({this.requestId, this.catalog, this.error});
 }
 
 class RecordingListMessage implements ServerMessage {
@@ -3724,6 +5466,52 @@ class PromptHistoryMutationResultMessage implements ServerMessage {
     this.entry,
     this.error,
   });
+}
+
+/// A pinned session as the Bridge stores it.
+typedef PinnedSessionEntry = ({
+  String provider,
+  String sessionId,
+  String projectPath,
+});
+
+/// Pinned sessions and projects shared by every client of the Bridge.
+class PinsMessage implements ServerMessage {
+  final List<PinnedSessionEntry> sessions;
+  final List<String> projects;
+
+  const PinsMessage({required this.sessions, required this.projects});
+}
+
+/// Every entry the Bridge shares between its clients.
+class SharedStateMessage implements ServerMessage {
+  /// Identifies the Bridge's store; changes when its file is lost.
+  final String storeId;
+  final Map<String, Object?> entries;
+
+  const SharedStateMessage({required this.storeId, required this.entries});
+}
+
+/// One shared entry changed; [value] is null when the key is absent.
+class SharedStateChangedMessage implements ServerMessage {
+  final String key;
+  final Object? value;
+
+  /// The `mutationId` of the `set_shared_state` that caused the change.
+  final String? mutationId;
+
+  const SharedStateChangedMessage({
+    required this.key,
+    required this.value,
+    this.mutationId,
+  });
+}
+
+/// The Bridge finished adopting the entries offered by this client.
+class SharedStateSeededMessage implements ServerMessage {
+  final String storeId;
+
+  const SharedStateSeededMessage({required this.storeId});
 }
 
 class PromptHistoryStatusMessage implements ServerMessage {
@@ -4069,6 +5857,12 @@ class PastMessage {
   final List<ImageRef> images;
   final String? toolResultContent;
   final List<AssistantContent> content;
+
+  /// Set when [role] is `compaction`.
+  final ContextCompactionMessage? compaction;
+
+  /// Set when [role] is `recap`.
+  final SessionRecapMessage? recap;
   const PastMessage({
     required this.role,
     this.uuid,
@@ -4080,6 +5874,8 @@ class PastMessage {
     this.images = const [],
     this.toolResultContent,
     required this.content,
+    this.compaction,
+    this.recap,
   });
 
   factory PastMessage.fromJson(Map<String, dynamic> json) {
@@ -4110,6 +5906,19 @@ class PastMessage {
           const [],
       toolResultContent: rawContent is String ? rawContent : null,
       content: contentList,
+      compaction: json['role'] == 'compaction'
+          ? ContextCompactionMessage.fromJson({
+              ...?(json['compaction'] as Map<String, dynamic>?),
+              'id': json['uuid'],
+              'timestamp': json['timestamp'],
+            }, fallbackProvider: json['provider'] as String?)
+          : null,
+      recap: json['role'] == 'recap'
+          ? SessionRecapMessage.fromJson({
+              ...?(json['recap'] as Map<String, dynamic>?),
+              'timestamp': json['timestamp'],
+            })
+          : null,
     );
   }
 }
@@ -4156,6 +5965,39 @@ class SessionWorkspaceInfo {
       );
 }
 
+/// Field of a recent session that matched the search query.
+enum RecentSessionSearchField {
+  name,
+  firstPrompt,
+  lastPrompt,
+  summary,
+  project,
+  branch,
+  content,
+}
+
+class RecentSessionSearchMatch {
+  final RecentSessionSearchField field;
+
+  /// Text around the first transcript hit (content matches only).
+  final String? snippet;
+
+  const RecentSessionSearchMatch({required this.field, this.snippet});
+
+  static RecentSessionSearchMatch? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final field = RecentSessionSearchField.values
+        .where((value) => value.name == json['field'])
+        .firstOrNull;
+    if (field == null) return null;
+    final snippet = json['snippet'];
+    return RecentSessionSearchMatch(
+      field: field,
+      snippet: snippet is String && snippet.isNotEmpty ? snippet : null,
+    );
+  }
+}
+
 class RecentSession {
   final String sessionId;
   final String? provider;
@@ -4189,6 +6031,10 @@ class RecentSession {
   final List<String> codexAdditionalWritableRoots;
   final SessionWorkspaceInfo? workspace;
 
+  /// Which field matched the search query (`recent_sessions.searchMatch`).
+  /// Only present on search results from Bridges that report it.
+  final RecentSessionSearchMatch? searchMatch;
+
   const RecentSession({
     required this.sessionId,
     this.provider,
@@ -4219,6 +6065,7 @@ class RecentSession {
     this.codexWebSearchMode,
     this.codexAdditionalWritableRoots = const [],
     this.workspace,
+    this.searchMatch,
   });
 
   ExecutionMode get resolvedExecutionMode => deriveExecutionMode(
@@ -4293,6 +6140,7 @@ class RecentSession {
         ),
         _ => null,
       },
+      searchMatch: RecentSessionSearchMatch.tryParse(json['searchMatch']),
     );
   }
 
@@ -4351,6 +6199,7 @@ class RecentSession {
       codexWebSearchMode: codexWebSearchMode,
       codexAdditionalWritableRoots: codexAdditionalWritableRoots,
       workspace: workspace,
+      searchMatch: searchMatch,
     );
   }
 
@@ -4389,11 +6238,72 @@ class RecentSession {
       codexWebSearchMode: codexWebSearchMode,
       codexAdditionalWritableRoots: codexAdditionalWritableRoots,
       workspace: workspace,
+      searchMatch: searchMatch,
     );
   }
 }
 
 // ---- Session info (for multi-session) ----
+
+/// A message from another agent session that waits to be delivered
+/// (docs/session-messaging.md).
+class SessionInboxItem {
+  final String id;
+
+  /// `message`, `notice`, `reply` or `failure`.
+  final String kind;
+  final String senderName;
+  final String senderProvider;
+  final String senderSessionId;
+  final String preview;
+
+  const SessionInboxItem({
+    required this.id,
+    required this.kind,
+    required this.senderName,
+    required this.senderProvider,
+    required this.senderSessionId,
+    required this.preview,
+  });
+
+  static SessionInboxItem? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    final from = json['from'];
+    final id = json['id'];
+    if (id is! String || from is! Map) return null;
+    return SessionInboxItem(
+      id: id,
+      kind: json['kind'] as String? ?? 'message',
+      senderName: from['name'] as String? ?? '',
+      senderProvider: from['provider'] as String? ?? '',
+      senderSessionId: from['sessionId'] as String? ?? '',
+      preview: json['preview'] as String? ?? '',
+    );
+  }
+}
+
+/// The waiting messages of one session.
+class SessionInbox {
+  final List<SessionInboxItem> items;
+
+  /// Delivery stopped at the limit of turns other sessions may start; it
+  /// goes on once the user writes in the session.
+  final bool heldByLimit;
+
+  const SessionInbox({required this.items, this.heldByLimit = false});
+
+  /// Null for no inbox, or one without messages.
+  static SessionInbox? fromJsonOrNull(Object? json) {
+    if (json is! Map) return null;
+    final raw = json['items'];
+    final items = [
+      if (raw is List)
+        for (final item in raw) ?SessionInboxItem.fromJsonOrNull(item),
+    ];
+    if (items.isEmpty) return null;
+    return SessionInbox(items: items, heldByLimit: json['heldByLimit'] == true);
+  }
+}
 
 class SessionInfo {
   final String id;
@@ -4416,6 +6326,11 @@ class SessionInfo {
   final String? executionMode;
   final bool planMode;
   final String? model;
+
+  /// Claude effort / fast mode selected for this session (claudeSettings).
+  final String? claudeEffort;
+  final bool claudeFastMode;
+  final bool claudeUltracode;
   final String? codexApprovalPolicy;
   final String? codexApprovalsReviewer;
   final String? codexPermissionsMode;
@@ -4428,8 +6343,26 @@ class SessionInfo {
   final bool? codexNetworkAccessEnabled;
   final String? codexWebSearchMode;
   final List<String> codexAdditionalWritableRoots;
+
+  /// Model and permission modes of an Antigravity session.
+  final AntigravitySettings? antigravitySettings;
+
+  /// Oldest unresolved user prompt, including permissions and questions.
   final PermissionRequestMessage? pendingPermission;
   final QueuedInputItem? queuedInput;
+
+  /// Messages from other sessions that wait to be delivered to this one.
+  final SessionInbox? sessionInbox;
+
+  /// Live background tasks. The turn may be idle while these run.
+  final int backgroundTaskCount;
+
+  /// Agents among [backgroundTaskCount].
+  final int backgroundAgentCount;
+
+  /// Running Bridge terminals in this session's directory. Sessions that
+  /// share the directory all count them. 0 from a Bridge without terminals.
+  final int terminalCount;
   final SessionWorkspaceInfo? workspace;
 
   const SessionInfo({
@@ -4451,6 +6384,9 @@ class SessionInfo {
     this.executionMode,
     this.planMode = false,
     this.model,
+    this.claudeEffort,
+    this.claudeFastMode = false,
+    this.claudeUltracode = false,
     this.codexApprovalPolicy,
     this.codexApprovalsReviewer,
     this.codexPermissionsMode,
@@ -4463,8 +6399,13 @@ class SessionInfo {
     this.codexNetworkAccessEnabled,
     this.codexWebSearchMode,
     this.codexAdditionalWritableRoots = const [],
+    this.antigravitySettings,
     this.pendingPermission,
     this.queuedInput,
+    this.sessionInbox,
+    this.backgroundTaskCount = 0,
+    this.backgroundAgentCount = 0,
+    this.terminalCount = 0,
     this.workspace,
   });
 
@@ -4509,6 +6450,9 @@ class SessionInfo {
     String? executionMode,
     bool? planMode,
     String? model,
+    String? claudeEffort,
+    bool? claudeFastMode,
+    bool? claudeUltracode,
     String? codexApprovalPolicy,
     String? codexApprovalsReviewer,
     String? codexPermissionsMode,
@@ -4520,10 +6464,14 @@ class SessionInfo {
     bool? codexNetworkAccessEnabled,
     String? codexWebSearchMode,
     List<String>? codexAdditionalWritableRoots,
+    AntigravitySettings? antigravitySettings,
     PermissionRequestMessage? pendingPermission,
     bool clearPermission = false,
     QueuedInputItem? queuedInput,
     bool clearQueuedInput = false,
+    int? backgroundTaskCount,
+    int? backgroundAgentCount,
+    int? terminalCount,
   }) {
     return SessionInfo(
       id: id,
@@ -4544,6 +6492,9 @@ class SessionInfo {
       executionMode: executionMode ?? this.executionMode,
       planMode: planMode ?? this.planMode,
       model: model ?? this.model,
+      claudeEffort: claudeEffort ?? this.claudeEffort,
+      claudeFastMode: claudeFastMode ?? this.claudeFastMode,
+      claudeUltracode: claudeUltracode ?? this.claudeUltracode,
       codexApprovalPolicy: codexApprovalPolicy ?? this.codexApprovalPolicy,
       codexApprovalsReviewer:
           codexApprovalsReviewer ?? this.codexApprovalsReviewer,
@@ -4560,16 +6511,22 @@ class SessionInfo {
       codexWebSearchMode: codexWebSearchMode ?? this.codexWebSearchMode,
       codexAdditionalWritableRoots:
           codexAdditionalWritableRoots ?? this.codexAdditionalWritableRoots,
+      antigravitySettings: antigravitySettings ?? this.antigravitySettings,
       pendingPermission: clearPermission
           ? null
           : (pendingPermission ?? this.pendingPermission),
       queuedInput: clearQueuedInput ? null : (queuedInput ?? this.queuedInput),
+      sessionInbox: sessionInbox,
+      backgroundTaskCount: backgroundTaskCount ?? this.backgroundTaskCount,
+      backgroundAgentCount: backgroundAgentCount ?? this.backgroundAgentCount,
+      terminalCount: terminalCount ?? this.terminalCount,
       workspace: workspace,
     );
   }
 
   factory SessionInfo.fromJson(Map<String, dynamic> json) {
     final codexSettings = json['codexSettings'] as Map<String, dynamic>?;
+    final claudeSettings = json['claudeSettings'] as Map<String, dynamic>?;
     final permJson = json['pendingPermission'] as Map<String, dynamic>?;
     final queueJson = json['queuedInput'] as Map<String, dynamic>?;
     return SessionInfo(
@@ -4600,6 +6557,9 @@ class SessionInfo {
         permissionMode: json['permissionMode'] as String?,
       ),
       model: json['model'] as String?,
+      claudeEffort: claudeSettings?['effort'] as String?,
+      claudeFastMode: claudeSettings?['fastMode'] == true,
+      claudeUltracode: claudeSettings?['ultracode'] == true,
       codexApprovalPolicy: resolveCodexApprovalPolicy(
         approvalPolicy: codexSettings?['approvalPolicy'] as String?,
         executionMode: json['executionMode'] as String?,
@@ -4619,16 +6579,26 @@ class SessionInfo {
       codexAdditionalWritableRoots: _stringList(
         codexSettings?['additionalWritableRoots'],
       ),
+      antigravitySettings: AntigravitySettings.fromJsonOrNull(
+        json['antigravitySettings'],
+      ),
       pendingPermission: permJson != null
           ? PermissionRequestMessage(
               toolUseId: permJson['toolUseId'] as String,
               toolName: permJson['toolName'] as String,
               input: Map<String, dynamic>.from(permJson['input'] as Map),
+              autoReview: PermissionAutoReview.fromJsonOrNull(
+                permJson['autoReview'],
+              ),
             )
           : null,
       queuedInput: queueJson != null
           ? QueuedInputItem.fromJson(queueJson)
           : null,
+      sessionInbox: SessionInbox.fromJsonOrNull(json['sessionInbox']),
+      backgroundTaskCount: json['backgroundTaskCount'] as int? ?? 0,
+      backgroundAgentCount: json['backgroundAgentCount'] as int? ?? 0,
+      terminalCount: json['terminalCount'] as int? ?? 0,
       workspace: switch (json['workspace']) {
         final Map workspace => SessionWorkspaceInfo.fromJson(
           Map<String, dynamic>.from(workspace),
@@ -4643,9 +6613,21 @@ class SessionInfo {
 
 class ClientMessage {
   final Map<String, dynamic> _json;
-  ClientMessage._(this._json);
-  factory ClientMessage.raw(Map<String, dynamic> json) =>
-      ClientMessage._(Map<String, dynamic>.from(json));
+  final String? originBridgeInstanceId;
+  ClientMessage._(this._json, {this.originBridgeInstanceId});
+  factory ClientMessage.raw(
+    Map<String, dynamic> json, {
+    String? originBridgeInstanceId,
+  }) => ClientMessage._(
+    Map<String, dynamic>.from(json),
+    originBridgeInstanceId: originBridgeInstanceId,
+  );
+
+  ClientMessage withOriginBridgeInstanceId(String? bridgeInstanceId) =>
+      ClientMessage._(
+        Map<String, dynamic>.from(_json),
+        originBridgeInstanceId: bridgeInstanceId,
+      );
 
   String get type => _json['type'] as String;
 
@@ -4653,15 +6635,21 @@ class ClientMessage {
     int? deliveryRevision,
     bool performanceMode = false,
     Map<String, bool> sessionPerformanceModes = const {},
+    Map<String, bool>? performanceFilter,
+    Map<String, Map<String, bool>>? sessionPerformanceFilters,
     String? appVersion,
     int protocolVersion = appProtocolMaxVersion,
     int minimumProtocolVersion = appProtocolMinVersion,
     List<String> supportedServerMessages = const [
+      'agent_activity',
+      'background_tasks',
+      'context_compaction',
       'conversation_queue',
       'goal_state',
       'codex_recovery_state',
       'guardian_approval',
       'history_delta',
+      'pins',
       'history_snapshot',
       'git_status_result',
       'prompt_history_status',
@@ -4669,6 +6657,12 @@ class ClientMessage {
       'push_registration_result',
       'session_context',
       'session_activity',
+      'session_recap',
+      'shared_state',
+      'shared_state_changed',
+      'shared_state_seeded',
+      'terminal_output',
+      'terminal_exit',
     ],
   }) {
     return ClientMessage._(<String, dynamic>{
@@ -4676,6 +6670,8 @@ class ClientMessage {
       'deliveryRevision': ?deliveryRevision,
       'performanceMode': performanceMode,
       'sessionPerformanceModes': sessionPerformanceModes,
+      'performanceFilter': ?performanceFilter,
+      'sessionPerformanceFilters': ?sessionPerformanceFilters,
       'protocolVersion': protocolVersion,
       'minimumProtocolVersion': minimumProtocolVersion,
       'appVersion': ?appVersion,
@@ -4686,6 +6682,7 @@ class ClientMessage {
 
   factory ClientMessage.start(
     String projectPath, {
+    String? initialPrompt,
     String? sessionId,
     bool? continueMode,
     String? permissionMode,
@@ -4695,6 +6692,8 @@ class ClientMessage {
     String? codexPermissionsMode,
     bool? planMode,
     String? effort,
+    bool? claudeFastMode,
+    bool? claudeUltracode,
     int? maxTurns,
     double? maxBudgetUsd,
     String? fallbackModel,
@@ -4720,6 +6719,7 @@ class ClientMessage {
   }) {
     return ClientMessage._(<String, dynamic>{
       'type': 'start',
+      'initialPrompt': ?initialPrompt,
       'projectPath': projectPath,
       'sessionId': ?sessionId,
       if (continueMode == true) 'continue': true,
@@ -4730,6 +6730,8 @@ class ClientMessage {
       'codexPermissionsMode': ?codexPermissionsMode,
       'planMode': ?planMode,
       'effort': ?effort,
+      'claudeFastMode': ?claudeFastMode,
+      'claudeUltracode': ?claudeUltracode,
       'maxTurns': ?maxTurns,
       'maxBudgetUsd': ?maxBudgetUsd,
       'fallbackModel': ?fallbackModel,
@@ -4766,6 +6768,7 @@ class ClientMessage {
     Map<String, String>? skill,
     List<Map<String, String>>? skills,
     List<Map<String, String>>? mentions,
+    InputDelivery? delivery,
   }) {
     return ClientMessage._(<String, dynamic>{
       'type': 'input',
@@ -4777,6 +6780,7 @@ class ClientMessage {
       'skill': ?skill,
       if (skills != null && skills.isNotEmpty) 'skills': skills,
       if (mentions != null && mentions.isNotEmpty) 'mentions': mentions,
+      'delivery': ?delivery?.value,
     });
   }
 
@@ -4805,6 +6809,19 @@ class ClientMessage {
       'type': 'steer_queued_input',
       'sessionId': sessionId,
       'itemId': itemId,
+    });
+  }
+
+  /// Drop the messages from other sessions that wait for [sessionId]: one
+  /// ([itemId]) or all of them.
+  factory ClientMessage.discardSessionMessages({
+    required String sessionId,
+    String? itemId,
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'discard_session_messages',
+      'sessionId': sessionId,
+      'itemId': ?itemId,
     });
   }
 
@@ -4877,6 +6894,23 @@ class ClientMessage {
       'model': model,
       'modelReasoningEffort': ?modelReasoningEffort,
       'sessionId': ?sessionId,
+    });
+  }
+
+  factory ClientMessage.setClaudeSettings({
+    required String sessionId,
+    String? model,
+    ClaudeEffort? effort,
+    bool? fastMode,
+    bool? ultracode,
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'set_claude_settings',
+      'sessionId': sessionId,
+      'model': ?model,
+      'effort': ?effort?.value,
+      'fastMode': ?fastMode,
+      'ultracode': ?ultracode,
     });
   }
 
@@ -4992,6 +7026,23 @@ class ClientMessage {
   factory ClientMessage.getHistory(String sessionId) =>
       ClientMessage._({'type': 'get_history', 'sessionId': sessionId});
 
+  /// Requires `context_compaction_v1`; older Bridges answer
+  /// `unsupported_message`.
+  factory ClientMessage.getSessionTranscript({
+    required String sessionId,
+    required String requestId,
+    int? beforeIndex,
+    bool untilLatestCompaction = false,
+    int? limit,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'get_session_transcript',
+    'sessionId': sessionId,
+    'requestId': requestId,
+    'beforeIndex': ?beforeIndex,
+    if (untilLatestCompaction) 'untilLatestCompaction': true,
+    'limit': ?limit,
+  });
+
   factory ClientMessage.getHistoryDelta(
     String sessionId, {
     required int sinceSeq,
@@ -5065,6 +7116,15 @@ class ClientMessage {
     String? provider,
     bool? namedOnly,
     String? searchQuery,
+    List<RecentSessionRef>? pinnedSessions,
+    List<RecentProjectFilter>? projectFilters,
+    String? modifiedAfter,
+    String? modifiedBefore,
+    String? dateField,
+    bool? pinnedOnly,
+    List<RecentProjectFilter>? pinnedProjects,
+    bool? searchContent,
+    bool includeAntigravity = false,
   }) {
     return ClientMessage._(<String, dynamic>{
       'type': 'list_recent_sessions',
@@ -5078,8 +7138,55 @@ class ClientMessage {
       'provider': ?provider,
       'namedOnly': ?namedOnly,
       'searchQuery': ?searchQuery,
+      if (pinnedSessions != null && pinnedSessions.isNotEmpty)
+        'pinnedSessions': [
+          for (final pin in pinnedSessions)
+            {'provider': pin.provider, 'sessionId': pin.sessionId},
+        ],
+      if (projectFilters != null && projectFilters.isNotEmpty)
+        'projectFilters': [for (final f in projectFilters) f.toJson()],
+      'modifiedAfter': ?modifiedAfter,
+      'modifiedBefore': ?modifiedBefore,
+      'dateField': ?dateField,
+      'pinnedOnly': ?pinnedOnly,
+      if (pinnedProjects != null && pinnedProjects.isNotEmpty)
+        'pinnedProjects': [for (final f in pinnedProjects) f.toJson()],
+      'searchContent': ?searchContent,
+      // Antigravity rows join the unfiltered listing only on request.
+      if (includeAntigravity && provider == null) 'includeAntigravity': true,
     });
   }
+
+  /// Switch the model of a running Antigravity session.
+  factory ClientMessage.setAntigravityModel(
+    String model, {
+    required String sessionId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'set_antigravity_model',
+    'sessionId': sessionId,
+    'model': model,
+  });
+
+  /// Switch the model family and/or thinking level of a running Antigravity
+  /// session. Needs a Bridge with `antigravity_v2`.
+  factory ClientMessage.setAntigravitySettings({
+    required String sessionId,
+    String? model,
+    String? thoughtLevel,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'set_antigravity_settings',
+    'sessionId': sessionId,
+    'model': ?model,
+    'thoughtLevel': ?thoughtLevel,
+  });
+
+  /// Ask what a new Antigravity session offers (models, thinking levels,
+  /// modes, plan, CLI version). Needs a Bridge with `antigravity_v2`.
+  factory ClientMessage.getAntigravityCatalog({String? requestId}) =>
+      ClientMessage._(<String, dynamic>{
+        'type': 'get_antigravity_catalog',
+        'requestId': ?requestId,
+      });
 
   factory ClientMessage.resumeSession(
     String sessionId,
@@ -5091,6 +7198,8 @@ class ClientMessage {
     String? codexPermissionsMode,
     bool? planMode,
     String? effort,
+    bool? claudeFastMode,
+    bool? claudeUltracode,
     int? maxTurns,
     double? maxBudgetUsd,
     String? fallbackModel,
@@ -5121,6 +7230,8 @@ class ClientMessage {
       'codexPermissionsMode': ?codexPermissionsMode,
       'planMode': ?planMode,
       'effort': ?effort,
+      'claudeFastMode': ?claudeFastMode,
+      'claudeUltracode': ?claudeUltracode,
       'maxTurns': ?maxTurns,
       'maxBudgetUsd': ?maxBudgetUsd,
       'fallbackModel': ?fallbackModel,
@@ -5308,9 +7419,29 @@ class ClientMessage {
     'requestId': ?requestId,
   });
 
-  factory ClientMessage.interrupt({String? sessionId}) => ClientMessage._(
-    <String, dynamic>{'type': 'interrupt', 'sessionId': ?sessionId},
-  );
+  /// Rewind to just before [targetUuid] and send [text] in its place (Codex
+  /// App's edit-and-resend). Requires `message_edit_v1`.
+  factory ClientMessage.editMessage({
+    required String sessionId,
+    required String targetUuid,
+    required String text,
+    String? clientMessageId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'edit_message',
+    'sessionId': sessionId,
+    'targetUuid': targetUuid,
+    'text': text,
+    'clientMessageId': ?clientMessageId,
+  });
+
+  /// [retract] asks the Bridge to also remove the prompt when the agent has
+  /// shown no output for it yet. Older Bridges ignore it.
+  factory ClientMessage.interrupt({String? sessionId, bool retract = false}) =>
+      ClientMessage._(<String, dynamic>{
+        'type': 'interrupt',
+        'sessionId': ?sessionId,
+        if (retract) 'retract': true,
+      });
 
   factory ClientMessage.listProjectHistory() =>
       ClientMessage._({'type': 'list_project_history'});
@@ -5323,6 +7454,41 @@ class ClientMessage {
 
   factory ClientMessage.listProjects({String? requestId}) =>
       ClientMessage._({'type': 'list_projects', 'requestId': ?requestId});
+
+  factory ClientMessage.bootstrapProject({
+    required String parentPath,
+    required String name,
+    required bool initializeGit,
+    required String requestId,
+    String? sourcePath,
+  }) => ClientMessage._({
+    'type': 'bootstrap_project',
+    'parentPath': parentPath,
+    'name': name,
+    'initializeGit': initializeGit,
+    'sourcePath': ?sourcePath,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.trustProject({
+    required String projectPath,
+    required String requestId,
+    String? sessionId,
+  }) => ClientMessage._({
+    'type': 'trust_project',
+    'projectPath': projectPath,
+    'sessionId': ?sessionId,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.initializeGit({
+    required String projectPath,
+    required String requestId,
+  }) => ClientMessage._({
+    'type': 'initialize_git',
+    'projectPath': projectPath,
+    'requestId': requestId,
+  });
 
   factory ClientMessage.createProject({
     required String name,
@@ -5355,6 +7521,190 @@ class ClientMessage {
     'type': 'remove_project',
     'projectId': projectId,
     'requestId': ?requestId,
+  });
+
+  /// `requestId` is required: every Bridge that knows this message echoes it.
+  factory ClientMessage.gitLog({
+    required String projectPath,
+    required String requestId,
+    int? limit,
+    int? skip,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'git_log',
+    'projectPath': projectPath,
+    'limit': ?limit,
+    'skip': ?skip,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.gitCommitDiff({
+    required String projectPath,
+    required String commit,
+    required String requestId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'git_commit_diff',
+    'projectPath': projectPath,
+    'commit': commit,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.listAiSettings({required String requestId}) =>
+      ClientMessage._(<String, dynamic>{
+        'type': 'list_ai_settings',
+        'requestId': requestId,
+      });
+
+  factory ClientMessage.readFileForEdit({
+    required String projectPath,
+    required String filePath,
+    required String requestId,
+    bool aiSettings = false,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'read_file_for_edit',
+    'projectPath': projectPath,
+    'filePath': filePath,
+    if (aiSettings) 'kind': 'ai_settings',
+    'requestId': requestId,
+  });
+
+  /// Saves [content] only while the file on disk still hashes to
+  /// [baseSha256].
+  factory ClientMessage.writeFile({
+    required String projectPath,
+    required String filePath,
+    required String content,
+    required String baseSha256,
+    required String requestId,
+    bool aiSettings = false,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'write_file',
+    'projectPath': projectPath,
+    'filePath': filePath,
+    if (aiSettings) 'kind': 'ai_settings',
+    'content': content,
+    'baseSha256': baseSha256,
+    'requestId': requestId,
+  });
+
+  /// `requestId` is required: every Bridge that knows this message echoes it.
+  factory ClientMessage.githubList({
+    required String projectPath,
+    required GitHubItemKind kind,
+    required String requestId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'github_list',
+    'projectPath': projectPath,
+    'kind': kind.value,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.githubItem({
+    required String projectPath,
+    required GitHubItemKind kind,
+    required int number,
+    required String requestId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'github_item',
+    'projectPath': projectPath,
+    'kind': kind.value,
+    'number': number,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.githubRuns({
+    required String projectPath,
+    required String requestId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'github_runs',
+    'projectPath': projectPath,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.githubRun({
+    required String projectPath,
+    required int runId,
+    required String requestId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'github_run',
+    'projectPath': projectPath,
+    'runId': runId,
+    'requestId': requestId,
+  });
+
+  factory ClientMessage.terminalList({
+    required String requestId,
+    String? projectPath,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_list',
+    'requestId': requestId,
+    'projectPath': ?projectPath,
+  });
+
+  factory ClientMessage.terminalOpen({
+    required String requestId,
+    String? projectPath,
+    String? sessionId,
+    required int cols,
+    required int rows,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_open',
+    'requestId': requestId,
+    'projectPath': ?projectPath,
+    'sessionId': ?sessionId,
+    'cols': cols,
+    'rows': rows,
+  });
+
+  factory ClientMessage.terminalAttach({
+    required String requestId,
+    required String terminalId,
+    int? cols,
+    int? rows,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_attach',
+    'requestId': requestId,
+    'terminalId': terminalId,
+    'cols': ?cols,
+    'rows': ?rows,
+  });
+
+  factory ClientMessage.terminalDetach({required String terminalId}) =>
+      ClientMessage._(<String, dynamic>{
+        'type': 'terminal_detach',
+        'terminalId': terminalId,
+      });
+
+  /// [reply] marks an answer the emulator produced by itself (to a terminal
+  /// query in the output), as opposed to the user typing.
+  factory ClientMessage.terminalInput({
+    required String terminalId,
+    required String data,
+    bool reply = false,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_input',
+    'terminalId': terminalId,
+    'data': data,
+    if (reply) 'reply': true,
+  });
+
+  factory ClientMessage.terminalResize({
+    required String terminalId,
+    required int cols,
+    required int rows,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_resize',
+    'terminalId': terminalId,
+    'cols': cols,
+    'rows': rows,
+  });
+
+  factory ClientMessage.terminalClose({
+    required String requestId,
+    required String terminalId,
+  }) => ClientMessage._(<String, dynamic>{
+    'type': 'terminal_close',
+    'requestId': requestId,
+    'terminalId': terminalId,
   });
 
   factory ClientMessage.listWorktrees(
@@ -5395,17 +7745,44 @@ class ClientMessage {
         'targetUuid': targetUuid,
       });
 
-  factory ClientMessage.forkSession(String sessionId, String targetUuid) =>
+  factory ClientMessage.forkSession(String sessionId, [String? targetUuid]) =>
       ClientMessage._({
         'type': 'fork',
         'sessionId': sessionId,
-        'targetUuid': targetUuid,
+        if (targetUuid != null && targetUuid.isNotEmpty)
+          'targetUuid': targetUuid,
       });
+
+  /// Stop [sessionId] and continue its task in a new [target] session.
+  /// [instruction] says what the target should do; it continues the task
+  /// when omitted. [start] is the `start` message the app would send for a
+  /// new [target] session with its remembered settings: the Bridge takes the
+  /// model and, when the source's permission mode has no counterpart in the
+  /// target, the mode from it.
+  factory ClientMessage.handoffSession(
+    String sessionId, {
+    required Provider target,
+    String? instruction,
+    Map<String, dynamic>? start,
+  }) => ClientMessage._({
+    'type': 'handoff_session',
+    'sessionId': sessionId,
+    'targetProvider': target.value,
+    if (instruction != null && instruction.isNotEmpty)
+      'instruction': instruction,
+    if (start != null) 'start': start,
+  });
 
   factory ClientMessage.listWindows() =>
       ClientMessage._({'type': 'list_windows'});
 
-  factory ClientMessage.getUsage() => ClientMessage._({'type': 'get_usage'});
+  /// [refreshAntigravity] has the Bridge ask the Antigravity CLI for the
+  /// plan quota anew; it is set only when a person asks for a refresh.
+  factory ClientMessage.getUsage({bool refreshAntigravity = false}) =>
+      ClientMessage._({
+        'type': 'get_usage',
+        if (refreshAntigravity) 'refreshAntigravity': true,
+      });
 
   factory ClientMessage.consumeUsageReset({required String requestId, required String idempotencyKey, String? creditId}) => ClientMessage._({
     'type': 'consume_usage_reset',
@@ -5517,17 +7894,6 @@ class ClientMessage {
     'updatedAt': ?updatedAt,
   });
 
-  factory ClientMessage.importPromptHistoryV1({
-    required String clientId,
-    String? clientName,
-    required List<PromptHistoryServerEntry> entries,
-  }) => ClientMessage._(<String, dynamic>{
-    'type': 'import_prompt_history_v1',
-    'clientId': clientId,
-    'clientName': ?clientName,
-    'entries': entries.map((entry) => entry.toJson()).toList(),
-  });
-
   factory ClientMessage.archiveSession({
     required String sessionId,
     required String provider,
@@ -5538,6 +7904,88 @@ class ClientMessage {
       'sessionId': sessionId,
       'provider': provider,
       'projectPath': projectPath,
+    });
+  }
+
+  // ---- Pins shared by every client of the Bridge ----
+
+  /// Asks for the Bridge's pins. [seedSessions] / [seedProjects] are this
+  /// device's own pins, adopted only by a Bridge that never stored any.
+  factory ClientMessage.getPins({
+    List<PinnedSessionEntry> seedSessions = const [],
+    List<String> seedProjects = const [],
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'get_pins',
+      if (seedSessions.isNotEmpty || seedProjects.isNotEmpty)
+        'seed': {
+          'sessions': [
+            for (final pin in seedSessions)
+              {
+                'provider': pin.provider,
+                'sessionId': pin.sessionId,
+                'projectPath': pin.projectPath,
+              },
+          ],
+          'projects': seedProjects,
+        },
+    });
+  }
+
+  factory ClientMessage.setSessionPin({
+    required String provider,
+    required String sessionId,
+    required String projectPath,
+    required bool pinned,
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'set_session_pin',
+      'provider': provider,
+      'sessionId': sessionId,
+      'projectPath': projectPath,
+      'pinned': pinned,
+    });
+  }
+
+  factory ClientMessage.setProjectPin({
+    required String projectPath,
+    required bool pinned,
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'set_project_pin',
+      'projectPath': projectPath,
+      'pinned': pinned,
+    });
+  }
+
+  // ---- Shared state of the Bridge ----
+
+  factory ClientMessage.getSharedState() {
+    return ClientMessage._(<String, dynamic>{'type': 'get_shared_state'});
+  }
+
+  /// Stores [value] under [key]; null deletes it. With [max] the Bridge keeps
+  /// a stored string that is not smaller.
+  factory ClientMessage.setSharedState({
+    required String key,
+    required Object? value,
+    required String mutationId,
+    bool max = false,
+  }) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'set_shared_state',
+      'key': key,
+      'value': value,
+      'mutationId': mutationId,
+      if (max) 'mode': 'max',
+    });
+  }
+
+  /// Offers local copies; the Bridge adopts only the keys it does not have.
+  factory ClientMessage.seedSharedState(Map<String, Object?> entries) {
+    return ClientMessage._(<String, dynamic>{
+      'type': 'seed_shared_state',
+      'entries': entries,
     });
   }
 
@@ -5736,10 +8184,72 @@ class UserChatEntry implements ChatEntry {
        timestamp = timestamp ?? DateTime.now();
 }
 
-class StreamingChatEntry implements ChatEntry {
-  String text;
+/// A resolved AskUserQuestion shown with tool styling rather than as a prompt.
+class AnsweredQuestionOption {
+  final String label;
+  final String? description;
+  final bool selected;
+
+  const AnsweredQuestionOption({
+    required this.label,
+    this.description,
+    this.selected = false,
+  });
+}
+
+class AnsweredQuestion {
+  final String? header;
+  final String question;
+  final bool multiSelect;
+  final List<AnsweredQuestionOption> options;
+  final String? freeTextAnswer;
+  final bool answerHidden;
+
+  const AnsweredQuestion({
+    this.header,
+    required this.question,
+    this.multiSelect = false,
+    this.options = const [],
+    this.freeTextAnswer,
+    this.answerHidden = false,
+  });
+}
+
+class QuestionAnswerTranscript {
+  final List<AnsweredQuestion> questions;
+  final String plainText;
+
+  const QuestionAnswerTranscript({
+    required this.questions,
+    required this.plainText,
+  });
+}
+
+/// A resolved question transcript; unlike [UserChatEntry], it is not a prompt.
+class QuestionAnswerChatEntry implements ChatEntry {
+  final String text;
+  final String toolUseId;
+  final QuestionAnswerTranscript transcript;
+  final String? sessionId;
+  final String? clientMessageId;
   @override
   final DateTime timestamp;
-  StreamingChatEntry({this.text = '', DateTime? timestamp})
+
+  QuestionAnswerChatEntry(
+    this.text, {
+    required this.toolUseId,
+    required this.transcript,
+    DateTime? timestamp,
+    this.sessionId,
+    this.clientMessageId,
+  }) : timestamp = timestamp ?? DateTime.now();
+}
+
+class StreamingChatEntry implements ChatEntry {
+  String text;
+  String thinking;
+  @override
+  final DateTime timestamp;
+  StreamingChatEntry({this.text = '', this.thinking = '', DateTime? timestamp})
     : timestamp = timestamp ?? DateTime.now();
 }

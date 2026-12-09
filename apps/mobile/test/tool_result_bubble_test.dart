@@ -1,18 +1,21 @@
 import 'package:ccpocket/features/generated_image_preview/generated_image_preview_screen.dart';
 import 'package:ccpocket/features/generated_image_preview/widgets/generated_image_chat_group.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
+import 'package:ccpocket/models/code_font_family.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
+import 'package:ccpocket/widgets/bubbles/inline_edit_diff.dart';
 import 'package:ccpocket/widgets/bubbles/tool_result_bubble.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
     theme: AppTheme.darkTheme,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     home: Scaffold(body: SingleChildScrollView(child: child)),
@@ -366,5 +369,52 @@ void main() {
 
       expect(find.text('OK'), findsOneWidget);
     });
+
+    testWidgets('FileChange unified diff renders InlineEditDiff', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          ToolResultBubble(
+            message: _msg(
+              toolName: 'FileChange',
+              content: '--- a/lib/main.dart\n+++ b/lib/main.dart\n@@ -1,2 +1,2 @@\n-oldLine\n+newLine\n same',
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('+1/-1 lines'), findsOneWidget);
+      expect(find.byType(InlineEditDiff), findsOneWidget);
+      expect(find.text('- oldLine'), findsOneWidget);
+      expect(find.text('+ newLine'), findsOneWidget);
+    });
+
+    testWidgets(
+      'uses codeTextSettingsOf font for preview and expanded output',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrap(ToolResultBubble(message: _msg(content: 'output line'))),
+        );
+
+        await tester.tap(find.byType(InkWell).first);
+        await tester.pumpAndSettle();
+
+        final previewText = tester.widget<Text>(find.text('output line').last);
+        expect(
+          previewText.style?.fontFamily,
+          CodeFontFamily.jetBrainsMono.fontFamily,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('tool_result_header')));
+        await tester.pumpAndSettle();
+
+        final expandedText = tester.widget<Text>(find.text('output line').last);
+        expect(
+          expandedText.style?.fontFamily,
+          CodeFontFamily.jetBrainsMono.fontFamily,
+        );
+      },
+    );
   });
 }

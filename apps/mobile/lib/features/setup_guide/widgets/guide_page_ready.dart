@@ -1,44 +1,116 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../../../constants/app_constants.dart';
 import '../../../l10n/app_localizations.dart';
+import '../setup_guide_platform.dart';
+import 'guide_components.dart';
 import 'guide_page.dart';
+import 'guide_page_mobile_connect.dart';
 
-/// Page 6: 準備完了
+/// Final step for desktop flows (macOS / Linux / Windows).
 class GuidePageReady extends StatelessWidget {
-  final VoidCallback onGetStarted;
+  const GuidePageReady({
+    super.key,
+    required this.platform,
+    required this.totalSteps,
+    required this.onGetStarted,
+  });
 
-  const GuidePageReady({super.key, required this.onGetStarted});
+  final SetupGuidePlatform platform;
+  final int totalSteps;
+  final VoidCallback onGetStarted;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final l = AppLocalizations.of(context);
 
     return GuidePage(
-      icon: Icons.rocket_launch,
-      title: l.guideReadyTitle,
+      icon: Icons.devices_rounded,
+      title: l.guideReadyDesktopTitle,
+      subtitle: l.guideReadyDesktopDescription,
+      stepIndex: totalSteps,
+      totalSteps: totalSteps,
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            l.guideReadyDescription,
-            style: Theme.of(context).textTheme.bodyLarge,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: FilledButton.icon(
-              onPressed: onGetStarted,
-              icon: const Icon(Icons.arrow_forward),
-              label: Text(l.guideReadyStart),
+          if (platform == SetupGuidePlatform.desktopOther) ...[
+            GuideCallout(
+              icon: Icons.lan_outlined,
+              text: l.guideDesktopLocalConnectTip,
+              tone: GuideCalloutTone.info,
+            ),
+            const SizedBox(height: 12),
+          ],
+          GuideCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.smartphone_rounded, size: 20, color: cs.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l.guideMobileAppCardTitle,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  l.guideMobileAppCardBody,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                GuideCopyableBox(
+                  value: AppConstants.installUrl,
+                  displayValue: 'sozoro.k9i.app',
+                  copyLabel: l.guideCopyLink,
+                  copyButtonKey: const ValueKey(
+                    'guide_mobile_install_copy_button',
+                  ),
+                  openUrl: AppConstants.installUrl,
+                  openLabel: l.guideOpenWebsite,
+                  openButtonKey: const ValueKey(
+                    'guide_mobile_install_open_button',
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 12),
+          GuideExpandableSection(
+            toggleKey: const ValueKey('guide_desktop_tailscale_toggle'),
+            icon: Icons.vpn_lock_rounded,
+            title: l.guideTailscaleSectionTitle,
+            child: const GuideTailscaleSteps(),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const ValueKey('guide_ready_start_button'),
+              onPressed: onGetStarted,
+              icon: const Icon(Icons.arrow_forward_rounded),
+              label: Text(l.guideReadyStart),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const GuideDocsLinkButton(),
+          const SizedBox(height: 4),
           Text(
             l.guideReadyHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: cs.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
             textAlign: TextAlign.center,
           ),
         ],

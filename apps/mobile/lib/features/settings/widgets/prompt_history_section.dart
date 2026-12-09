@@ -1,10 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../services/bridge_service.dart';
 import '../../../services/machine_manager_service.dart';
 import '../../../services/prompt_history_service.dart';
 import '../../../utils/network_endpoint.dart';
+import 'settings_tiles.dart';
 
 class PromptHistorySection extends StatefulWidget {
   final BridgeService bridgeService;
@@ -26,8 +28,6 @@ class _PromptHistorySectionState extends State<PromptHistorySection> {
   List<PromptHistorySyncStatus> _statuses = const [];
   Map<String, String> _bridgeAliases = const {};
   bool _syncing = false;
-  bool _hasLegacyHistory = false;
-  bool _legacyMigrationDismissed = false;
 
   @override
   void initState() {
@@ -39,15 +39,11 @@ class _PromptHistorySectionState extends State<PromptHistorySection> {
     final results = await Future.wait([
       widget.promptHistoryService.getSyncStatuses(),
       widget.promptHistoryService.getBridgeAliasMap(),
-      widget.promptHistoryService.hasLegacyHistory(),
-      widget.promptHistoryService.isLegacyMigrationDismissed(),
     ]);
     if (!mounted) return;
     setState(() {
       _statuses = results[0] as List<PromptHistorySyncStatus>;
       _bridgeAliases = results[1] as Map<String, String>;
-      _hasLegacyHistory = results[2] as bool;
-      _legacyMigrationDismissed = results[3] as bool;
     });
   }
 
@@ -61,48 +57,6 @@ class _PromptHistorySectionState extends State<PromptHistorySection> {
     await _load();
     if (mounted) setState(() => _syncing = false);
   }
-
-  Future<void> _importLegacy() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        final l = AppLocalizations.of(context);
-        return AlertDialog(
-          title: Text(l.promptHistoryReplaceTitle),
-          content: Text(l.promptHistoryReplaceSubtitle),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
-            ),
-            FilledButton(
-              key: const ValueKey('prompt_history_replace_confirm_button'),
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(l.promptHistoryReplaceConfirmAction),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true) return;
-    final migrated = await widget.promptHistoryService
-        .importLegacyToCurrentBridge(bridgeService: widget.bridgeService);
-    if (!migrated) return;
-    await widget.promptHistoryService.setLegacyMigrationDismissed(true);
-    await _sync();
-  }
-
-  Future<void> _dismissLegacyMigration() async {
-    await widget.promptHistoryService.setLegacyMigrationDismissed(true);
-    if (!mounted) return;
-    setState(() => _legacyMigrationDismissed = true);
-  }
-
-  bool get _canMigrateLegacy =>
-      _hasLegacyHistory &&
-      !_legacyMigrationDismissed &&
-      widget.bridgeService.isConnected &&
-      widget.bridgeService.promptHistoryBridgeId != null;
 
   List<PromptHistorySyncStatus> get _groupedStatuses {
     final grouped = <String, PromptHistorySyncStatus>{};
@@ -192,34 +146,10 @@ class _PromptHistorySectionState extends State<PromptHistorySection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-          child: Text(
-            l.promptHistorySectionTitle.toUpperCase(),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.8,
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
+        SettingsSectionHeader(title: l.promptHistorySectionTitle),
+        SettingsCard(
           child: Column(
             children: [
-              if (_canMigrateLegacy) ...[
-                _LegacyMigrationTile(
-                  onMigrate: _importLegacy,
-                  onDismiss: _dismissLegacyMigration,
-                ),
-                Divider(
-                  height: 1,
-                  indent: 16,
-                  endIndent: 16,
-                  color: cs.outlineVariant,
-                ),
-              ],
               _SyncOverviewTile(
                 statuses: groupedStatuses,
                 syncing: _syncing,
@@ -256,73 +186,6 @@ class _BridgeRegistration {
     final name = label?.trim();
     if (name == null || name.isEmpty || name == endpoint) return endpoint;
     return '$name / $endpoint';
-  }
-}
-
-class _LegacyMigrationTile extends StatelessWidget {
-  final VoidCallback onMigrate;
-  final VoidCallback onDismiss;
-
-  const _LegacyMigrationTile({
-    required this.onMigrate,
-    required this.onDismiss,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final l = AppLocalizations.of(context);
-    return Padding(
-      key: const ValueKey('prompt_history_migration_tile'),
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(Icons.upload_file, color: cs.primary),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l.promptHistoryReplaceTitle,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  l.promptHistoryReplaceSubtitle,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      key: const ValueKey('prompt_history_migration_button'),
-                      onPressed: onMigrate,
-                      icon: const Icon(Icons.upload_file),
-                      label: Text(l.promptHistoryReplaceConfirmAction),
-                    ),
-                    TextButton(
-                      key: const ValueKey(
-                        'prompt_history_migration_dismiss_button',
-                      ),
-                      onPressed: onDismiss,
-                      child: Text(l.promptHistoryReplaceDismissAction),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -452,4 +315,31 @@ bool _isBridgeIdLike(String value, String bridgeId) {
 String _shortBridgeId(String value) {
   if (value.length <= 16) return value;
   return '${value.substring(0, 8)}...${value.substring(value.length - 4)}';
+}
+
+class PromptHistorySectionSlot extends StatelessWidget {
+  const PromptHistorySectionSlot({super.key, required this.bridgeService});
+
+  final BridgeService bridgeService;
+
+  @override
+  Widget build(BuildContext context) {
+    final promptHistoryService = context.read<PromptHistoryService?>();
+    final machineManagerService = context.read<MachineManagerService?>();
+
+    if (promptHistoryService == null || machineManagerService == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      children: [
+        PromptHistorySection(
+          bridgeService: bridgeService,
+          promptHistoryService: promptHistoryService,
+          machineManagerService: machineManagerService,
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
 }

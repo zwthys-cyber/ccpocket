@@ -1,14 +1,14 @@
-import 'dart:math' as math;
-
-import 'package:extended_image/extended_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../models/messages.dart';
-import '../../../widgets/workspace_pane_chrome.dart';
+import '../../../widgets/cached_network_image.dart';
 import '../../../widgets/media_export_actions.dart';
+import '../../../widgets/workspace_pane_chrome.dart';
+import '../../../widgets/zoomable_image_viewer.dart';
+import '../../../widgets/app_toast.dart';
 
 const _kCacheMaxAge = Duration(days: 7);
 
@@ -33,10 +33,11 @@ class GalleryImageViewer extends HookWidget {
     // Mutable image list for in-viewer deletion
     final imageList = useState(List<GalleryImage>.from(images));
     final pageController = useMemoized(
-      () => ExtendedPageController(initialPage: initialIndex),
+      () => PageController(initialPage: initialIndex),
       [initialIndex],
     );
     final currentPage = useState(initialIndex);
+    final isZoomed = useState(false);
     final chromeVisible = useState(true);
     final isDeleting = useState(false);
 
@@ -87,16 +88,14 @@ class GalleryImageViewer extends HookWidget {
           return;
         }
         imageList.value = newList;
+        isZoomed.value = false;
         // Adjust page index
         if (safeIndex >= newList.length) {
           currentPage.value = newList.length - 1;
         }
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context).failedToDeleteImage),
-          ),
-        );
+        AppToast.of(context)
+            .show(AppLocalizations.of(context).failedToDeleteImage);
       }
     }
 
@@ -140,58 +139,48 @@ class GalleryImageViewer extends HookWidget {
           : null,
       body: Stack(
         children: [
-          // This page view and ExtendedImage's gesture mode coordinate their
-          // recognizers, so a zoomed image keeps horizontal pans and a second
-          // pointer can begin pinch zoom without the carousel stealing it.
-          ExtendedImageGesturePageView.builder(
+          // PageView locks scrolling only while the active image is zoomed so
+          // unzoomed swipes track the finger smoothly while zoomed drags pan
+          // freely across the image.
+          PageView.builder(
             controller: pageController,
+            physics: isZoomed.value
+                ? const NeverScrollableScrollPhysics()
+                : null,
             itemCount: imageList.value.length,
-            onPageChanged: (index) => currentPage.value = index,
+            onPageChanged: (index) {
+              currentPage.value = index;
+              isZoomed.value = false;
+            },
             itemBuilder: (context, index) {
               final image = imageList.value[index];
               final imageUrl = '$httpBaseUrl${image.url}';
-              return GestureDetector(
+              return ZoomableImageViewer(
                 key: ValueKey(image.id),
-                behavior: HitTestBehavior.opaque,
+                minScale: 1.0,
                 onTap: () => chromeVisible.value = !chromeVisible.value,
-                child: ExtendedImage.network(
-                  imageUrl,
+                onZoomChanged: (zoomed) {
+                  if (index == currentPage.value) {
+                    isZoomed.value = zoomed;
+                  }
+                },
+                child: CachedNetworkImage(
+                  url: imageUrl,
                   fit: BoxFit.contain,
-                  cache: true,
                   cacheMaxAge: _kCacheMaxAge,
-                  mode: ExtendedImageMode.gesture,
-                  initGestureConfigHandler: (_) => GestureConfig(
-                    inPageView: true,
-                    initialScale: 1,
-                    minScale: 1,
-                    maxScale: 5,
-                    animationMaxScale: 6,
-                    initialAlignment: InitialAlignment.center,
-                    cacheGesture: false,
-                    hitTestBehavior: HitTestBehavior.opaque,
+                  loadingBuilder: (context, child, loadingProgress) {
+                    if (loadingProgress == null) return child;
+                    return const Center(
+                      child: CircularProgressIndicator(color: Colors.white),
+                    );
+                  },
+                  errorBuilder: (_, _, _) => const Center(
+                    child: Icon(
+                      Icons.broken_image,
+                      color: Colors.white54,
+                      size: 48,
+                    ),
                   ),
-                  onDoubleTap: (state) {
-                    final scale = state.gestureDetails?.totalScale ?? 1;
-                    state.handleDoubleTap(scale: scale > 1.01 ? 1 : 2.5);
-                  },
-                  loadStateChanged: (state) {
-                    switch (state.extendedImageLoadState) {
-                      case LoadState.loading:
-                        return const Center(
-                          child: CircularProgressIndicator(color: Colors.white),
-                        );
-                      case LoadState.completed:
-                        return state.completedWidget;
-                      case LoadState.failed:
-                        return const Center(
-                          child: Icon(
-                            Icons.broken_image,
-                            color: Colors.white54,
-                            size: 48,
-                          ),
-                        );
-                    }
-                  },
                 ),
               );
             },
@@ -203,10 +192,7 @@ class GalleryImageViewer extends HookWidget {
               left: 0,
               right: 0,
               bottom: 0,
-              child: _ImageInfoOverlay(
-                image: currentImage,
-                bottomPadding: MediaQuery.of(context).padding.bottom,
-              ),
+              child: _ImageInfoOverlay(image: currentImage),
             ),
         ],
       ),
@@ -217,14 +203,13 @@ class GalleryImageViewer extends HookWidget {
 /// Semi-transparent bottom overlay showing image metadata.
 class _ImageInfoOverlay extends StatelessWidget {
   final GalleryImage image;
-  final double bottomPadding;
 
-  const _ImageInfoOverlay({required this.image, this.bottomPadding = 0});
+  const _ImageInfoOverlay({required this.image});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, math.max(bottomPadding, 12)),
+    return DecoratedBox(
+      key: const ValueKey('gallery_image_info_overlay'),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -232,46 +217,50 @@ class _ImageInfoOverlay extends StatelessWidget {
           colors: [Colors.transparent, Colors.black87],
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            image.projectName,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              image.projectName,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              const Icon(Icons.access_time, size: 13, color: Colors.white70),
-              const SizedBox(width: 4),
-              Text(
-                _formatDateTime(image.addedAt),
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-              const SizedBox(width: 16),
-              const Icon(Icons.straighten, size: 13, color: Colors.white70),
-              const SizedBox(width: 4),
-              Text(
-                _formatFileSize(image.sizeBytes),
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-              const SizedBox(width: 16),
-              Text(
-                image.mimeType.replaceFirst('image/', '').toUpperCase(),
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Icon(Icons.access_time, size: 13, color: Colors.white70),
+                const SizedBox(width: 4),
+                Text(
+                  _formatDateTime(image.addedAt),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const SizedBox(width: 16),
+                const Icon(Icons.straighten, size: 13, color: Colors.white70),
+                const SizedBox(width: 4),
+                Text(
+                  _formatFileSize(image.sizeBytes),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(width: 16),
+                Text(
+                  image.mimeType.replaceFirst('image/', '').toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

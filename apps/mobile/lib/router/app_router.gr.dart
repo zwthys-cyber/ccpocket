@@ -263,6 +263,7 @@ class GalleryRoute extends PageRouteInfo<GalleryRouteArgs> {
     Key? key,
     String? sessionId,
     bool embedded = false,
+    bool showAppBar = true,
     VoidCallback? onBack,
     VoidCallback? onClose,
     List<PageRouteInfo>? children,
@@ -272,6 +273,7 @@ class GalleryRoute extends PageRouteInfo<GalleryRouteArgs> {
            key: key,
            sessionId: sessionId,
            embedded: embedded,
+           showAppBar: showAppBar,
            onBack: onBack,
            onClose: onClose,
          ),
@@ -290,6 +292,7 @@ class GalleryRoute extends PageRouteInfo<GalleryRouteArgs> {
         key: args.key,
         sessionId: args.sessionId,
         embedded: args.embedded,
+        showAppBar: args.showAppBar,
         onBack: args.onBack,
         onClose: args.onClose,
       );
@@ -302,6 +305,7 @@ class GalleryRouteArgs {
     this.key,
     this.sessionId,
     this.embedded = false,
+    this.showAppBar = true,
     this.onBack,
     this.onClose,
   });
@@ -312,13 +316,15 @@ class GalleryRouteArgs {
 
   final bool embedded;
 
+  final bool showAppBar;
+
   final VoidCallback? onBack;
 
   final VoidCallback? onClose;
 
   @override
   String toString() {
-    return 'GalleryRouteArgs{key: $key, sessionId: $sessionId, embedded: $embedded, onBack: $onBack, onClose: $onClose}';
+    return 'GalleryRouteArgs{key: $key, sessionId: $sessionId, embedded: $embedded, showAppBar: $showAppBar, onBack: $onBack, onClose: $onClose}';
   }
 
   @override
@@ -328,6 +334,7 @@ class GalleryRouteArgs {
     return key == other.key &&
         sessionId == other.sessionId &&
         embedded == other.embedded &&
+        showAppBar == other.showAppBar &&
         onBack == other.onBack &&
         onClose == other.onClose;
   }
@@ -337,6 +344,7 @@ class GalleryRouteArgs {
       key.hashCode ^
       sessionId.hashCode ^
       embedded.hashCode ^
+      showAppBar.hashCode ^
       onBack.hashCode ^
       onClose.hashCode;
 }
@@ -355,6 +363,7 @@ class GitRoute extends PageRouteInfo<GitRouteArgs> {
     VoidCallback? onClose,
     ValueChanged<DiffSelection>? onRequestChange,
     ValueChanged<String>? onFilePeekOpened,
+    Widget? header,
     List<PageRouteInfo>? children,
   }) : super(
          GitRoute.name,
@@ -369,6 +378,7 @@ class GitRoute extends PageRouteInfo<GitRouteArgs> {
            onClose: onClose,
            onRequestChange: onRequestChange,
            onFilePeekOpened: onFilePeekOpened,
+           header: header,
          ),
          initialChildren: children,
        );
@@ -392,6 +402,7 @@ class GitRoute extends PageRouteInfo<GitRouteArgs> {
         onClose: args.onClose,
         onRequestChange: args.onRequestChange,
         onFilePeekOpened: args.onFilePeekOpened,
+        header: args.header,
       );
     },
   );
@@ -409,6 +420,7 @@ class GitRouteArgs {
     this.onClose,
     this.onRequestChange,
     this.onFilePeekOpened,
+    this.header,
   });
 
   final Key? key;
@@ -431,9 +443,11 @@ class GitRouteArgs {
 
   final ValueChanged<String>? onFilePeekOpened;
 
+  final Widget? header;
+
   @override
   String toString() {
-    return 'GitRouteArgs{key: $key, initialDiff: $initialDiff, projectPath: $projectPath, title: $title, worktreePath: $worktreePath, sessionId: $sessionId, embedded: $embedded, onClose: $onClose, onRequestChange: $onRequestChange, onFilePeekOpened: $onFilePeekOpened}';
+    return 'GitRouteArgs{key: $key, initialDiff: $initialDiff, projectPath: $projectPath, title: $title, worktreePath: $worktreePath, sessionId: $sessionId, embedded: $embedded, onClose: $onClose, onRequestChange: $onRequestChange, onFilePeekOpened: $onFilePeekOpened, header: $header}';
   }
 
   @override
@@ -449,7 +463,8 @@ class GitRouteArgs {
         embedded == other.embedded &&
         onClose == other.onClose &&
         onRequestChange == other.onRequestChange &&
-        onFilePeekOpened == other.onFilePeekOpened;
+        onFilePeekOpened == other.onFilePeekOpened &&
+        header == other.header;
   }
 
   @override
@@ -463,7 +478,8 @@ class GitRouteArgs {
       embedded.hashCode ^
       onClose.hashCode ^
       onRequestChange.hashCode ^
-      onFilePeekOpened.hashCode;
+      onFilePeekOpened.hashCode ^
+      header.hashCode;
 }
 
 /// generated route for
@@ -521,6 +537,7 @@ class SessionLinkRoute extends PageRouteInfo<SessionLinkRouteArgs> {
     Key? key,
     required String sessionId,
     String provider = 'claude',
+    String? fallbackSessionId,
     List<PageRouteInfo>? children,
   }) : super(
          SessionLinkRoute.name,
@@ -528,6 +545,7 @@ class SessionLinkRoute extends PageRouteInfo<SessionLinkRouteArgs> {
            key: key,
            sessionId: sessionId,
            provider: provider,
+           fallbackSessionId: fallbackSessionId,
          ),
          initialChildren: children,
        );
@@ -542,6 +560,7 @@ class SessionLinkRoute extends PageRouteInfo<SessionLinkRouteArgs> {
         key: args.key,
         sessionId: args.sessionId,
         provider: args.provider,
+        fallbackSessionId: args.fallbackSessionId,
       );
     },
   );
@@ -552,6 +571,7 @@ class SessionLinkRouteArgs {
     this.key,
     required this.sessionId,
     this.provider = 'claude',
+    this.fallbackSessionId,
   });
 
   final Key? key;
@@ -560,9 +580,11 @@ class SessionLinkRouteArgs {
 
   final String provider;
 
+  final String? fallbackSessionId;
+
   @override
   String toString() {
-    return 'SessionLinkRouteArgs{key: $key, sessionId: $sessionId, provider: $provider}';
+    return 'SessionLinkRouteArgs{key: $key, sessionId: $sessionId, provider: $provider, fallbackSessionId: $fallbackSessionId}';
   }
 
   @override
@@ -571,11 +593,16 @@ class SessionLinkRouteArgs {
     if (other is! SessionLinkRouteArgs) return false;
     return key == other.key &&
         sessionId == other.sessionId &&
-        provider == other.provider;
+        provider == other.provider &&
+        fallbackSessionId == other.fallbackSessionId;
   }
 
   @override
-  int get hashCode => key.hashCode ^ sessionId.hashCode ^ provider.hashCode;
+  int get hashCode =>
+      key.hashCode ^
+      sessionId.hashCode ^
+      provider.hashCode ^
+      fallbackSessionId.hashCode;
 }
 
 /// generated route for
@@ -583,21 +610,27 @@ class SessionLinkRouteArgs {
 class SettingsRoute extends PageRouteInfo<SettingsRouteArgs> {
   SettingsRoute({
     Key? key,
+    SettingsCategory? initialCategory,
     bool focusConnection = false,
     bool focusSupport = false,
     bool focusUsage = false,
+    bool focusAppUpdate = false,
     bool embedded = false,
     VoidCallback? onBack,
+    LocalBridgeCubit Function()? createLocalBridgeCubit,
     List<PageRouteInfo>? children,
   }) : super(
          SettingsRoute.name,
          args: SettingsRouteArgs(
            key: key,
+           initialCategory: initialCategory,
            focusConnection: focusConnection,
            focusSupport: focusSupport,
            focusUsage: focusUsage,
+           focusAppUpdate: focusAppUpdate,
            embedded: embedded,
            onBack: onBack,
+           createLocalBridgeCubit: createLocalBridgeCubit,
          ),
          initialChildren: children,
        );
@@ -612,11 +645,14 @@ class SettingsRoute extends PageRouteInfo<SettingsRouteArgs> {
       );
       return SettingsScreen(
         key: args.key,
+        initialCategory: args.initialCategory,
         focusConnection: args.focusConnection,
         focusSupport: args.focusSupport,
         focusUsage: args.focusUsage,
+        focusAppUpdate: args.focusAppUpdate,
         embedded: args.embedded,
         onBack: args.onBack,
+        createLocalBridgeCubit: args.createLocalBridgeCubit,
       );
     },
   );
@@ -625,14 +661,19 @@ class SettingsRoute extends PageRouteInfo<SettingsRouteArgs> {
 class SettingsRouteArgs {
   const SettingsRouteArgs({
     this.key,
+    this.initialCategory,
     this.focusConnection = false,
     this.focusSupport = false,
     this.focusUsage = false,
+    this.focusAppUpdate = false,
     this.embedded = false,
     this.onBack,
+    this.createLocalBridgeCubit,
   });
 
   final Key? key;
+
+  final SettingsCategory? initialCategory;
 
   final bool focusConnection;
 
@@ -640,13 +681,17 @@ class SettingsRouteArgs {
 
   final bool focusUsage;
 
+  final bool focusAppUpdate;
+
   final bool embedded;
 
   final VoidCallback? onBack;
 
+  final LocalBridgeCubit Function()? createLocalBridgeCubit;
+
   @override
   String toString() {
-    return 'SettingsRouteArgs{key: $key, focusConnection: $focusConnection, focusSupport: $focusSupport, focusUsage: $focusUsage, embedded: $embedded, onBack: $onBack}';
+    return 'SettingsRouteArgs{key: $key, initialCategory: $initialCategory, focusConnection: $focusConnection, focusSupport: $focusSupport, focusUsage: $focusUsage, focusAppUpdate: $focusAppUpdate, embedded: $embedded, onBack: $onBack, createLocalBridgeCubit: $createLocalBridgeCubit}';
   }
 
   @override
@@ -654,9 +699,11 @@ class SettingsRouteArgs {
     if (identical(this, other)) return true;
     if (other is! SettingsRouteArgs) return false;
     return key == other.key &&
+        initialCategory == other.initialCategory &&
         focusConnection == other.focusConnection &&
         focusSupport == other.focusSupport &&
         focusUsage == other.focusUsage &&
+        focusAppUpdate == other.focusAppUpdate &&
         embedded == other.embedded &&
         onBack == other.onBack;
   }
@@ -664,9 +711,11 @@ class SettingsRouteArgs {
   @override
   int get hashCode =>
       key.hashCode ^
+      initialCategory.hashCode ^
       focusConnection.hashCode ^
       focusSupport.hashCode ^
       focusUsage.hashCode ^
+      focusAppUpdate.hashCode ^
       embedded.hashCode ^
       onBack.hashCode;
 }
@@ -679,6 +728,8 @@ class SetupGuideRoute extends PageRouteInfo<SetupGuideRouteArgs> {
     bool embedded = false,
     VoidCallback? onBack,
     VoidCallback? onClose,
+    bool? localBridgeOverride,
+    SetupGuidePlatform? platformOverride,
     List<PageRouteInfo>? children,
   }) : super(
          SetupGuideRoute.name,
@@ -687,6 +738,8 @@ class SetupGuideRoute extends PageRouteInfo<SetupGuideRouteArgs> {
            embedded: embedded,
            onBack: onBack,
            onClose: onClose,
+           localBridgeOverride: localBridgeOverride,
+           platformOverride: platformOverride,
          ),
          initialChildren: children,
        );
@@ -704,6 +757,8 @@ class SetupGuideRoute extends PageRouteInfo<SetupGuideRouteArgs> {
         embedded: args.embedded,
         onBack: args.onBack,
         onClose: args.onClose,
+        localBridgeOverride: args.localBridgeOverride,
+        platformOverride: args.platformOverride,
       );
     },
   );
@@ -715,6 +770,8 @@ class SetupGuideRouteArgs {
     this.embedded = false,
     this.onBack,
     this.onClose,
+    this.localBridgeOverride,
+    this.platformOverride,
   });
 
   final Key? key;
@@ -725,9 +782,13 @@ class SetupGuideRouteArgs {
 
   final VoidCallback? onClose;
 
+  final bool? localBridgeOverride;
+
+  final SetupGuidePlatform? platformOverride;
+
   @override
   String toString() {
-    return 'SetupGuideRouteArgs{key: $key, embedded: $embedded, onBack: $onBack, onClose: $onClose}';
+    return 'SetupGuideRouteArgs{key: $key, embedded: $embedded, onBack: $onBack, onClose: $onClose, localBridgeOverride: $localBridgeOverride, platformOverride: $platformOverride}';
   }
 
   @override
@@ -737,12 +798,19 @@ class SetupGuideRouteArgs {
     return key == other.key &&
         embedded == other.embedded &&
         onBack == other.onBack &&
-        onClose == other.onClose;
+        onClose == other.onClose &&
+        localBridgeOverride == other.localBridgeOverride &&
+        platformOverride == other.platformOverride;
   }
 
   @override
   int get hashCode =>
-      key.hashCode ^ embedded.hashCode ^ onBack.hashCode ^ onClose.hashCode;
+      key.hashCode ^
+      embedded.hashCode ^
+      onBack.hashCode ^
+      onClose.hashCode ^
+      localBridgeOverride.hashCode ^
+      platformOverride.hashCode;
 }
 
 /// generated route for
@@ -767,6 +835,7 @@ class ClaudeSessionRoute extends PageRouteInfo<ClaudeSessionRouteArgs> {
   ClaudeSessionRoute({
     Key? key,
     required String sessionId,
+    Provider provider = Provider.claude,
     String? projectPath,
     SessionWorkspaceInfo? workspace,
     String? gitBranch,
@@ -783,6 +852,7 @@ class ClaudeSessionRoute extends PageRouteInfo<ClaudeSessionRouteArgs> {
          args: ClaudeSessionRouteArgs(
            key: key,
            sessionId: sessionId,
+           provider: provider,
            projectPath: projectPath,
            workspace: workspace,
            gitBranch: gitBranch,
@@ -806,6 +876,7 @@ class ClaudeSessionRoute extends PageRouteInfo<ClaudeSessionRouteArgs> {
       return WorkspaceClaudeSessionScreen(
         key: args.key,
         sessionId: args.sessionId,
+        provider: args.provider,
         projectPath: args.projectPath,
         workspace: args.workspace,
         gitBranch: args.gitBranch,
@@ -825,6 +896,7 @@ class ClaudeSessionRouteArgs {
   const ClaudeSessionRouteArgs({
     this.key,
     required this.sessionId,
+    this.provider = Provider.claude,
     this.projectPath,
     this.workspace,
     this.gitBranch,
@@ -840,6 +912,8 @@ class ClaudeSessionRouteArgs {
   final Key? key;
 
   final String sessionId;
+
+  final Provider provider;
 
   final String? projectPath;
 
@@ -863,7 +937,7 @@ class ClaudeSessionRouteArgs {
 
   @override
   String toString() {
-    return 'ClaudeSessionRouteArgs{key: $key, sessionId: $sessionId, projectPath: $projectPath, workspace: $workspace, gitBranch: $gitBranch, worktreePath: $worktreePath, isPending: $isPending, initialPermissionMode: $initialPermissionMode, initialSandboxMode: $initialSandboxMode, pendingSessionCreated: $pendingSessionCreated, onBackToSessions: $onBackToSessions, hideSessionBackButton: $hideSessionBackButton}';
+    return 'ClaudeSessionRouteArgs{key: $key, sessionId: $sessionId, provider: $provider, projectPath: $projectPath, workspace: $workspace, gitBranch: $gitBranch, worktreePath: $worktreePath, isPending: $isPending, initialPermissionMode: $initialPermissionMode, initialSandboxMode: $initialSandboxMode, pendingSessionCreated: $pendingSessionCreated, onBackToSessions: $onBackToSessions, hideSessionBackButton: $hideSessionBackButton}';
   }
 
   @override
@@ -872,6 +946,7 @@ class ClaudeSessionRouteArgs {
     if (other is! ClaudeSessionRouteArgs) return false;
     return key == other.key &&
         sessionId == other.sessionId &&
+        provider == other.provider &&
         projectPath == other.projectPath &&
         workspace == other.workspace &&
         gitBranch == other.gitBranch &&
@@ -888,6 +963,7 @@ class ClaudeSessionRouteArgs {
   int get hashCode =>
       key.hashCode ^
       sessionId.hashCode ^
+      provider.hashCode ^
       projectPath.hashCode ^
       workspace.hashCode ^
       gitBranch.hashCode ^

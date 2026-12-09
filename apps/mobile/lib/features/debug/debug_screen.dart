@@ -1,10 +1,9 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:shorebird_code_push/shorebird_code_push.dart';
-import 'package:talker_flutter/talker_flutter.dart';
 
 import '../../core/logger.dart';
+import 'log_viewer_screen.dart';
 import '../../features/settings/state/settings_cubit.dart';
 import '../../features/settings/state/settings_state.dart';
 import '../../features/settings/widgets/app_locale_bottom_sheet.dart';
@@ -12,7 +11,6 @@ import '../../features/settings/widgets/theme_bottom_sheet.dart';
 import '../../l10n/app_localizations.dart';
 import '../../router/app_router.dart';
 import '../../services/support_banner_service.dart';
-import '../../utils/platform_helper.dart';
 import '../../widgets/workspace_pane_chrome.dart';
 
 @RoutePage()
@@ -30,7 +28,7 @@ class DebugScreen extends StatelessWidget {
       body: BlocBuilder<SettingsCubit, SettingsState>(
         builder: (context, settings) {
           return ListenableBuilder(
-            listenable: supportBannerService,
+            listenable: supportBannerService.listenable,
             builder: (context, _) {
               return ListView(
                 children: [
@@ -72,20 +70,6 @@ class DebugScreen extends StatelessWidget {
                     value: supportBannerService.debugForceShowOverride,
                     onChanged: supportBannerService.setDebugForceShowOverride,
                   ),
-                  // Shorebird update track (mobile only)
-                  if (isMobilePlatform)
-                    ListTile(
-                      key: const ValueKey('debug_update_track_button'),
-                      leading: Icon(Icons.update, color: cs.primary),
-                      title: Text(l.updateTrack),
-                      subtitle: Text(
-                        settings.shorebirdTrack == 'staging'
-                            ? l.updateTrackStaging
-                            : l.updateTrackStable,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _showUpdateTrackSheet(context, settings),
-                    ),
                   ListTile(
                     leading: const Icon(Icons.article_outlined),
                     title: Text(l.logs),
@@ -93,7 +77,7 @@ class DebugScreen extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => TalkerScreen(talker: logger),
+                        builder: (_) => LogViewerScreen(logger: logger),
                       ),
                     ),
                   ),
@@ -111,70 +95,6 @@ class DebugScreen extends StatelessWidget {
         },
       ),
     );
-  }
-
-  void _showUpdateTrackSheet(BuildContext context, SettingsState settings) {
-    final l = AppLocalizations.of(context);
-    final tracks = [
-      ('stable', l.updateTrackStable),
-      ('staging', l.updateTrackStaging),
-    ];
-
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                l.updateTrackDescription,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            RadioGroup<String>(
-              groupValue: settings.shorebirdTrack,
-              onChanged: (v) {
-                if (v != null) {
-                  context.read<SettingsCubit>().setShorebirdTrack(v);
-                  Navigator.pop(context);
-                  _checkForUpdate(context, v);
-                }
-              },
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (value, label) in tracks)
-                    RadioListTile<String>(title: Text(label), value: value),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _checkForUpdate(BuildContext context, String trackName) async {
-    try {
-      final updater = ShorebirdUpdater();
-      final track = UpdateTrack(trackName);
-      final status = await updater.checkForUpdate(track: track);
-      if (status == UpdateStatus.outdated) {
-        await updater.update(track: track);
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(AppLocalizations.of(context).updateDownloaded),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      logger.warning('[shorebird] checkForUpdate failed: $e');
-    }
   }
 
   String _getThemeLabel(BuildContext context, ThemeMode mode) {

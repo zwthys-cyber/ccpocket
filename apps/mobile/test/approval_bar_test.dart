@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/approval_bar.dart';
@@ -21,6 +22,8 @@ void main() {
     PermissionRequestMessage? pendingPermission,
     bool isPlanApproval = false,
     PlanApprovalUiMode planApprovalUiMode = PlanApprovalUiMode.claude,
+    bool useSessionApprovalLabel = false,
+    Locale locale = const Locale('en'),
     VoidCallback? onApprove,
     VoidCallback? onReject,
     VoidCallback? onApproveAlways,
@@ -28,9 +31,9 @@ void main() {
     VoidCallback? onApproveClearContext,
   }) {
     return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       theme: AppTheme.darkTheme,
       home: Scaffold(
         body: ApprovalBar(
@@ -38,6 +41,7 @@ void main() {
           pendingPermission: pendingPermission,
           isPlanApproval: isPlanApproval,
           planApprovalUiMode: planApprovalUiMode,
+          useSessionApprovalLabel: useSessionApprovalLabel,
           planFeedbackController: feedbackController,
           onApprove: onApprove ?? () {},
           onReject: onReject ?? () {},
@@ -613,6 +617,60 @@ void main() {
           find.byKey(const ValueKey('approve_clear_context_button')),
           findsNothing,
         );
+      },
+    );
+
+    testWidgets(
+      'uses session approval label for Antigravity acceptForSession',
+      (tester) async {
+        await tester.pumpWidget(
+          buildSubject(
+            pendingPermission: const PermissionRequestMessage(
+              toolUseId: 'tu-agy',
+              toolName: 'Bash',
+              input: {
+                'command': 'ls',
+                'availableDecisions': ['accept', 'acceptForSession', 'decline'],
+              },
+            ),
+            useSessionApprovalLabel: true,
+            locale: const Locale('ja'),
+          ),
+        );
+
+        expect(find.text('セッション中許可'), findsOneWidget);
+        expect(find.text('常に許可'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'uses calm neutral secondary button instead of error styling and code font for primary target',
+      (tester) async {
+        await tester.pumpWidget(
+          buildSubject(
+            pendingPermission: const PermissionRequestMessage(
+              toolUseId: 'tu-style',
+              toolName: 'Bash',
+              input: {
+                'command': 'flutter test',
+                'availableDecisions': ['accept', 'acceptForSession', 'decline'],
+              },
+            ),
+          ),
+        );
+
+        final alwaysButton = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('approve_always_button')),
+        );
+        final errorColor = AppTheme.darkTheme.colorScheme.error;
+        final resolvedFg = alwaysButton.style?.foregroundColor?.resolve({});
+        final resolvedSide = alwaysButton.style?.side?.resolve({});
+        expect(resolvedFg, isNot(errorColor));
+        expect(resolvedSide?.color, isNot(errorColor.withValues(alpha: 0.5)));
+
+        final targetText = tester.widget<Text>(find.text('flutter test'));
+        expect(targetText.style?.fontFamily, 'JetBrainsMono');
+        expect(targetText.style?.fontFamilyFallback, contains('monospace'));
       },
     );
   });

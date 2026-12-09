@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/features/codex_session/widgets/tool_suggestion_card.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 
@@ -15,7 +16,7 @@ void main() {
     ValueChanged<String>? onOpenUrl,
   }) {
     return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       theme: AppTheme.darkTheme,
@@ -159,4 +160,46 @@ void main() {
     );
     expect(find.text('Try Again'), findsOneWidget);
   });
+
+  testWidgets(
+    'uses approval bar bottom-sheet surface and neutral/primary actions',
+    (tester) async {
+      await tester.pumpWidget(
+        buildSubject(
+          permission: const PermissionRequestMessage(
+            toolUseId: 'approval-style',
+            toolName: 'ToolSuggestion',
+            input: {
+              'toolName': 'GitHub',
+              'toolType': 'plugin',
+              'suggestReason': 'Inspect forks.',
+              'installState': 'idle',
+            },
+          ),
+        ),
+      );
+
+      final cs = AppTheme.darkTheme.colorScheme;
+      final card = tester.widget<Container>(
+        find.byKey(const ValueKey('tool_suggestion_card')),
+      );
+      expect(card.decoration, isA<ShapeDecoration>());
+      final deco = card.decoration! as ShapeDecoration;
+      expect(deco.color, cs.surfaceContainerHigh);
+
+      final declineButton = tester.widget<OutlinedButton>(
+        find.byKey(const ValueKey('tool_suggestion_decline_button')),
+      );
+      expect(
+        declineButton.style?.foregroundColor?.resolve({}),
+        cs.onSurfaceVariant,
+      );
+
+      final installButton = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('tool_suggestion_install_button')),
+      );
+      expect(installButton.style?.backgroundColor?.resolve({}), cs.primary);
+      expect(installButton.style?.foregroundColor?.resolve({}), cs.onPrimary);
+    },
+  );
 }

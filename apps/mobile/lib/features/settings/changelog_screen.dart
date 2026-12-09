@@ -1,11 +1,10 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../l10n/app_localizations.dart';
-import '../../theme/markdown_style.dart';
+import '../../widgets/markdown/ccpocket_markdown.dart';
 
 const _changelogUrl =
     'https://raw.githubusercontent.com/zwthys-cyber/ccpocket/main/CHANGELOG.md';
@@ -194,13 +193,15 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
         ? _markdown!
         : _filterByVersion(_markdown!);
 
-    return Scrollbar(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: MarkdownBody(
-          data: displayMarkdown,
-          styleSheet: buildMarkdownStyle(context),
-          onTapLink: handleMarkdownLink,
+    return CcpocketSelectionScope(
+      child: Scrollbar(
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.all(16),
+              sliver: CcpocketSliverMarkdown(data: displayMarkdown),
+            ),
+          ],
         ),
       ),
     );

@@ -12,7 +12,7 @@ and only the Bridge implementation changed.
 BRIDGE_PORT=8766 BRIDGE_HOST=0.0.0.0 npm run bridge
 ```
 
-Then connect from CC Pocket:
+Then connect from Sozoro:
 
 - Simulator on the same machine: `ws://localhost:8766`
 - Physical phone: `ws://<host-lan-vpn-or-tailscale-ip>:8766`
@@ -38,6 +38,23 @@ Or run the two pieces manually:
 BRIDGE_PORT=8766 BRIDGE_HOST=0.0.0.0 npm run bridge
 cd apps/mobile && flutter run -d <device-id>
 ```
+
+### Several checkouts at once
+
+When testing several worktrees in parallel, give each one its own Bridge port
+and iOS simulator with `scripts/e2e-env.sh` (run inside each worktree):
+
+```bash
+bash scripts/e2e-env.sh bridge             # free port from 8766, 8769-8799
+bash scripts/e2e-env.sh sim                # dedicated simulator, slimmed if simslim is installed
+bash scripts/e2e-env.sh connect <udid> <port>   # deep link with the Bridge API key
+bash scripts/e2e-env.sh sim-delete         # when the worktree is done
+```
+
+[simslim](https://github.com/MobAI-App/simslim) (`brew install
+mobai-app/tap/simslim`) is optional; it cuts an iOS 27.2 simulator from about
+10 GB to about 3 GB. With several Bridges running, stop each one through the
+process you started rather than by port.
 
 If no native/simulator device is available, use Flutter Web as the app target.
 For a browser on the same machine, `web-server` gives a debug run:
@@ -72,8 +89,11 @@ not require a Bridge connection.
 ## Android deep-link task regression
 
 Use an Android emulator or device to verify that external deep links reach the
-existing CC Pocket task without creating a second `MainActivity` or Bridge
+existing Sozoro task without creating a second `MainActivity` or Bridge
 connection. Test both `ccpocket://session/<id>` and `ccpocket://connect`.
+The app accepts the `sozoro://` scheme for the same links (1.196.0 and later);
+repeat one cold and one warm launch with `sozoro://session/<id>`. The Bridge
+still prints `ccpocket://connect` in its QR codes.
 
 For cold and warm launches, run the supported flag combinations:
 
@@ -100,9 +120,23 @@ adb shell dumpsys activity activities | grep -E \
   "Task\{|com\.zwthys\.ccpocket/(\.DeepLinkActivity|\.MainActivity)"
 ```
 
-Confirm that only the canonical `MainActivity` remains, the URI is handled once,
+Confirm that the task keeps a single `MainActivity` record (shown under the
+launcher alias it was started with, e.g. `.MainActivityDefault`), no
+`.DeepLinkActivity` remains, the URI is handled once,
 the existing Bridge connection stays active, and Back/Recents navigation is
 unchanged. Repeat after selecting each alternate launcher icon.
+
+The launcher starts `MainActivity` through an activity-alias
+(`.MainActivityDefault` or a supporter icon alias), and `SINGLE_TOP` only
+matches the component the running activity was started with. `DeepLinkActivity`
+therefore forwards the URI to the base component of the existing app task,
+then the enabled launcher alias, then `.MainActivity`, using
+`NEW_TASK | SINGLE_TOP | CLEAR_TOP`. Logcat must not show
+`evicted by another attaching activity`. `MainActivity` also overrides
+`shouldHandleDeeplinking()` to `false`, because the alias records lack the
+`flutter_deeplinking_enabled` meta-data. Known limitation: after switching the
+launcher icon while the task is alive, the task root alias is disabled and a
+deep link may still create a second activity until the app is restarted.
 
 ## Cleanup
 
@@ -197,10 +231,9 @@ npm --prefix functions run build
 
 ### Repository tooling
 
-For PR readiness or release-tool changes, run the corresponding checks:
+For release-tool changes, run the corresponding checks:
 
 ```bash
-node --test scripts/pr-readiness.test.mjs
 npm run test:release-tools
 ```
 
@@ -214,5 +247,5 @@ existing automated suite passes.
 After pushing, inspect the **latest commit's** `Test` workflow. Fix failures caused
 by the change and rerun affected checks. For a suspected existing failure, provide
 comparison evidence from the base commit rather than assuming it is unrelated.
-Wait for required CI and CodeRabbit checks before maintainer review; a green
-`Test` workflow alone does not mean `PR Readiness` has passed.
+Verify the relevant CI results on the latest commit. CodeRabbit is advisory;
+maintainers or Codex may merge without its completion, approval, or passing checks.

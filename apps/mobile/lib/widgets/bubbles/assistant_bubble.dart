@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:auto_route/auto_route.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../providers/bridge_cubits.dart';
@@ -12,22 +12,28 @@ import '../../models/messages.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/markdown_style.dart';
+import '../../theme/code_text_style.dart';
 import '../../utils/structured_error_inference.dart';
 import '../../utils/diff_parser.dart';
 import '../../utils/tool_categories.dart';
 import '../../utils/codex_plan_update.dart';
 import '../../features/file_peek/file_path_syntax.dart';
-import '../../features/file_peek/markdown_link_handler.dart';
+import '../../features/generated_image_preview/generated_image_preview_item.dart';
+import '../../features/generated_image_preview/generated_image_preview_mapper.dart';
+import '../../features/generated_image_preview/widgets/generated_image_chat_group.dart';
 import 'error_bubble.dart';
 import '../plan_detail_sheet.dart';
 import '../google_search_text_selection.dart';
+import '../markdown/ccpocket_markdown.dart';
 import 'inline_edit_diff.dart';
 import 'message_action_bar.dart';
 import 'plan_card.dart';
+import '../../utils/session_tools.dart';
+import 'session_tool_card.dart';
+import 'swarm_post_card.dart';
 import 'thinking_bubble.dart';
 import 'todo_write_widget.dart';
-import '../link_hover_underline.dart';
+import '../app_toast.dart';
 
 const _imageGenerationToolName = 'ImageGeneration';
 
@@ -45,13 +51,21 @@ class AssistantBubble extends StatefulWidget {
   final VoidCallback? onFork;
   final Set<String> hiddenToolUseIds;
 
+  /// Bridge HTTP origin used to load images attached to the message.
+  final String? httpBaseUrl;
+  final String? documentId;
+  final int documentOrder;
+
   const AssistantBubble({
     super.key,
     required this.message,
     this.resolvedPlanText,
     this.onFileTap,
+    this.httpBaseUrl,
     this.onFork,
     this.hiddenToolUseIds = const {},
+    this.documentId,
+    this.documentOrder = 0,
   });
 
   @override
@@ -106,20 +120,33 @@ class _AssistantBubbleState extends State<AssistantBubble> {
         onFileTap: widget.onFileTap,
         onFork: widget.onFork,
         hiddenToolUseIds: widget.hiddenToolUseIds,
+        documentId: widget.documentId,
+        documentOrder: widget.documentOrder,
         onTogglePlainText: () {
           setState(() => _plainTextMode = !_plainTextMode);
         },
       );
     }
 
+    final imageItems = widget.message.images.isEmpty
+        ? const <GeneratedImagePreviewItem>[]
+        : generatedImageItemsFromAssistantImages(
+            widget.message.images,
+            messageKey: widget.message.messageUuid ?? widget.message.message.id,
+            httpBaseUrl: widget.httpBaseUrl,
+          );
+
     return _DefaultLayout(
       contents: contents,
+      imageItems: imageItems,
       hasTextContent: hasTextContent,
       plainTextMode: _plainTextMode,
       allText: allText,
       onFileTap: widget.onFileTap,
       onFork: widget.onFork,
       hiddenToolUseIds: widget.hiddenToolUseIds,
+      documentId: widget.documentId,
+      documentOrder: widget.documentOrder,
       onTogglePlainText: () {
         setState(() => _plainTextMode = !_plainTextMode);
       },
@@ -137,6 +164,8 @@ class _PlanLayout extends StatelessWidget {
   final VoidCallback? onFork;
   final VoidCallback onTogglePlainText;
   final Set<String> hiddenToolUseIds;
+  final String? documentId;
+  final int documentOrder;
 
   const _PlanLayout({
     required this.contents,
@@ -147,6 +176,8 @@ class _PlanLayout extends StatelessWidget {
     this.onFileTap,
     this.onFork,
     required this.hiddenToolUseIds,
+    this.documentId,
+    this.documentOrder = 0,
     required this.onTogglePlainText,
   });
 
@@ -163,7 +194,19 @@ class _PlanLayout extends StatelessWidget {
     if (originalPlanText.split('\n').length < 10 && resolvedPlanText != null) {
       originalPlanText = resolvedPlanText!;
     }
+    if (originalPlanText.trim().isEmpty) {
+      for (final content in contents) {
+        if (content is ToolUseContent && content.name == 'ExitPlanMode') {
+          final plan = content.input['plan']?.toString();
+          if (plan != null && plan.isNotEmpty) {
+            originalPlanText = plan;
+            break;
+          }
+        }
+      }
+    }
 
+    var contentIndex = 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -178,12 +221,23 @@ class _PlanLayout extends StatelessWidget {
                       name == _imageGenerationToolName &&
                           hiddenToolUseIds.contains(id)
                   ? const SizedBox.shrink()
-                  : ToolUseTile(toolUseId: id, name: name, input: input),
+                  : ToolUseTile(
+                      toolUseId: id,
+                      name: name,
+                      input: input,
+                      onFileTap: onFileTap,
+                      documentId: documentId != null
+                          ? '$documentId:swarm:${id.isNotEmpty ? id : contentIndex}'
+                          : null,
+                      documentOrder: documentOrder + contentIndex++,
+                    ),
             TextContent() => const SizedBox.shrink(),
           },
         PlanCard(
           planText: originalPlanText,
           onFileTap: onFileTap,
+          documentId: documentId,
+          documentOrder: documentOrder + contentIndex,
           onViewFullPlan: () => showPlanDetailSheet(
             context,
             originalPlanText,
@@ -204,6 +258,7 @@ class _PlanLayout extends StatelessWidget {
 
 class _DefaultLayout extends StatelessWidget {
   final List<AssistantContent> contents;
+  final List<GeneratedImagePreviewItem> imageItems;
   final bool hasTextContent;
   final bool plainTextMode;
   final String allText;
@@ -211,15 +266,20 @@ class _DefaultLayout extends StatelessWidget {
   final VoidCallback? onFork;
   final VoidCallback onTogglePlainText;
   final Set<String> hiddenToolUseIds;
+  final String? documentId;
+  final int documentOrder;
 
   const _DefaultLayout({
     required this.contents,
+    this.imageItems = const [],
     required this.hasTextContent,
     required this.plainTextMode,
     required this.allText,
     this.onFileTap,
     this.onFork,
     required this.hiddenToolUseIds,
+    this.documentId,
+    this.documentOrder = 0,
     required this.onTogglePlainText,
   });
 
@@ -228,6 +288,8 @@ class _DefaultLayout extends StatelessWidget {
     final fileSuffixes = onFileTap != null
         ? FilePathSyntax.cachedSuffixSet(context.watch<FileListCubit>().state)
         : const <String>{};
+    var textIndex = 0;
+    var contentIndex = 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -237,17 +299,29 @@ class _DefaultLayout extends StatelessWidget {
               context,
               text,
               fileSuffixes,
+              textIndex++,
+              contentIndex++,
             ),
             ToolUseContent(:final id, :final name, :final input) =>
               name == _imageGenerationToolName && hiddenToolUseIds.contains(id)
                   ? const SizedBox.shrink()
                   : name == 'TodoWrite' || isCodexUpdatePlanTool(name)
                   ? TodoWriteWidget(input: input)
-                  : ToolUseTile(toolUseId: id, name: name, input: input),
+                  : ToolUseTile(
+                      toolUseId: id,
+                      name: name,
+                      input: input,
+                      onFileTap: onFileTap,
+                      documentId: documentId != null
+                          ? '$documentId:swarm:${id.isNotEmpty ? id : contentIndex}'
+                          : null,
+                      documentOrder: documentOrder + contentIndex++,
+                    ),
             ThinkingContent(:final thinking) => ThinkingBubble(
               thinking: thinking,
             ),
           },
+        if (imageItems.isNotEmpty) GeneratedImageChatGroup(items: imageItems),
         if (hasTextContent)
           MessageActionBar(
             textToCopy: allText,
@@ -263,11 +337,16 @@ class _DefaultLayout extends StatelessWidget {
     BuildContext context,
     String text,
     Set<String> fileSuffixes,
+    int textIndex,
+    int contentIndex,
   ) {
     final planInput = plainTextMode ? null : codexPlanUpdateInputFromText(text);
     if (planInput != null) {
       return TodoWriteWidget(input: planInput);
     }
+
+    final textDocId = documentId != null ? '$documentId:text:$textIndex' : null;
+    final textDocOrder = documentOrder + contentIndex;
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -275,37 +354,20 @@ class _DefaultLayout extends StatelessWidget {
         horizontal: AppSpacing.bubbleMarginH,
       ),
       child: plainTextMode
-          ? SelectableText(
+          ? CcpocketSelectableText(
               text,
+              documentId: textDocId != null ? 'plain:$textDocId' : null,
+              documentOrder: textDocOrder,
               style: Theme.of(context).textTheme.bodyMedium,
-              contextMenuBuilder: googleSearchSelectableTextContextMenuBuilder,
             )
-          : GoogleSearchSelectionArea(
-              child: LinkHoverUnderline(
-                child: MarkdownBody(
-                  data: text,
-                  selectable: !googleSearchSelectionMenuEnabled,
-                  styleSheet: buildMarkdownStyle(context),
-                  onTapLink: buildChatMarkdownLinkHandler(
-                    context,
-                    onFileTap: onFileTap,
-                    knownPathSuffixes: fileSuffixes,
-                  ),
-                  inlineSyntaxes: [
-                    if (onFileTap != null) ...[
-                      FilePathSyntax(knownPathSuffixes: fileSuffixes),
-                      BareFilePathSyntax(knownPathSuffixes: fileSuffixes),
-                    ],
-                    ...colorCodeInlineSyntaxes,
-                    ...localhostAutolinkInlineSyntaxes,
-                  ],
-                  builders: {
-                    if (onFileTap != null)
-                      'filePath': FilePathBuilder(onTap: onFileTap),
-                    ...markdownBuilders,
-                  },
-                ),
-              ),
+          : CcpocketMarkdown(
+              data: text,
+              documentId: textDocId,
+              documentOrder: textDocOrder,
+              onFileTap: onFileTap,
+              knownPathSuffixes: fileSuffixes,
+              useChatLinkHandler: true,
+              useChatImageBuilder: true,
             ),
     );
   }
@@ -315,11 +377,17 @@ class ToolUseTile extends StatefulWidget {
   final String toolUseId;
   final String name;
   final Map<String, dynamic> input;
+  final FilePathTapCallback? onFileTap;
+  final String? documentId;
+  final int documentOrder;
   const ToolUseTile({
     super.key,
     this.toolUseId = '',
     required this.name,
     required this.input,
+    this.onFileTap,
+    this.documentId,
+    this.documentOrder = 0,
   });
 
   @override
@@ -382,11 +450,9 @@ class _ToolUseTileState extends State<ToolUseTile> {
   void _copyContent() {
     final inputStr = const JsonEncoder.withIndent('  ').convert(widget.input);
     Clipboard.setData(ClipboardData(text: '${widget.name}\n$inputStr'));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppLocalizations.of(context).copied),
-        duration: const Duration(seconds: 1),
-      ),
+    AppToast.of(context).show(
+      AppLocalizations.of(context).copied,
+      duration: const Duration(seconds: 1),
     );
   }
 
@@ -418,6 +484,17 @@ class _ToolUseTileState extends State<ToolUseTile> {
         onLongPress: _copyContent,
       );
     }
+    if (widget.name == swarmPostToolName) {
+      return SwarmPostCard(
+        input: widget.input,
+        onFileTap: widget.onFileTap,
+        documentId: widget.documentId,
+        documentOrder: widget.documentOrder,
+      );
+    }
+    if (isSessionToolName(widget.name)) {
+      return SessionToolCard(name: widget.name, input: widget.input);
+    }
 
     if (_expansion == ToolUseExpansion.collapsed) {
       return _ToolUseCollapsed(
@@ -444,7 +521,9 @@ class _ToolUseTileState extends State<ToolUseTile> {
   void _openGitScreen() {
     final diff = _editDiff;
     if (diff == null) return;
-    final diffText = reconstructUnifiedDiff(diff);
+    final diffText = widget.name == 'FileChange'
+        ? (combineFileChangeDiffs(widget.input) ?? reconstructUnifiedDiff(diff))
+        : reconstructUnifiedDiff(diff);
     final filePath = diff.filePath.split('/').lastOrNull ?? diff.filePath;
     context.router.push(GitRoute(initialDiff: diffText, title: filePath));
   }
@@ -548,6 +627,7 @@ class _ToolUseCollapsed extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(6),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: Row(
@@ -585,7 +665,7 @@ class _ToolUseCollapsed extends StatelessWidget {
   }
 }
 
-class _ToolUseCard extends StatelessWidget {
+class _ToolUseCard extends StatefulWidget {
   final String name;
   final Map<String, dynamic> input;
   final ToolCategory category;
@@ -611,42 +691,73 @@ class _ToolUseCard extends StatelessWidget {
   });
 
   @override
+  State<_ToolUseCard> createState() => _ToolUseCardState();
+}
+
+class _ToolUseCardState extends State<_ToolUseCard> {
+  Timer? _copiedResetTimer;
+  bool _copied = false;
+
+  @override
+  void dispose() {
+    _copiedResetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleCopy() {
+    widget.onLongPress();
+    _copiedResetTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedResetTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final appColors = Theme.of(context).extension<AppColors>()!;
-    final diffFile = editDiff;
-    final chevronIcon = expansion == ToolUseExpansion.expanded
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final appColors = theme.extension<AppColors>()!;
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final diffFile = widget.editDiff;
+    final chevronIcon = widget.expansion == ToolUseExpansion.expanded
         ? Icons.expand_less
         : Icons.expand_more;
+    final cardBg = isDark ? cs.surfaceContainerLow : cs.surfaceContainerLowest;
+    final borderColor = cs.outlineVariant.withValues(alpha: 0.85);
+    final dividerColor = cs.outlineVariant.withValues(alpha: 0.6);
 
     return Container(
       margin: const EdgeInsets.symmetric(
         vertical: 2,
         horizontal: AppSpacing.bubbleMarginH,
       ),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
+      decoration: BoxDecoration(
+        color: cardBg,
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: appColors.toolBubble,
-            borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-            border: Border.all(color: appColors.toolBubbleBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        border: Border.all(color: borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            key: const ValueKey('tool_use_card_header'),
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
+              child: Row(
                 children: [
                   Icon(
-                    getToolCategoryIcon(category),
+                    getToolCategoryIcon(widget.category),
                     size: 14,
-                    color: getToolCategoryColor(category, appColors),
+                    color: getToolCategoryColor(widget.category, appColors),
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    name,
+                    widget.name,
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -655,7 +766,7 @@ class _ToolUseCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      inputSummary,
+                      widget.inputSummary,
                       style: TextStyle(
                         fontSize: 11,
                         color: appColors.subtleText,
@@ -667,69 +778,119 @@ class _ToolUseCard extends StatelessWidget {
                     _DiffStatsMini(diffFile: diffFile, appColors: appColors),
                     const SizedBox(width: 4),
                   ],
+                  IconButton(
+                    key: const ValueKey('tool_use_copy_button'),
+                    icon: Icon(
+                      _copied ? Icons.check : Icons.copy_outlined,
+                      size: 14,
+                    ),
+                    color: _copied ? cs.primary : appColors.subtleText,
+                    tooltip: _copied
+                        ? (l?.copied ?? 'Copied')
+                        : (l?.copy ?? 'Copy'),
+                    onPressed: _handleCopy,
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 24,
+                    ),
+                  ),
                   Icon(chevronIcon, size: 16, color: appColors.subtleText),
                 ],
               ),
-              const SizedBox(height: 6),
-              if (diffFile != null)
-                InlineEditDiff(
-                  diffFile: diffFile,
-                  onTapFullDiff: onOpenGitScreen,
-                )
-              else
-                _buildInputBody(appColors),
-            ],
+            ),
           ),
-        ),
+          Divider(height: 1, color: dividerColor),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            child: diffFile != null
+                ? InlineEditDiff(
+                    diffFile: diffFile,
+                    onTapFullDiff: widget.onOpenGitScreen,
+                  )
+                : _ToolUseInputBody(
+                    category: widget.category,
+                    input: widget.input,
+                    expansion: widget.expansion,
+                    onTapMore: widget.onTap,
+                  ),
+          ),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildInputBody(AppColors appColors) {
+class _ToolUseInputBody extends StatelessWidget {
+  final ToolCategory category;
+  final Map<String, dynamic> input;
+  final ToolUseExpansion expansion;
+  final VoidCallback onTapMore;
+
+  const _ToolUseInputBody({
+    required this.category,
+    required this.input,
+    required this.expansion,
+    required this.onTapMore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = Theme.of(context).extension<AppColors>()!;
+    final codeSettings = codeTextSettingsOf(context);
+    final codeFontSize = (codeSettings.fontSize - 1).clamp(
+      minCodeFontSize,
+      maxCodeFontSize,
+    );
     final fullText = getToolFullInput(category, input);
     final lines = fullText.split('\n');
-    final hasMore = lines.length > _previewLines;
+    final hasMore = lines.length > _ToolUseCard._previewLines;
 
     if (expansion == ToolUseExpansion.expanded) {
-      return SelectableText(
-        fullText,
-        style: TextStyle(
-          fontSize: 11,
-          fontFamily: 'monospace',
-          color: appColors.toolResultTextExpanded,
-          height: 1.4,
+      return GoogleSearchSelectionArea(
+        child: Text(
+          fullText,
+          style: codeSettings.style(
+            fontSize: codeFontSize,
+            color: appColors.toolResultTextExpanded,
+            height: 1.4,
+          ),
         ),
-        contextMenuBuilder: googleSearchSelectableTextContextMenuBuilder,
       );
     }
 
     // preview
     final previewText = hasMore
-        ? lines.take(_previewLines).join('\n')
+        ? lines.take(_ToolUseCard._previewLines).join('\n')
         : fullText;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          previewText,
-          style: TextStyle(
-            fontSize: 11,
-            fontFamily: 'monospace',
-            color: appColors.toolResultText,
-            height: 1.4,
+        GoogleSearchSelectionArea(
+          child: Text(
+            previewText,
+            style: codeSettings.style(
+              fontSize: codeFontSize,
+              color: appColors.toolResultText,
+              height: 1.4,
+            ),
+            maxLines: _ToolUseCard._previewLines,
+            overflow: TextOverflow.ellipsis,
           ),
-          maxLines: _previewLines,
-          overflow: TextOverflow.ellipsis,
         ),
         if (hasMore)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              '... ${lines.length - _previewLines} more lines',
-              style: TextStyle(
-                fontSize: 10,
-                fontStyle: FontStyle.italic,
-                color: appColors.subtleText,
+          GestureDetector(
+            onTap: onTapMore,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '... ${lines.length - _ToolUseCard._previewLines} more lines',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontStyle: FontStyle.italic,
+                  color: appColors.subtleText,
+                ),
               ),
             ),
           ),
@@ -758,6 +919,7 @@ class _DiffStatsMini extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w600,
               color: appColors.diffAdditionText,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         if (stats.added > 0 && stats.removed > 0) const SizedBox(width: 3),
@@ -768,6 +930,7 @@ class _DiffStatsMini extends StatelessWidget {
               fontSize: 11,
               fontWeight: FontWeight.w600,
               color: appColors.diffDeletionText,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
       ],

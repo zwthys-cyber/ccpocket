@@ -177,16 +177,22 @@ void main() {
       expect(preflight, contains(r'[ ! -x "$NPX_COMMAND" ]'));
       expect(preflight, contains('command -v npx'));
       expect(preflight, contains('exit 127'));
-      expect(preflight, isNot(contains('@ccpocket/bridge@latest setup')));
+      expect(preflight, isNot(contains('bridge@latest setup')));
     });
 
     test('migrates persistent services away from unbounded latest', () {
       final command = SshStartupService.startCommandForTest;
 
-      expect(command, contains('@ccpocket/bridge@(latest|1)'));
-      expect(command, contains('exec npx --yes @ccpocket/bridge@1'));
-      expect(command, contains(r'\@ccpocket/bridge\@latest'));
-      expect(command, contains(r'\@ccpocket/bridge\@1'));
+      // Units written under either package name are matched, and keep the
+      // name they were written with.
+      expect(command, contains('(@ccpocket/bridge|@ccpocket/bridge)@(latest|1)'));
+      expect(command, contains(r'exec npx --yes $BRIDGE_PACKAGE@1'));
+      expect(
+        command,
+        contains(r's#(\@ccpocket/bridge|@ccpocket/bridge)\@latest#$1\@1#g'),
+      );
+      expect(command, contains(r'--yes $2\@1'));
+      expect(command, isNot(contains('exec npx --yes @ccpocket/bridge@1')));
     });
 
     test('update preflight can fail before stop command runs', () {

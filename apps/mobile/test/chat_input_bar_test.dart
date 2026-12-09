@@ -1,16 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/image_paste_shortcut.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/utils/diff_parser.dart';
 import 'package:ccpocket/widgets/chat_input_bar.dart';
+import 'package:ccpocket/widgets/frosted_composer.dart';
 import 'package:ccpocket/widgets/ios_image_paste_context_menu.dart';
 
 void main() {
@@ -61,9 +63,9 @@ void main() {
     bool canDedent = true,
     VoidCallback? onSlashCommand,
     VoidCallback? onMention,
-    VoidCallback? onDollarMention,
+    VoidCallback? onSkillButton,
     bool isInMentionContext = false,
-    bool showDollarButton = false,
+    ComposerSkillButton? skillButton,
     DiffSelection? attachedDiffSelection,
     Future<bool> Function()? onPasteImage,
     Future<void> Function()? onPasteImageFromContextMenu,
@@ -72,9 +74,10 @@ void main() {
     bool supportsShowingSystemContextMenu = false,
     ImagePasteShortcut imagePasteShortcut = ImagePasteShortcut.ctrlV,
     KeyEventResult Function(KeyEvent event)? onCompletionKeyEvent,
+    bool frosted = false,
   }) {
     return MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       home: MediaQuery(
@@ -82,38 +85,41 @@ void main() {
           supportsShowingSystemContextMenu: supportsShowingSystemContextMenu,
         ),
         child: Scaffold(
-          body: ChatInputBar(
-            inputController: inputController,
-            status: status,
-            hasInputText: hasInputText,
-            isInputEmpty: isInputEmpty,
-            isVoiceAvailable: isVoiceAvailable,
-            isRecording: isRecording,
-            onSend: onSend ?? () {},
-            onStop: onStop ?? () {},
-            onInterrupt: onInterrupt ?? () {},
-            onToggleVoice: onToggleVoice ?? () {},
-            onAttachImage: onAttachImage,
-            onShowAttachmentOptions: onShowAttachmentOptions,
-            attachedImages: attachedImages,
-            editableSketchIndices: editableSketchIndices,
-            onEditSketch: onEditSketch,
-            onAnnotateImage: onAnnotateImage,
-            onIndent: onIndent ?? () {},
-            onDedent: onDedent ?? () {},
-            canDedent: canDedent,
-            onSlashCommand: onSlashCommand ?? () {},
-            onMention: onMention ?? () {},
-            onDollarMention: onDollarMention,
-            isInMentionContext: isInMentionContext,
-            showDollarButton: showDollarButton,
-            attachedDiffSelection: attachedDiffSelection,
-            onPasteImage: onPasteImage,
-            onPasteImageFromContextMenu: onPasteImageFromContextMenu,
-            onNativePasteImage: onNativePasteImage,
-            hasImageInClipboard: hasImageInClipboard,
-            imagePasteShortcut: imagePasteShortcut,
-            onCompletionKeyEvent: onCompletionKeyEvent,
+          body: FrostedComposer(
+            enabled: frosted,
+            child: ChatInputBar(
+              inputController: inputController,
+              status: status,
+              hasInputText: hasInputText,
+              isInputEmpty: isInputEmpty,
+              isVoiceAvailable: isVoiceAvailable,
+              isRecording: isRecording,
+              onSend: onSend ?? () {},
+              onStop: onStop ?? () {},
+              onInterrupt: onInterrupt ?? () {},
+              onToggleVoice: onToggleVoice ?? () {},
+              onAttachImage: onAttachImage,
+              onShowAttachmentOptions: onShowAttachmentOptions,
+              attachedImages: attachedImages,
+              editableSketchIndices: editableSketchIndices,
+              onEditSketch: onEditSketch,
+              onAnnotateImage: onAnnotateImage,
+              onIndent: onIndent ?? () {},
+              onDedent: onDedent ?? () {},
+              canDedent: canDedent,
+              onSlashCommand: onSlashCommand ?? () {},
+              onMention: onMention ?? () {},
+              onSkillButton: onSkillButton,
+              isInMentionContext: isInMentionContext,
+              skillButton: skillButton,
+              attachedDiffSelection: attachedDiffSelection,
+              onPasteImage: onPasteImage,
+              onPasteImageFromContextMenu: onPasteImageFromContextMenu,
+              onNativePasteImage: onNativePasteImage,
+              hasImageInClipboard: hasImageInClipboard,
+              imagePasteShortcut: imagePasteShortcut,
+              onCompletionKeyEvent: onCompletionKeyEvent,
+            ),
           ),
         ),
       ),
@@ -129,6 +135,27 @@ void main() {
   }
 
   group('ChatInputBar', () {
+    testWidgets('switching to frosted glass keeps the text field and focus', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildSubject());
+      await tester.showKeyboard(find.byType(TextField));
+      final editable = tester.state(find.byType(EditableText));
+
+      await tester.pumpWidget(buildSubject(frosted: true));
+      expect(tester.state(find.byType(EditableText)), same(editable));
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+
+      await tester.pumpWidget(buildSubject());
+      expect(tester.state(find.byType(EditableText)), same(editable));
+    });
+
     testWidgets('photo preview offers drawing without replacing zoom or text', (
       tester,
     ) async {
@@ -330,28 +357,104 @@ void main() {
       expect(toggled, isTrue);
     });
 
-    testWidgets('shows dollar button when enabled', (tester) async {
+    Tooltip skillButtonTooltip(WidgetTester tester) => tester.widget<Tooltip>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('skill_button')),
+            matching: find.byType(Tooltip),
+          )
+          .first,
+    );
+
+    testWidgets('hides the skill button without a spec', (tester) async {
+      await tester.pumpWidget(buildSubject());
+
+      expect(find.byKey(const ValueKey('skill_button')), findsNothing);
+    });
+
+    testWidgets('Codex skill button shows \$ for skills and apps', (
+      tester,
+    ) async {
       var tapped = false;
       await tester.pumpWidget(
         buildSubject(
-          showDollarButton: true,
-          onDollarMention: () => tapped = true,
+          skillButton: const ComposerSkillButton(
+            trigger: r'$',
+            target: ComposerSkillButtonTarget.skillOrApp,
+          ),
+          onSkillButton: () => tapped = true,
         ),
       );
 
-      expect(find.byKey(const ValueKey('dollar_button')), findsOneWidget);
-      final tooltip = tester.widget<Tooltip>(
-        find
-            .ancestor(
-              of: find.byKey(const ValueKey('dollar_button')),
-              matching: find.byType(Tooltip),
-            )
-            .first,
+      final button = find.byKey(const ValueKey('skill_button'));
+      expect(
+        find.descendant(of: button, matching: find.text(r'$')),
+        findsOneWidget,
       );
-      expect(tooltip.message, 'Insert skill or app');
+      expect(skillButtonTooltip(tester).message, 'Insert skill or app');
 
-      await tester.tap(find.byKey(const ValueKey('dollar_button')));
+      await tester.tap(button);
       expect(tapped, isTrue);
+    });
+
+    testWidgets('Claude skill button shows the skill icon for /', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildSubject(
+          skillButton: const ComposerSkillButton(
+            trigger: '/',
+            target: ComposerSkillButtonTarget.skill,
+          ),
+        ),
+      );
+
+      final button = find.byKey(const ValueKey('skill_button'));
+      expect(
+        find.descendant(
+          of: button,
+          matching: find.byIcon(Icons.extension_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(skillButtonTooltip(tester).message, 'Insert skill');
+    });
+
+    testWidgets('Claude skill button shows \$ when skills are typed with it', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildSubject(
+          skillButton: const ComposerSkillButton(
+            trigger: r'$',
+            target: ComposerSkillButtonTarget.skill,
+          ),
+        ),
+      );
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('skill_button')),
+          matching: find.text(r'$'),
+        ),
+        findsOneWidget,
+      );
+      expect(skillButtonTooltip(tester).message, 'Insert skill');
+    });
+
+    testWidgets('Antigravity skill button covers commands and skills', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildSubject(
+          skillButton: const ComposerSkillButton(
+            trigger: '/',
+            target: ComposerSkillButtonTarget.commandOrSkill,
+          ),
+        ),
+      );
+
+      expect(skillButtonTooltip(tester).message, 'Insert command or skill');
     });
 
     testWidgets('shows disabled send button when starting', (tester) async {
@@ -802,6 +905,37 @@ void main() {
       expect(inputController.selection.baseOffset, 1);
     });
 
+    testWidgets('Ctrl+D deletes the whole next grapheme cluster', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildSubject());
+      await tester.tap(find.byKey(const ValueKey('message_input')));
+      inputController.value = const TextEditingValue(
+        text: 'a\u{1F600}b\u{1F468}\u200D\u{1F469}\u200D\u{1F467}c',
+        selection: TextSelection.collapsed(offset: 1),
+      );
+      Future<void> pressCtrlD() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+
+      await pressCtrlD();
+      expect(
+        inputController.text,
+        'ab\u{1F468}\u200D\u{1F469}\u200D\u{1F467}c',
+      );
+      expect(inputController.selection.baseOffset, 1);
+
+      inputController.value = inputController.value.copyWith(
+        selection: const TextSelection.collapsed(offset: 2),
+      );
+      await pressCtrlD();
+      expect(inputController.text, 'abc');
+      expect(inputController.selection.baseOffset, 2);
+    });
+
     testWidgets('Ctrl+V probes image paste without consuming paste shortcut', (
       tester,
     ) async {
@@ -1069,14 +1203,27 @@ void main() {
     });
 
     testWidgets('text field supports multiline input', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await tester.pumpWidget(buildSubject());
 
-      final textField = tester.widget<TextField>(
+      final mobileField = tester.widget<TextField>(
         find.byKey(const ValueKey('message_input')),
       );
-      expect(textField.maxLines, 6);
-      expect(textField.minLines, 1);
-      expect(textField.keyboardType, TextInputType.multiline);
+      expect(mobileField.maxLines, 6);
+      expect(mobileField.minLines, 1);
+      expect(mobileField.keyboardType, TextInputType.multiline);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await tester.pumpWidget(buildSubject());
+
+      final desktopField = tester.widget<TextField>(
+        find.byKey(const ValueKey('message_input')),
+      );
+      expect(desktopField.maxLines, 12);
+      expect(desktopField.minLines, 1);
+      expect(desktopField.keyboardType, TextInputType.multiline);
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('send button shows when running with text', (tester) async {

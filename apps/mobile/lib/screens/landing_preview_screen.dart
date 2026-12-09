@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../features/codex_session/codex_session_screen.dart';
@@ -38,6 +38,11 @@ class _LandingPreviewScreenState extends State<LandingPreviewScreen> {
   void initState() {
     super.initState();
     _bridge = MockBridgeService()..mockHttpBaseUrl = _mediaBaseUrl;
+    _bridge.nameMockSession(
+      _sessionId,
+      widget.scenario == 'LP Imagegen' ? 'Workflow Sketch' : 'Launch Media',
+      projectPath: _projectPath,
+    );
     _bridge.mockFileContents = {
       'outputs/pocket-preview.mp4': const FileContentMessage(
         filePath: 'outputs/pocket-preview.mp4',
@@ -189,6 +194,10 @@ class _LandingPreviewScreenState extends State<LandingPreviewScreen> {
           context,
           bridge: _bridge,
           projectPath: _projectPath,
+          projectFiles: const [
+            'outputs/pocket-preview.mp4',
+            'outputs/pocket-chime.wav',
+          ],
           filePath: widget.scenario == 'LP Video'
               ? 'outputs/pocket-preview.mp4'
               : 'outputs/pocket-chime.wav',

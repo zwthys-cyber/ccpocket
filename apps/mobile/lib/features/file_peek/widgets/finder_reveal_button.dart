@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../services/bridge_service.dart';
 import '../state/finder_reveal_cubit.dart';
 import '../state/finder_reveal_state.dart';
+import '../../../widgets/app_toast.dart';
 
 class FinderRevealButton extends StatelessWidget {
   final BridgeService bridge;
@@ -29,10 +30,10 @@ class FinderRevealButton extends StatelessWidget {
           final message = switch (state.errorCode) {
             'not_local_mac' => l10n.finderRevealLocalOnly,
             'bridge_update_required' => l10n.finderRevealUpdateBridge,
+            'path_not_allowed' => l10n.finderRevealNotAllowed,
             _ => l10n.finderRevealFailed,
           };
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(message)));
+          AppToast.of(context).show(message);
         },
         builder: (context, state) => IconButton(
           key: const ValueKey('file_peek_reveal_finder_button'),

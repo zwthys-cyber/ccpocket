@@ -1,9 +1,10 @@
 // ignore_for_file: altive_lints_plugin/avoid_hardcoded_japanese
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/messages.dart';
+import 'mock_github.dart';
 import 'store_screenshot_data.dart';
 
 class MockStep {
@@ -60,6 +61,7 @@ final List<MockScenario> mockScenarios = [
   _longCommandApproval,
   _approvalFlow,
   _multipleApprovalFlow,
+  _permissionHistory,
   _askUserQuestion,
   _askUserQuestionOverflow,
   _askUserSingleMultiSelect,
@@ -70,6 +72,7 @@ final List<MockScenario> mockScenarios = [
   _longStreamingMarkdown,
   _markdownCodeBlocks,
   _markdownMixedContent,
+  _markdownStress,
   _thinkingBlock,
   _planMode,
   _subagentSummary,
@@ -82,6 +85,7 @@ final List<MockScenario> mockScenarios = [
   _heavyMarkdownHistory,
   _heavyToolResultHistory,
   _heavyDiffHistory,
+  _contextCompaction,
   // Chat session scenarios — Codex
   _codexPlanApproval,
   _codexBashApprovalTwoChoices,
@@ -94,8 +98,10 @@ final List<MockScenario> mockScenarios = [
   _codexFullConversation,
   codexGoalPreviewScenario,
   _codexQueuedInput,
+  _codexCompacting,
   // Session list scenarios — Claude
   _sessionListAllStatuses,
+  _sessionListAllProviders,
   _sessionListAllApprovals,
   _sessionListSingleQuestion,
   _sessionListMultiQuestion,
@@ -109,6 +115,7 @@ final List<MockScenario> mockScenarios = [
   _sessionListCodexFileChangeApproval,
   _sessionListCodexMcpApproval,
   sessionListNewSession20Projects,
+  sessionListNewSessionAllProviders,
   settingsSupportEntriesPreview,
   supporterPreviewInactive,
   supporterPreviewOneTime,
@@ -116,7 +123,7 @@ final List<MockScenario> mockScenarios = [
   supporterPreviewVeteran,
   // Store screenshot scenarios
   ...storeScreenshotScenarios,
-  if (kDebugMode)
+  if (!kReleaseMode)
     for (final name in [
       'LP Conversation',
       'LP Imagegen',
@@ -136,6 +143,9 @@ final List<MockScenario> mockScenarios = [
   generatedImageChatPreviewScenario,
   generatedImagePreviewScenario,
   imageDiffScenario,
+  githubEmptyChatScenario,
+  githubEmptyChatCodexScenario,
+  githubStatesScenario,
   storeDiffLineNumberScenario,
   // File Peek
   _filePeek,
@@ -496,6 +506,72 @@ final _multipleApprovalFlow = MockScenario(
     ),
     // After user approves tool-bash-1, tool-bash-2 dialog should appear
     // automatically via _emitNextApprovalOrNone
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 1c. Permission History (approved, approvedForSession, rejected, pending)
+// ---------------------------------------------------------------------------
+final _permissionHistory = MockScenario(
+  name: 'Permission History',
+  icon: Icons.verified_user_outlined,
+  description: 'PermissionRequestBubble states: approved, session-allowed, rejected, pending',
+  steps: [
+    MockStep(
+      delay: const Duration(milliseconds: 100),
+      message: HistoryMessage(
+        messages: [
+          const UserInputMessage(
+            text: 'Check git status, run tests, clean cache, then analyze.',
+          ),
+          const PermissionRequestMessage(
+            toolUseId: 'perm-hist-approved',
+            toolName: 'Bash',
+            input: {'command': 'git status -sb'},
+          ),
+          const ToolResultMessage(
+            toolUseId: 'perm-hist-approved',
+            toolName: 'Bash',
+            content: 'Approved',
+            permissionOutcome: PermissionOutcome.approved,
+          ),
+          const PermissionRequestMessage(
+            toolUseId: 'perm-hist-session',
+            toolName: 'Bash',
+            input: {'command': 'flutter test test/theme_test.dart'},
+          ),
+          const ToolResultMessage(
+            toolUseId: 'perm-hist-session',
+            toolName: 'Bash',
+            content: 'Approved for session',
+            permissionOutcome: PermissionOutcome.approvedForSession,
+          ),
+          const PermissionRequestMessage(
+            toolUseId: 'perm-hist-rejected',
+            toolName: 'Bash',
+            input: {'command': 'rm -rf build/cache'},
+          ),
+          const ToolResultMessage(
+            toolUseId: 'perm-hist-rejected',
+            toolName: 'Bash',
+            content: 'Rejected',
+            permissionOutcome: PermissionOutcome.rejected,
+          ),
+        ],
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 400),
+      message: PermissionRequestMessage(
+        toolUseId: 'perm-hist-pending',
+        toolName: 'Bash',
+        input: {'command': 'dart analyze apps/mobile'},
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 600),
+      message: StatusMessage(status: ProcessStatus.waitingApproval),
+    ),
   ],
 );
 
@@ -1247,7 +1323,7 @@ final _streaming = MockScenario(
       'Here is a code example:\n'
       '```dart\n'
       'void main() {\n'
-      '  print("Hello, ccpocket!");\n'
+      '  print("Hello, Sozoro!");\n'
       '}\n'
       '```\n\n'
       'Streaming complete!',
@@ -1402,6 +1478,96 @@ final _markdownMixedContent = MockScenario(
                   '```sh\n'
                   'echo "sh should display as bash"\n'
                   '```\n',
+            ),
+          ],
+          model: 'claude-sonnet-4-20250514',
+        ),
+      ),
+    ),
+    MockStep(
+      delay: const Duration(milliseconds: 1300),
+      message: const StatusMessage(status: ProcessStatus.idle),
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 4d. Markdown Stress
+// ---------------------------------------------------------------------------
+final _markdownStress = MockScenario(
+  name: 'Markdown Stress',
+  icon: Icons.rule_folder_outlined,
+  description:
+      'Alerts, details, nested lists, footnotes, math, HTML, CJK and emoji',
+  steps: [
+    // A user turn first: without one the chat counts as not started and the
+    // "Start from an Issue / PR" entry is drawn over the message.
+    MockStep(
+      delay: const Duration(milliseconds: 100),
+      message: const UserInputMessage(text: 'Markdown の表示を一通り確認したい'),
+    ),
+    MockStep(
+      delay: const Duration(milliseconds: 250),
+      message: const StatusMessage(status: ProcessStatus.running),
+    ),
+    MockStep(
+      delay: const Duration(milliseconds: 750),
+      message: AssistantServerMessage(
+        message: AssistantMessage(
+          id: 'mock-markdown-stress-1',
+          role: 'assistant',
+          content: [
+            const TextContent(
+              text:
+                  '# 見出し1 Heading 👨‍👩‍👧\n\n'
+                  '日本語の長い段落です。空白のない文章で折り返しと単語選択を確かめます。'
+                  '**太字**、*斜体*、~~取り消し~~、`inline code`、'
+                  '[リンク](https://example.com/a/very/long/path/that/should/wrap/inside/the/bubble/without/overflowing)。\n\n'
+                  '> [!NOTE]\n'
+                  '> アラートの本文。`code` と **bold** を含む。\n\n'
+                  '> [!WARNING]\n'
+                  '> | --- | :-: |\n\n'
+                  '> [!NOTE]\n'
+                  '| --- | :-: |\n\n'
+                  '1. 手順その一\n'
+                  '   - 入れ子の箇条書き\n'
+                  '     1. さらに深い項目\n'
+                  '   - [x] 完了したタスク\n'
+                  '   - [ ] 未完了のタスク\n'
+                  '2. 手順その二\n\n'
+                  '   ```dart\n'
+                  '   final veryLongLine = "this line is intentionally long so the code block has to scroll horizontally";\n'
+                  '   ```\n\n'
+                  '10. 二桁の番号\n\n'
+                  '<details>\n<summary>折りたたみ <b>summary</b></summary>\n\n'
+                  '中身の段落。\n\n- 中のリスト\n\n</details>\n\n'
+                  '| 列A | とても長い見出しの列B | C |\n'
+                  '|:--|:-:|--:|\n'
+                  '| `a` | 改行を含まない長いセルの内容がここに入ります | 1 |\n'
+                  '| | 空セルの隣 | 22 |\n\n'
+                  r'インライン数式 \(E = mc^2\) と通貨 $5 and $10。'
+                  '\n\n'
+                  r'\[ \frac{a}{b} + \alpha^2 \]'
+                  '\n\n'
+                  r'積分 \(\int_0^1 x^2\,dx = \frac{1}{3}\) と根 \(x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}\) を文中に置く。'
+                  '\n\n'
+                  r'\[ \sum_{i=1}^{n} i = \frac{n(n+1)}{2}, \quad \begin{pmatrix} a & b \\ c & d \end{pmatrix} \]'
+                  '\n\n'
+                  r'\[ a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + a_{11} + a_{12} + a_{13} + a_{14} = S \]'
+                  '\n\n'
+                  '| 名前 | 式 |\n'
+                  '|---|---|\n'
+                  r'| エネルギー | \(E = mc^2\) |'
+                  '\n'
+                  r'| 未対応 | \(\notacommand{x} + \alpha\) |'
+                  '\n\n'
+                  '脚注つきの文[^1]。H<sub>2</sub>O、x<sup>2</sup>、<kbd>Ctrl</kbd>+<kbd>C</kbd>、<u>下線</u>。<br>改行タグの後。\n\n'
+                  '<!-- この行は表示されない -->\n\n'
+                  '<div align="center">\n\nセンタリング用の div\n\n</div>\n\n'
+                  '---\n\n'
+                  '`#FF5733` `lib/main.dart` http://localhost:3000/path\n\n'
+                  'averyveryveryveryveryveryveryveryveryveryveryveryveryveryverylongunbrokenwordthatcannotwrapnormally\n\n'
+                  '[^1]: 脚注の本文。\n',
             ),
           ],
           model: 'claude-sonnet-4-20250514',
@@ -2206,7 +2372,7 @@ final codexGoalPreviewScenario = MockScenario(
     ),
     MockStep(
       delay: const Duration(milliseconds: 350),
-      message: const UserInputMessage(text: 'Goal機能をCC Pocketに追加して、UIと動作を検証する'),
+      message: const UserInputMessage(text: 'Goal機能をSozoroに追加して、UIと動作を検証する'),
     ),
     MockStep(
       delay: const Duration(milliseconds: 500),
@@ -2525,7 +2691,7 @@ final _authErrorScenario = MockScenario(
         message:
             'Claude Code authentication failed\n\n'
             'OAuth token refresh failed: invalid_grant\n\n'
-            'Run "claude auth login" on the Bridge machine to re-authenticate.',
+            'Run "claude auth login" on your Mac or PC to re-authenticate.',
         errorCode: 'auth_login_required',
       ),
     ),
@@ -2799,6 +2965,153 @@ final _longHistory = MockScenario(
     ),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Context Compaction
+// ---------------------------------------------------------------------------
+
+AssistantServerMessage _compactionAssistant(String id, String text) =>
+    AssistantServerMessage(
+      messageUuid: id,
+      message: AssistantMessage(
+        id: id,
+        role: 'assistant',
+        content: [TextContent(text: text)],
+        model: 'claude-opus-5-5',
+      ),
+    );
+
+const _mockCompactionSummary = '''
+1. **Primary request**: Move the Bridge history window to a paged transcript.
+2. **Done so far**: Added `context_compaction` to the protocol and Bridge tests.
+3. **Next step**: Render the compaction card in the Flutter chat.''';
+
+final _contextCompaction = MockScenario(
+  name: 'Context Compaction',
+  icon: Icons.compress,
+  description: 'Auto compaction folds earlier messages into a boundary card with summary',
+  steps: [
+    MockStep(
+      delay: const Duration(milliseconds: 100),
+      message: HistoryMessage(
+        messages: [
+          const UserInputMessage(text: 'Refactor the Bridge history window'),
+          _compactionAssistant(
+            'mock-compaction-a1',
+            'I read `session.ts` and `websocket.ts`. The live window keeps the '
+                'latest 100 messages.',
+          ),
+          const UserInputMessage(text: 'Add a transcript request as well'),
+          _compactionAssistant(
+            'mock-compaction-a2',
+            'Added `get_session_transcript` with tail paging.',
+          ),
+        ],
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 600),
+      message: StatusMessage(status: ProcessStatus.compacting),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 1500),
+      message: ContextCompactionMessage(
+        id: 'mock-compaction-boundary',
+        provider: 'claude',
+        trigger: 'auto',
+        preTokens: 182340,
+        postTokens: 9120,
+        summary: _mockCompactionSummary,
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 100),
+      message: StatusMessage(status: ProcessStatus.running),
+    ),
+    MockStep(
+      delay: const Duration(milliseconds: 400),
+      message: _compactionAssistant(
+        'mock-compaction-a3',
+        'Continuing from the summary: rendering the compaction card next.',
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 200),
+      message: StatusMessage(status: ProcessStatus.idle),
+    ),
+  ],
+);
+
+final _codexCompacting = MockScenario(
+  name: 'Codex Compacting',
+  icon: Icons.compress,
+  description: 'Codex session after an earlier compaction, compacting again',
+  provider: MockScenarioProvider.codex,
+  steps: [
+    MockStep(
+      delay: const Duration(milliseconds: 100),
+      message: HistoryMessage(
+        messages: [
+          const UserInputMessage(text: 'Investigate the flaky test'),
+          _compactionAssistant('mock-codex-compaction-a1', 'Reproduced it.'),
+          const ContextCompactionMessage(
+            id: 'mock-codex-compaction-1',
+            provider: 'codex',
+          ),
+          _compactionAssistant(
+            'mock-codex-compaction-a2',
+            'The race is in the reconnect timer. Fixing it now.',
+          ),
+        ],
+      ),
+    ),
+    const MockStep(
+      delay: Duration(milliseconds: 400),
+      message: StatusMessage(status: ProcessStatus.compacting),
+    ),
+  ],
+);
+
+/// Transcript page served by the mock Bridge for `get_session_transcript`.
+SessionTranscriptMessage mockSessionTranscript({
+  required String sessionId,
+  required String requestId,
+}) {
+  PastMessage text(String role, String text) => PastMessage(
+    role: role,
+    content: [TextContent(text: text)],
+  );
+  return SessionTranscriptMessage(
+    sessionId: sessionId,
+    requestId: requestId,
+    provider: 'claude',
+    startIndex: 0,
+    endIndex: 5,
+    total: 7,
+    messages: [
+      text('user', 'Refactor the Bridge history window'),
+      text(
+        'assistant',
+        'I read `session.ts` and `websocket.ts`. The live window keeps the '
+            'latest 100 messages.',
+      ),
+      text('user', 'Add a transcript request as well'),
+      text('assistant', 'Added `get_session_transcript` with tail paging.'),
+      const PastMessage(
+        role: 'compaction',
+        content: [],
+        compaction: ContextCompactionMessage(
+          id: 'mock-compaction-boundary',
+          provider: 'claude',
+          trigger: 'auto',
+          preTokens: 182340,
+          postTokens: 9120,
+          summary: _mockCompactionSummary,
+        ),
+      ),
+    ],
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Heavy History Performance Scenarios
@@ -3182,6 +3495,17 @@ const _sessionListAllStatuses = MockScenario(
 );
 
 // ---------------------------------------------------------------------------
+// SL-0a2. Session List (All Providers)
+// ---------------------------------------------------------------------------
+const _sessionListAllProviders = MockScenario(
+  name: 'Session List (All Providers)',
+  icon: Icons.workspaces_outlined,
+  description: 'Claude, Codex, and Antigravity running cards side-by-side',
+  section: MockScenarioSection.sessionList,
+  steps: [],
+);
+
+// ---------------------------------------------------------------------------
 // SL-0b. All Approval UIs
 // ---------------------------------------------------------------------------
 const _sessionListAllApprovals = MockScenario(
@@ -3318,6 +3642,17 @@ const sessionListNewSession20Projects = MockScenario(
   steps: [],
 );
 
+// ---------------------------------------------------------------------------
+// SL-12. New Session (All Providers)
+// ---------------------------------------------------------------------------
+const sessionListNewSessionAllProviders = MockScenario(
+  name: 'New Session (All Providers)',
+  icon: Icons.add_box_outlined,
+  description: 'New session sheet with Codex, Claude, Antigravity tabs and pre-selected project',
+  section: MockScenarioSection.sessionList,
+  steps: [],
+);
+
 const settingsSupportEntriesPreview = MockScenario(
   name: 'Settings Support Entries',
   icon: Icons.settings_outlined,
@@ -3389,6 +3724,53 @@ const imageDiffScenario = MockScenario(
   name: 'Image Diff',
   icon: Icons.compare,
   description: 'Full-screen image diff viewer with Slider / Toggle / Overlay',
+  section: MockScenarioSection.chat,
+  steps: [],
+);
+
+// ---------------------------------------------------------------------------
+// GitHub: Issues / PRs
+// ---------------------------------------------------------------------------
+List<MockStep> _githubEmptyChatSteps(String sessionId) => [
+  MockStep(
+    delay: const Duration(milliseconds: 200),
+    message: SystemMessage(
+      subtype: 'init',
+      sessionId: sessionId,
+      projectPath: MockGitHubProjects.repository,
+    ),
+  ),
+  MockStep(
+    delay: const Duration(milliseconds: 300),
+    message: const StatusMessage(status: ProcessStatus.idle),
+  ),
+];
+
+/// An empty chat with the "Start from an Issue / PR" entry. The mock Bridge
+/// answers `github_list` / `github_item` from `mock_github.dart` (including a
+/// draft and dependabot pull requests), so items can be picked, show up above
+/// the composer, and be sent to the mock session.
+final githubEmptyChatScenario = MockScenario(
+  name: 'GitHub Issues PRs',
+  icon: Icons.fact_check_outlined,
+  description: 'Empty chat entry, selecting items, cards above the composer',
+  steps: _githubEmptyChatSteps('mock-github-issues-prs'),
+);
+
+final githubEmptyChatCodexScenario = MockScenario(
+  name: 'GitHub Issues PRs Codex',
+  icon: Icons.fact_check_outlined,
+  description: 'Codex variant of the empty chat Issues / PRs entry',
+  provider: MockScenarioProvider.codex,
+  steps: _githubEmptyChatSteps('mock-github-issues-prs-codex'),
+);
+
+/// Opens the Issues / PRs screen directly, with one project path per error
+/// state of the mock Bridge.
+const githubStatesScenario = MockScenario(
+  name: 'GitHub Screen States',
+  icon: Icons.fact_check_outlined,
+  description: 'Issues / PRs screen: list, gh errors, older Bridge',
   section: MockScenarioSection.chat,
   steps: [],
 );

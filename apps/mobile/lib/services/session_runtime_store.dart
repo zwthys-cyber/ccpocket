@@ -16,6 +16,7 @@ class SessionRuntimeSnapshot {
     this.messages = const [],
     this.historySeq = 0,
     this.cachedHistorySeq = 0,
+    this.olderHistoryAvailable = false,
     this.projectPath,
     this.sessionContext,
     this.explorerHistory = const ExplorerHistorySnapshot(),
@@ -33,6 +34,10 @@ class SessionRuntimeSnapshot {
   /// (for example an input_ack advances acceptedSeq before the corresponding
   /// user_input is cached).
   final int cachedHistorySeq;
+
+  /// Older messages are missing from [messages]: the Bridge sent a trimmed
+  /// window, or this cache trimmed to [SessionRuntimeStore.maxMessagesPerSession].
+  final bool olderHistoryAvailable;
   final String? projectPath;
   final SessionInfo? sessionContext;
   final ExplorerHistorySnapshot explorerHistory;
@@ -46,6 +51,7 @@ class SessionRuntimeState {
   final List<int?> _messageSeqs = [];
   int historySeq = 0;
   int cachedHistorySeq = 0;
+  bool olderHistoryAvailable = false;
   String? projectPath;
   SessionInfo? sessionContext;
   ExplorerHistorySnapshot explorerHistory = const ExplorerHistorySnapshot();
@@ -67,6 +73,7 @@ class SessionRuntimeStore {
     _clearMessages(state);
     state.historySeq = 0;
     state.cachedHistorySeq = 0;
+    state.olderHistoryAvailable = false;
   }
 
   SessionRuntimeSnapshot snapshot(String sessionId) {
@@ -79,6 +86,7 @@ class SessionRuntimeStore {
       messages: state.messages,
       historySeq: state.historySeq,
       cachedHistorySeq: state.cachedHistorySeq,
+      olderHistoryAvailable: state.olderHistoryAvailable,
       projectPath: state.projectPath,
       sessionContext: state.sessionContext,
       explorerHistory: state.explorerHistory,
@@ -105,6 +113,7 @@ class SessionRuntimeStore {
       return;
     }
     if (message is HistoryMessage) {
+      state.olderHistoryAvailable = message.olderHistoryAvailable;
       state._messages
         ..clear()
         ..addAll(message.messages.where((m) => !_shouldIgnore(m)));
@@ -117,6 +126,7 @@ class SessionRuntimeStore {
       return;
     }
     if (message is HistorySnapshotMessage) {
+      state.olderHistoryAvailable = message.olderHistoryAvailable;
       state._messages
         ..clear()
         ..addAll(
@@ -154,7 +164,13 @@ class SessionRuntimeStore {
     }
 
     final messageSeq = _representsHistoryEntry(message) ? historySeq : null;
+    final previousMaxSeq = _lastSequencedEntrySeq(state);
     _upsertMessage(state, message, messageSeq);
+    if (messageSeq != null &&
+        previousMaxSeq != null &&
+        messageSeq < previousMaxSeq) {
+      _sortSequencedMessages(state);
+    }
     _recordLatestSeq(state, historySeq);
     if (messageSeq != null && messageSeq <= state.cachedHistorySeq + 1) {
       if (messageSeq > state.cachedHistorySeq) {
@@ -220,6 +236,16 @@ class SessionRuntimeStore {
     _trim(target);
   }
 
+  /// Copy only explorer state; the source session keeps its own cache.
+  void copyExplorerHistory(String fromSessionId, String toSessionId) {
+    if (fromSessionId == toSessionId) return;
+    final source = _sessions[fromSessionId];
+    if (source == null) return;
+    final target = _stateFor(toSessionId);
+    target.projectPath ??= source.projectPath;
+    target.explorerHistory = source.explorerHistory;
+  }
+
   void clearSession(String sessionId) {
     _sessions.remove(sessionId);
   }
@@ -237,6 +263,7 @@ class SessionRuntimeStore {
 
   bool _shouldIgnore(ServerMessage message) {
     return message is SessionActivityMessage ||
+        message is AgentActivityMessage ||
         message is PastHistoryMessage ||
         message is SessionContextMessage ||
         message is StreamDeltaMessage ||
@@ -244,6 +271,9 @@ class SessionRuntimeStore {
         message is InputAckMessage ||
         message is InputRejectedMessage ||
         message is GoalStateMessage ||
+        message is SessionTranscriptMessage ||
+        (message is ErrorMessage &&
+            isSessionTranscriptRequestId(message.requestId)) ||
         (message is SystemMessage && message.subtype == 'codex_settings');
   }
 
@@ -317,25 +347,31 @@ class SessionRuntimeStore {
     state._messageSeqs.add(historySeq);
   }
 
-  void _sortSequencedMessages(SessionRuntimeState state) {
-    final pairs = <({ServerMessage message, int? seq})>[];
-    for (var i = 0; i < state._messages.length; i++) {
-      pairs.add((message: state._messages[i], seq: state._messageSeqs[i]));
+  int? _lastSequencedEntrySeq(SessionRuntimeState state) {
+    for (var i = state._messageSeqs.length - 1; i >= 0; i--) {
+      final seq = state._messageSeqs[i];
+      if (seq != null) return seq;
     }
-    pairs.sort((a, b) {
-      final aSeq = a.seq;
-      final bSeq = b.seq;
-      if (aSeq == null && bSeq == null) return 0;
-      if (aSeq == null) return 1;
-      if (bSeq == null) return -1;
-      return aSeq.compareTo(bSeq);
-    });
-    state._messages
-      ..clear()
-      ..addAll(pairs.map((pair) => pair.message));
-    state._messageSeqs
-      ..clear()
-      ..addAll(pairs.map((pair) => pair.seq));
+    return null;
+  }
+
+  void _sortSequencedMessages(SessionRuntimeState state) {
+    final sequencedIndices = <int>[];
+    final sequencedPairs = <({ServerMessage message, int seq})>[];
+    for (var i = 0; i < state._messages.length; i++) {
+      final seq = state._messageSeqs[i];
+      if (seq != null) {
+        sequencedIndices.add(i);
+        sequencedPairs.add((message: state._messages[i], seq: seq));
+      }
+    }
+    if (sequencedPairs.length <= 1) return;
+    sequencedPairs.sort((a, b) => a.seq.compareTo(b.seq));
+    for (var i = 0; i < sequencedIndices.length; i++) {
+      final slot = sequencedIndices[i];
+      state._messages[slot] = sequencedPairs[i].message;
+      state._messageSeqs[slot] = sequencedPairs[i].seq;
+    }
   }
 
   void _advanceCachedHistorySeq(SessionRuntimeState state) {
@@ -375,6 +411,7 @@ class SessionRuntimeStore {
     if (overflow > 0) {
       state._messages.removeRange(0, overflow);
       state._messageSeqs.removeRange(0, overflow);
+      state.olderHistoryAvailable = true;
     }
   }
 

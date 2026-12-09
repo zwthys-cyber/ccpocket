@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/error_bubble.dart';
@@ -9,7 +10,7 @@ import 'package:ccpocket/widgets/bubbles/error_bubble.dart';
 Widget _wrapErrorBubble({required Widget child, required Locale locale}) {
   return MaterialApp(
     theme: AppTheme.darkTheme,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: locale,
     home: Scaffold(body: child),
@@ -54,7 +55,7 @@ void main() {
 
       expect(
         find.text(
-          'Update CC Pocket from the source where you installed it, then reconnect.',
+          'Update Sozoro from the source where you installed it, then reconnect.',
         ),
         findsOneWidget,
       );
@@ -80,7 +81,7 @@ void main() {
 
       expect(
         find.text(
-          'The protocol declaration is invalid or incomplete. Update both CC Pocket and the Bridge before reconnecting.',
+          'The protocol declaration is invalid or incomplete. Update both Sozoro and the Bridge before reconnecting.',
         ),
         findsOneWidget,
       );
@@ -107,7 +108,7 @@ void main() {
       expect(find.text('Authentication Error'), findsOneWidget);
       expect(find.text(message.message), findsOneWidget);
       expect(
-        find.text('Set ANTHROPIC_API_KEY on the Bridge machine'),
+        find.text('Set ANTHROPIC_API_KEY on your Mac or PC'),
         findsOneWidget,
       );
       expect(find.text('手順を見る'), findsNothing);
@@ -135,7 +136,7 @@ void main() {
         find.text(
           'Anthropicはホストされた未改変のClaude Codeへのユーザー自身のログインを認める一方、'
           'Agent SDKガイドでは第三者製品にAPIキーを案内しています。'
-          'そのためCC Pocketではサブスクリプション認証をデフォルトで無効にしています。',
+          'そのためSozoroではサブスクリプション認証をデフォルトで無効にしています。',
         ),
         findsOneWidget,
       );
@@ -177,9 +178,7 @@ void main() {
 
       expect(find.text('Codex CLI Not Installed'), findsOneWidget);
       expect(
-        find.text(
-          'Install Codex CLI on the Bridge machine, then restart Bridge',
-        ),
+        find.text('Install Codex CLI on your Mac or PC, then restart Bridge'),
         findsOneWidget,
       );
     });

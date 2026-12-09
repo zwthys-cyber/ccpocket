@@ -3,6 +3,8 @@ import '../features/explore/state/explore_cubit.dart' show buildExploreEntries;
 import 'dart:async';
 import 'dart:convert';
 
+import '../mock/mock_git_history.dart';
+import '../mock/mock_github.dart';
 import '../mock/mock_scenarios.dart';
 import '../models/messages.dart';
 import '../utils/media_file_types.dart';
@@ -16,6 +18,14 @@ class MockBridgeService extends BridgeService {
 
   /// Optional real file fixtures for screenshot and media playback previews.
   Map<String, FileContentMessage> mockFileContents = const {};
+
+  /// Files saved from the editor during this mock session.
+  final Map<String, String> _mockEditedFiles = {};
+
+  /// Stands in for the Bridge's content hash; only equality matters here.
+  static String _mockSha(String content) =>
+      '${content.length}-${content.hashCode}';
+  Object? inputQueueError;
 
   /// Original diff text split by file for stateful stage/unstage tracking.
   String? _mockDiff;
@@ -38,6 +48,19 @@ class MockBridgeService extends BridgeService {
 
   @override
   bool get isConnected => true;
+
+  @override
+  Future<void> queueInput(ClientMessage message) async {
+    final error = inputQueueError;
+    if (error != null) throw error;
+    send(message);
+  }
+
+  @override
+  bool inputDeliveryWasAttempted({
+    required String sessionId,
+    required String clientMessageId,
+  }) => false;
 
   @override
   Stream<BridgeConnectionState> get connectionStatus =>
@@ -138,6 +161,70 @@ class MockBridgeService extends BridgeService {
     final type = json['type'] as String;
 
     switch (type) {
+      case 'git_log':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          mockGitLogResult(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String? ?? '',
+            skip: (json['skip'] as num?)?.toInt() ?? 0,
+            limit: (json['limit'] as num?)?.toInt() ?? 50,
+          ),
+        );
+      case 'git_commit_diff':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          GitCommitDiffResultMessage(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String?,
+            commit: json['commit'] as String? ?? '',
+            diff: mockGitCommitDiff,
+          ),
+        );
+      case 'github_list':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          mockGitHubListResult(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String? ?? '',
+            kind: GitHubItemKind.fromWire(json['kind']),
+          ),
+        );
+      case 'github_item':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          mockGitHubItemResult(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String? ?? '',
+            kind: GitHubItemKind.fromWire(json['kind']),
+            number: (json['number'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      case 'github_runs':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          mockGitHubRunsResult(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String? ?? '',
+          ),
+        );
+      case 'github_run':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          mockGitHubRunResult(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String? ?? '',
+            runId: (json['runId'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      case 'get_session_transcript':
+        _scheduleMessage(
+          const Duration(milliseconds: 300),
+          mockSessionTranscript(
+            sessionId: json['sessionId'] as String? ?? '',
+            requestId: json['requestId'] as String? ?? '',
+          ),
+        );
       case 'get_goal':
         _scheduleMessage(
           Duration.zero,
@@ -301,6 +388,67 @@ class MockBridgeService extends BridgeService {
             ),
           );
         }
+      case 'list_ai_settings':
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          AiSettingsListMessage(
+            requestId: json['requestId'] as String?,
+            roots: const [
+              AiSettingsRoot(
+                id: 'claude',
+                path: '/Users/demo/.claude',
+                files: [
+                  'CLAUDE.md',
+                  'settings.json',
+                  'skills/review/SKILL.md',
+                  'hooks/notify.sh',
+                ],
+              ),
+              AiSettingsRoot(
+                id: 'codex',
+                path: '/Users/demo/.codex',
+                files: ['config.toml', 'AGENTS.md'],
+              ),
+            ],
+          ),
+        );
+      case 'read_file_for_edit':
+        final filePath = json['filePath'] as String? ?? '';
+        final content =
+            _mockEditedFiles[filePath] ?? _mockFileContent(filePath);
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          FileEditContentMessage(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String?,
+            filePath: filePath,
+            content: content,
+            sha256: _mockSha(content),
+            sizeBytes: utf8.encode(content).length,
+          ),
+        );
+      case 'write_file':
+        final filePath = json['filePath'] as String? ?? '';
+        final content = json['content'] as String? ?? '';
+        final current = _mockSha(
+          _mockEditedFiles[filePath] ?? _mockFileContent(filePath),
+        );
+        final conflict =
+            json['baseSha256'] != current && _mockSha(content) != current;
+        if (!conflict) _mockEditedFiles[filePath] = content;
+        _scheduleMessage(
+          const Duration(milliseconds: 250),
+          WriteFileResultMessage(
+            requestId: json['requestId'] as String?,
+            projectPath: json['projectPath'] as String?,
+            filePath: filePath,
+            sha256: conflict ? null : _mockSha(content),
+            sizeBytes: conflict ? null : utf8.encode(content).length,
+            currentSha256: conflict ? current : null,
+            error: conflict ? 'File changed on disk' : null,
+            errorCode: conflict ? 'file_write_conflict' : null,
+          ),
+        );
       case 'read_file':
       case 'read_media_file':
         final filePath = json['filePath'] as String? ?? '';
@@ -314,9 +462,13 @@ class MockBridgeService extends BridgeService {
               FileContentMessage(
                 filePath: filePath,
                 kind: 'text',
-                content: _mockFileContent(filePath),
+                content:
+                    _mockEditedFiles[filePath] ?? _mockFileContent(filePath),
                 language: _mockFileLanguage(filePath),
-                totalLines: _mockFileContent(filePath).split('\n').length,
+                totalLines:
+                    (_mockEditedFiles[filePath] ?? _mockFileContent(filePath))
+                        .split('\n')
+                        .length,
               ),
         );
       // ---- Git Operations (mock, stateful) ----
@@ -476,6 +628,33 @@ class MockBridgeService extends BridgeService {
   @override
   Stream<List<SessionInfo>> get sessionList => const Stream.empty();
 
+  /// Sessions a mock screen reads by id, e.g. for the name in its title.
+  List<SessionInfo> mockSessions = const [];
+
+  @override
+  List<SessionInfo> get sessions => mockSessions;
+
+  /// Gives the mock session [sessionId] a name, as a session started from
+  /// the app would have after its first prompt.
+  void nameMockSession(
+    String sessionId,
+    String name, {
+    required String projectPath,
+    String provider = 'codex',
+  }) {
+    mockSessions = [
+      SessionInfo(
+        id: sessionId,
+        provider: provider,
+        name: name,
+        projectPath: projectPath,
+        status: 'idle',
+        createdAt: '',
+        lastActivityAt: '',
+      ),
+    ];
+  }
+
   String _browserMockProject = '';
   @override
   Stream<FileListMessage> fileListMessagesForProject(String projectPath) =>
@@ -514,7 +693,7 @@ class MockBridgeService extends BridgeService {
   }
 
   @override
-  void interrupt(String sessionId) {
+  void interrupt(String sessionId, {bool retract = false}) {
     // Simulate interrupt: stop running and go idle
     _scheduleMessage(
       const Duration(milliseconds: 200),
@@ -761,7 +940,7 @@ main().catch((err) => {
   console.error("Failed to start:", err);
   process.exit(1);
 });''',
-    'README.md': '''# CC Pocket
+    'README.md': '''# Sozoro
 
 Claude Code / Codex mobile client for iOS and Android.
 
@@ -816,7 +995,7 @@ MIT''',
 
 ## Overview
 
-CC Pocket uses a **Bridge Server** pattern to connect the mobile app
+Sozoro uses a **Bridge Server** pattern to connect the mobile app
 to Claude Code / Codex CLIs running on a desktop machine.
 
 ## Components
@@ -871,7 +1050,7 @@ User <── Rendered UI <── Stream Parser <── WebSocket <────�
 </head>
 <body>
   <main>
-    <div class="eyebrow">CCPOCKET DESIGN</div>
+    <div class="eyebrow">SOZORO DESIGN</div>
     <h1>Subsession orchestration</h1>
     <p>Keep the user in one parent session while an orchestrator delegates implementation, testing, and review.</p>
     <div class="flow">
@@ -896,7 +1075,7 @@ void main() {
     });
 
     testWidgets('navigates to session list', (tester) async {
-      await tester.pumpWidget(const MyApp(title: 'CC Pocket'));
+      await tester.pumpWidget(const MyApp(title: 'Sozoro'));
       expect(find.byType(SessionListScreen), findsOneWidget);
     });
   });

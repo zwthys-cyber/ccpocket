@@ -1,1 +1,1 @@
-スマホでもMacでも、同じ作業の続きから。チャット感覚の承認・レビューに、Codex Imagegenでの画像生成、動画・音声の再生まで。
+自分のMac / PCで動くCodex・Claude・Antigravityをスマホから動かす、セルフホスト＆モバイルファーストADE。ライブ進捗、ワンタップ承認、Git差分レビュー、GitHub Issue/PR連携、メディア再生まで。

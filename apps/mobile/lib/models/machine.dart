@@ -62,6 +62,9 @@ enum BridgeConnectionMode {
 }
 
 /// SSH authentication type
+/// What kind of computer a saved Mac or PC is; picks its icon in the list.
+enum MachineDeviceKind { laptop, desktop, server }
+
 enum SshAuthType {
   /// Password authentication
   password,
@@ -82,6 +85,10 @@ abstract class BridgeVersionInfo with _$BridgeVersionInfo {
     String? arch,
     String? gitCommit,
     String? gitBranch,
+
+    /// What started the Bridge: `desktop-app` (the Sozoro desktop app's
+    /// launcher) or `other`. Null on Bridges that do not report it.
+    String? managedBy,
   }) = _BridgeVersionInfo;
 
   factory BridgeVersionInfo.fromJson(Map<String, dynamic> json) =>
@@ -94,6 +101,10 @@ abstract class BridgeVersionInfo with _$BridgeVersionInfo {
 
   /// Check if update is needed (this version is older than expected)
   bool needsUpdate(String expectedVersion) => compareTo(expectedVersion) < 0;
+
+  /// The Sozoro desktop app runs this Bridge and updates it on restart, so
+  /// the SSH update (which drives the `setup` service) does not apply.
+  bool get isManagedByDesktopApp => managedBy == 'desktop-app';
 }
 
 /// Unified machine model combining saved machines and recent connections.
@@ -135,6 +146,11 @@ abstract class Machine with _$Machine {
 
     /// Last successful connection time
     DateTime? lastConnected,
+
+    /// Shape of the icon in the list, chosen by the user.
+    @JsonKey(unknownEnumValue: MachineDeviceKind.laptop)
+    @Default(MachineDeviceKind.laptop)
+    MachineDeviceKind deviceKind,
 
     /// Whether this machine is pinned/favorited (shows at top)
     @Default(false) bool isFavorite,
@@ -210,11 +226,32 @@ abstract class MachineWithStatus with _$MachineWithStatus {
 
     /// Bridge version info (fetched during health check)
     BridgeVersionInfo? versionInfo,
+
+    /// `/health` reported `auth: "required"` (Bridge requires an API key).
+    @Default(false) bool authRequired,
   }) = _MachineWithStatus;
+
+  /// The Bridge requires an API key but none is stored for this machine, so
+  /// connecting will be rejected until the user re-pairs.
+  bool get needsApiKey => authRequired && !machine.hasApiKey;
 
   /// Check if the machine needs a Bridge update
   bool needsUpdate(String expectedVersion) {
     if (versionInfo == null) return false;
     return versionInfo!.needsUpdate(expectedVersion);
   }
+
+  /// The Sozoro desktop app runs the Bridge, so the SSH actions (which
+  /// drive the `setup` service) do not apply to it.
+  bool get isManagedByDesktopApp => versionInfo?.isManagedByDesktopApp ?? false;
+
+  /// The update can be started from this app over SSH.
+  bool canUpdateOverSsh(String expectedVersion) =>
+      canStopOverSsh && needsUpdate(expectedVersion);
+
+  /// The running Bridge can be stopped from this app over SSH.
+  bool get canStopOverSsh =>
+      status == MachineStatus.online &&
+      machine.canStartRemotely &&
+      !isManagedByDesktopApp;
 }

@@ -1,1 +1,1 @@
-CodexとClaudeを、ポケットに
+Codex・Claude・Antigravity対応

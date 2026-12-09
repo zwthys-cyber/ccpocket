@@ -7,11 +7,11 @@ import '../core/logger.dart';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uuid/uuid.dart';
 
 import '../constants/app_constants.dart';
 import '../models/machine.dart';
 import '../utils/network_endpoint.dart';
+import '../utils/uuid_v4.dart';
 import 'bridge_endpoint_probe.dart';
 
 typedef BridgeWsUrlResolver = Future<String> Function(
@@ -25,6 +25,9 @@ typedef BridgeHttpBaseUrlResolver = Future<String> Function(
   String? password,
   Future<String?> Function()? promptForPassword,
 });
+
+/// Returns the ID of the machine whose Bridge tunnel listens on [localPort].
+typedef BridgeTunnelMachineIdResolver = String? Function(int localPort);
 
 /// Manages machine configurations, health status, and version info.
 ///
@@ -41,7 +44,6 @@ class MachineManagerService {
   static const _oldMachinesKey = 'remote_machines';
   static const _oldUrlHistoryKey = 'url_history';
   static const _secureKeyPrefix = 'machine_';
-  static const _uuid = Uuid();
 
   final SharedPreferences _prefs;
   final FlutterSecureStorage _secureStorage;
@@ -52,24 +54,38 @@ class MachineManagerService {
   List<Machine> _machines = [];
   final Map<String, MachineStatus> _statusCache = {};
   final Map<String, DateTime> _lastChecked = {};
+
+  /// Bumped by [markConnected] so a health check that started before a live
+  /// connection was established cannot overwrite it with a stale failure.
+  final Map<String, int> _connectionEpochs = {};
   final Map<String, String> _lastErrors = {};
   final Map<String, BridgeVersionInfo> _versionCache = {};
+  final Set<String> _authRequiredIds = {};
   BridgeWsUrlResolver? _bridgeWsUrlResolver;
   BridgeHttpBaseUrlResolver? _bridgeHttpBaseUrlResolver;
+  BridgeTunnelMachineIdResolver? _bridgeTunnelMachineIdResolver;
   Timer? _healthCheckTimer;
 
   MachineManagerService(
     this._prefs,
     this._secureStorage, {
     BridgeEndpointProbe? endpointProbe,
-  }) : _endpointProbe = endpointProbe ?? BridgeEndpointProbe();
+    Future<http.Response> Function(Uri url)? versionHttpGet,
+  }) : _endpointProbe = endpointProbe ?? BridgeEndpointProbe(),
+       _versionHttpGet = versionHttpGet ?? http.get;
+
+  /// Reads `/version`; replaced in tests.
+  final Future<http.Response> Function(Uri url) _versionHttpGet;
+  bool _disposed = false;
 
   void configureBridgeTunnelResolvers({
     BridgeWsUrlResolver? wsUrlResolver,
     BridgeHttpBaseUrlResolver? httpBaseUrlResolver,
+    BridgeTunnelMachineIdResolver? machineIdForLocalPort,
   }) {
     _bridgeWsUrlResolver = wsUrlResolver;
     _bridgeHttpBaseUrlResolver = httpBaseUrlResolver;
+    _bridgeTunnelMachineIdResolver = machineIdForLocalPort;
   }
 
   /// Stream of machines with their current status
@@ -87,6 +103,7 @@ class MachineManagerService {
         lastChecked: _lastChecked[m.id],
         lastError: _lastErrors[m.id],
         versionInfo: _versionCache[m.id],
+        authRequired: _authRequiredIds.contains(m.id),
       );
     }).toList();
   }
@@ -123,7 +140,7 @@ class MachineManagerService {
           if (seenKeys.add(key)) {
             machines.add(
               Machine(
-                id: old['id'] as String? ?? _uuid.v4(),
+                id: old['id'] as String? ?? generateUuidV4(),
                 name: old['name'] as String?,
                 host: host,
                 port: port,
@@ -172,7 +189,7 @@ class MachineManagerService {
           if (seenKeys.add(key)) {
             // Migrate API key to secure storage
             final apiKey = entry['apiKey'] as String?;
-            final machineId = _uuid.v4();
+            final machineId = generateUuidV4();
             if (apiKey != null && apiKey.isNotEmpty) {
               await _secureStorage.write(
                 key: '$_secureKeyPrefix${machineId}_api',
@@ -381,6 +398,22 @@ class MachineManagerService {
     }
   }
 
+  /// Find the saved machine that a live Bridge connection URL points at.
+  ///
+  /// SSH-tunnelled connections use a local forward
+  /// (`127.0.0.1:<ephemeral port>`) that no saved machine matches, so fall back
+  /// to the machine whose tunnel owns that local port.
+  Machine? findByBridgeEndpoint(String host, int port) {
+    final direct = findByHostPort(host, port);
+    if (direct != null) return direct;
+    final resolver = _bridgeTunnelMachineIdResolver;
+    if (resolver == null || normalizeHostInput(host) != '127.0.0.1') {
+      return null;
+    }
+    final machineId = resolver(port);
+    return machineId == null ? null : getMachine(machineId);
+  }
+
   /// Get machine by ID
   Machine? getMachine(String id) {
     try {
@@ -401,6 +434,7 @@ class MachineManagerService {
     String? name,
     bool? useSsl,
     BridgeConnectionMode? connectionMode,
+    bool markFavorite = false,
   }) async {
     final normalizedHost = normalizeHostInput(host);
     var machine = findByHostPort(normalizedHost, port);
@@ -411,6 +445,7 @@ class MachineManagerService {
         host: normalizedHost,
         lastConnected: DateTime.now(),
         name: name ?? machine.name,
+        isFavorite: markFavorite ? true : machine.isFavorite,
         useSsl: useSsl ?? machine.useSsl,
         connectionMode: connectionMode ?? machine.connectionMode,
         hasResolvedTransport:
@@ -425,7 +460,7 @@ class MachineManagerService {
     } else {
       // Create new machine
       machine = Machine(
-        id: _uuid.v4(),
+        id: generateUuidV4(),
         host: normalizedHost,
         port: port,
         name: name,
@@ -439,6 +474,7 @@ class MachineManagerService {
             connectionMode == BridgeConnectionMode.automatic && useSsl != null,
         lastConnected: DateTime.now(),
         hasApiKey: apiKey != null && apiKey.isNotEmpty,
+        isFavorite: markFavorite,
       );
       _machines.add(machine);
     }
@@ -465,6 +501,34 @@ class MachineManagerService {
     return machine;
   }
 
+  /// Mark the saved machine for [host]:[port] as online after a successful
+  /// WebSocket connection, clearing any stale health-check error.
+  ///
+  /// The machine card status otherwise only reflects the last HTTP health
+  /// probe, so an error from a failed probe would linger after the app
+  /// reconnected on its own.
+  void markConnected(String host, int port) {
+    final machine = findByHostPort(host, port);
+    if (machine == null) return;
+    _connectionEpochs[machine.id] = (_connectionEpochs[machine.id] ?? 0) + 1;
+    final wasOnline = _statusCache[machine.id] == MachineStatus.online;
+    _statusCache[machine.id] = MachineStatus.online;
+    _lastChecked[machine.id] = DateTime.now();
+    final hadError = _lastErrors.remove(machine.id) != null;
+    if (!wasOnline || hadError) _notifyListeners();
+    unawaited(_refreshVersionAfterConnect(machine));
+  }
+
+  /// A new connection may be to a Bridge that was restarted on another
+  /// version (that is how it is updated), so the version read by the last
+  /// health probe can be stale: read it again.
+  Future<void> _refreshVersionAfterConnect(Machine machine) async {
+    final before = _versionCache[machine.id];
+    await _fetchVersionInfo(machine);
+    if (_disposed || _versionCache[machine.id] == before) return;
+    _notifyListeners();
+  }
+
   // ---- CRUD Operations ----
 
   /// Generate a new machine with unique ID
@@ -475,7 +539,7 @@ class MachineManagerService {
     bool useSsl = false,
   }) {
     return Machine(
-      id: _uuid.v4(),
+      id: generateUuidV4(),
       name: name,
       host: normalizeHostInput(host),
       port: port,
@@ -660,6 +724,7 @@ class MachineManagerService {
     _lastChecked.remove(id);
     _lastErrors.remove(id);
     _versionCache.remove(id);
+    _authRequiredIds.remove(id);
     await _saveToPrefs();
     _notifyListeners();
   }
@@ -689,6 +754,7 @@ class MachineManagerService {
     final storedMachine = getMachine(machineId);
     if (storedMachine == null) return MachineStatus.unknown;
     var machine = storedMachine;
+    final connectionEpoch = _connectionEpochs[machineId] ?? 0;
 
     try {
       final usesSshTunnel = machine.sshJumpHost?.trim().isNotEmpty == true;
@@ -727,7 +793,8 @@ class MachineManagerService {
               ? machineErrorSecureConnectionUnavailable
               : machineErrorBridgeNotFound;
           _versionCache.remove(machineId);
-          return _finishHealthCheck(machineId);
+          _authRequiredIds.remove(machineId);
+          return _finishHealthCheck(machineId, connectionEpoch);
         }
 
         if (machine.useSsl != result.useSsl || !machine.hasResolvedTransport) {
@@ -749,7 +816,7 @@ class MachineManagerService {
           password: password,
           promptForPassword: promptForPassword,
         );
-        return _finishHealthCheck(machineId);
+        return _finishHealthCheck(machineId, connectionEpoch);
       }
 
       if (machine.connectionMode == BridgeConnectionMode.automatic &&
@@ -779,6 +846,11 @@ class MachineManagerService {
       if (response.statusCode == 200) {
         _statusCache[machineId] = MachineStatus.online;
         _lastErrors.remove(machineId);
+        if (_healthRequiresAuth(response.body)) {
+          _authRequiredIds.add(machineId);
+        } else {
+          _authRequiredIds.remove(machineId);
+        }
 
         // Fetch version info for online machines
         await _fetchVersionInfo(
@@ -793,6 +865,7 @@ class MachineManagerService {
             ? machineErrorSecureConnectionUnavailable
             : 'HTTP ${response.statusCode}';
         _versionCache.remove(machineId);
+        _authRequiredIds.remove(machineId);
       }
     } on http.ClientException catch (e) {
       // Connection refused = server not running (offline), not network issue
@@ -802,6 +875,7 @@ class MachineManagerService {
           ? machineErrorSecureConnectionUnavailable
           : e.message;
       _versionCache.remove(machineId);
+      _authRequiredIds.remove(machineId);
     } on TimeoutException {
       _statusCache[machineId] = MachineStatus.unreachable;
       _lastErrors[machineId] =
@@ -809,6 +883,7 @@ class MachineManagerService {
           ? machineErrorSecureConnectionUnavailable
           : 'Connection timeout';
       _versionCache.remove(machineId);
+      _authRequiredIds.remove(machineId);
     } catch (e) {
       _statusCache[machineId] = MachineStatus.offline;
       _lastErrors[machineId] =
@@ -816,9 +891,19 @@ class MachineManagerService {
           ? machineErrorSecureConnectionUnavailable
           : e.toString();
       _versionCache.remove(machineId);
+      _authRequiredIds.remove(machineId);
     }
 
-    return _finishHealthCheck(machineId);
+    return _finishHealthCheck(machineId, connectionEpoch);
+  }
+
+  static bool _healthRequiresAuth(String body) {
+    try {
+      final json = jsonDecode(body);
+      return json is Map<String, dynamic> && json['auth'] == 'required';
+    } catch (_) {
+      return false;
+    }
   }
 
   bool _hasSameProbeTarget(Machine before, Machine after) =>
@@ -829,7 +914,14 @@ class MachineManagerService {
       before.hasResolvedTransport == after.hasResolvedTransport &&
       before.sshJumpHost == after.sshJumpHost;
 
-  MachineStatus _finishHealthCheck(String machineId) {
+  MachineStatus _finishHealthCheck(String machineId, int connectionEpoch) {
+    if (_statusCache[machineId] != MachineStatus.online &&
+        (_connectionEpochs[machineId] ?? 0) != connectionEpoch) {
+      // The bridge connected while this probe was in flight; the live
+      // connection is more authoritative than the stale probe failure.
+      _statusCache[machineId] = MachineStatus.online;
+      _lastErrors.remove(machineId);
+    }
     _lastChecked[machineId] = DateTime.now();
     _notifyListeners();
     return _statusCache[machineId]!;
@@ -848,8 +940,7 @@ class MachineManagerService {
         promptForPassword: promptForPassword,
       );
       final versionUrl = '$httpBaseUrl/version';
-      final response = await http
-          .get(Uri.parse(versionUrl))
+      final response = await _versionHttpGet(Uri.parse(versionUrl))
           .timeout(const Duration(seconds: 3));
 
       if (response.statusCode == 200) {
@@ -1034,6 +1125,7 @@ class MachineManagerService {
 
   /// Dispose resources
   void dispose() {
+    _disposed = true;
     stopPeriodicHealthCheck();
     _machinesController.close();
   }
