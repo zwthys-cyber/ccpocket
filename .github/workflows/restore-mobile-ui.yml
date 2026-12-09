@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: restore-mobile-ui-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -34,6 +34,8 @@ jobs:
       - name: Generate localizations
         working-directory: apps/mobile
         run: flutter gen-l10n
+      - name: Verify dependency resolution preserved tracked client inputs
+        run: git diff --exit-code -- apps/mobile
       - name: Check corrective Dart changes formatting
         working-directory: apps/mobile
         run: dart format --output=none --set-exit-if-changed lib/services/bridge_service.dart test/services/bridge_service_usage_test.dart
@@ -77,6 +79,8 @@ jobs:
         run: flutter pub get
       - working-directory: apps/mobile
         run: flutter gen-l10n
+      - name: Verify dependency resolution preserved tracked client inputs
+        run: git diff --exit-code -- apps/mobile
       - name: Build restored TrollStore app
         working-directory: apps/mobile
         run: flutter build ios --release --no-codesign --no-tree-shake-icons --dart-define=REVENUECAT_PUBLIC_KEY=
@@ -95,6 +99,8 @@ jobs:
           git rev-parse HEAD > installers/BUILD_COMMIT
           printf '%s\n' 'UI baseline: 585bbed85e3527ff955e4a2cf736e2a516d05610 (1.140.13+276)' > installers/UI_BASELINE
           cp docs/mobile-ui-restoration-1.141.1.zh-CN.md installers/INSTALLATION.zh-CN.md
+          cp apps/mobile/pubspec.lock installers/pubspec.lock
+          cp apps/mobile/ios/Podfile.lock installers/Podfile.lock
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: CC-Pocket-1.141.1-278-TrollStore-${{ github.sha }}

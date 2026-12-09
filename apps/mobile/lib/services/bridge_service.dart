@@ -4300,6 +4300,7 @@ class BridgeService implements BridgeServiceBase {
   }) async {
     final baseUrl = httpBaseUrl;
     if (baseUrl == null) return null;
+    final token = Uri.tryParse(_lastUrl ?? '')?.queryParameters['token'];
 
     try {
       final response = await http
@@ -4307,8 +4308,7 @@ class BridgeService implements BridgeServiceBase {
             Uri.parse('$baseUrl/api/gallery/upload'),
             headers: {
               'Content-Type': 'application/json',
-              if (Uri.tryParse(_lastUrl ?? '')?.queryParameters['token']
-                  case final String token when token.isNotEmpty)
+              if (token != null && token.isNotEmpty)
                 'Authorization': 'Bearer $token',
             },
             body: jsonEncode({
