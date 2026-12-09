@@ -40,14 +40,6 @@ jobs:
           node-version: '24.23.0'
           cache: npm
       - run: npm ci
-      - name: Type check merged Bridge
-        run: npx tsc --noEmit -p packages/bridge/tsconfig.json
-      - name: Test merged Bridge
-        run: npm run test:bridge
-      - name: Build merged Bridge
-        run: npm run bridge:build
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
       - id: flutter-version
         run: echo "version=$(sed -n 's/^flutter = "\([^"]*\)"/\1/p' .mise.toml)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
@@ -58,6 +50,16 @@ jobs:
         run: flutter pub get
       - working-directory: apps/mobile
         run: flutter gen-l10n
+      - working-directory: apps/mobile
+        run: dart run tool/protocol_surface.dart
+      - name: Type check merged Bridge
+        run: npx tsc --noEmit -p packages/bridge/tsconfig.json
+      - name: Test merged Bridge
+        run: npm run test:bridge
+      - name: Build merged Bridge
+        run: npm run bridge:build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - working-directory: apps/mobile
         run: flutter analyze --no-fatal-infos
       - working-directory: apps/mobile
