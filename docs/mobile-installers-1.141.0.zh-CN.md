@@ -1,11 +1,7 @@
-# 手机安装包 1.141.0（277）
+# TrollStore IPA 1.141.0（277）
 
-此分支从已验证的升级源码 184995065b4ae 构建手机端；版本为 1.141.0+277。安装包只通过 GitHub Actions artifacts 提供，不执行商店上传或生产 Bridge 部署。
+只生成 TrollStore 未签名 IPA，不构建 Android，不上传应用商店。Bundle ID 保持 com.zwthys.ccpocket，桌面名称保持 CC Pocket。源码基于已验证的升级提交 184995065b4ae。
 
-- iOS：未签名 IPA，仅用于支持 TrollStore 的设备，不是普通 App Store / TestFlight 安装包。
-- Android：使用仓库现有发布签名生成 APK；同包名、同签名且版本号更高时可覆盖升级。不要为绕过签名冲突而卸载旧应用，先确认原签名与设置备份。
-- 包含 SHA256SUMS 和 BUILD_COMMIT；下载后先解压 ZIP，再在其目录校验 SHA-256。
-- DeepSeek 密钥仍只配置在 Bridge，不写入手机包。
-- 真机安装、系统通知和真实模型调用尚未验证。Firebase 配置是否可用以构建日志为准；缺少配置时现有开源构建会禁用推送功能。
+IPA 如复用同版已完成的原生编译，会先验证原产物 SHA-256，再只修正原生显示名称并重新打包和生成校验文件。应用 Dart/原生代码及版本保持一致，源码差异检查限定为版本号和原生名称。
 
-当前状态：构建准备中，不能把工作流已提交视为安装包已生成。
+下载 Actions ZIP 后解压，在目录内用 shasum -a 256 -c SHA256SUMS 校验。IPA 仅供支持 TrollStore 的设备安装，真机升级和通知功能尚未验证。DeepSeek 密钥只在 Bridge 配置，不进入手机包。
