@@ -17,8 +17,6 @@ jobs:
         include:
           - platform: ios
             runner: macos-26
-          - platform: android
-            runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -124,3 +122,4 @@ jobs:
           path: installers/
           if-no-files-found: error
           retention-days: 30
+
