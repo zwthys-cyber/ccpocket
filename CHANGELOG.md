@@ -1,3 +1,13 @@
+## [1.141.0] - 2026-12-10
+
+### Added
+- Updated mobile client for the maintained Bridge 1.133.0 integration, including newer session, queue and catalog interfaces.
+
+### Fixed
+- Authenticate Gallery uploads and deletion requests while preserving signed image links.
+- Preserve CC Pocket installation links, reset-credit controls and compatibility with the server-side DeepSeek backend.
+- Align settings widgets and localization with Flutter 3.50.2 / material_ui.
+
 # Changelog
 
 All notable changes to this project will be documented in this file.

@@ -1,0 +1,126 @@
+name: Mobile installer artifacts
+on:
+  push:
+    branches: [build/mobile-1.141.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mobile-installers-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            runner: macos-26
+          - platform: android
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm previously verified application source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code 184995065b4ae00fe28f3419ef7ce5108cf1f8f4 HEAD -- apps/mobile ':(exclude)apps/mobile/pubspec.yaml'
+          gh api repos/zwthys-cyber/ccpocket/actions/runs/48223223099/jobs > "$RUNNER_TEMP/test-proof.json"
+          python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/test-proof.json")); steps={s["name"]:s["conclusion"] for j in d["jobs"] for s in j["steps"]}; assert steps.get("Run flutter test")=="success"; assert steps.get("Run flutter analyze --no-fatal-infos")=="success"'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.50.2'
+          cache: true
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure Android signing without exposing credentials
+        if: matrix.platform == 'android'
+        env:
+          KEYSTORE_DATA: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          FIREBASE_DATA: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import os,base64,pathlib
+          os.umask(0o077)
+          for key in ['KEYSTORE_DATA','STORE_PASSWORD','KEY_ALIAS','KEY_PASSWORD']:
+              if not os.environ.get(key): raise SystemExit('Missing repository Android signing secret: '+key)
+          keyfile=pathlib.Path(os.environ['RUNNER_TEMP'])/'mobile-signing.jks'
+          keyfile.write_bytes(base64.b64decode(os.environ['KEYSTORE_DATA']))
+          pathlib.Path('apps/mobile/android/keystore.properties').write_text('storeFile='+str(keyfile)+'\nstorePassword='+os.environ['STORE_PASSWORD']+'\nkeyAlias='+os.environ['KEY_ALIAS']+'\nkeyPassword='+os.environ['KEY_PASSWORD']+'\n')
+          if os.environ.get('FIREBASE_DATA'):
+              pathlib.Path('apps/mobile/android/app/google-services.json').write_bytes(base64.b64decode(os.environ['FIREBASE_DATA']))
+          else: print('Firebase configuration missing: build will use the existing OSS fallback; push notifications unavailable.')
+          PY
+      - name: Configure iOS Firebase if available
+        if: matrix.platform == 'ios'
+        env:
+          FIREBASE_DATA: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import os,base64,pathlib
+          if os.environ.get('FIREBASE_DATA'):
+              pathlib.Path('apps/mobile/ios/Runner/GoogleService-Info.plist').write_bytes(base64.b64decode(os.environ['FIREBASE_DATA']))
+          else: print('Firebase configuration missing: build will use the existing OSS fallback; push notifications unavailable.')
+          PY
+      - working-directory: apps/mobile
+        run: flutter pub get
+      - working-directory: apps/mobile
+        run: flutter gen-l10n
+      - name: Build TrollStore iOS app
+        if: matrix.platform == 'ios'
+        working-directory: apps/mobile
+        run: flutter build ios --release --no-codesign --no-tree-shake-icons --dart-define=REVENUECAT_PUBLIC_KEY=
+      - name: Package and check IPA
+        if: matrix.platform == 'ios'
+        run: |
+          set -euo pipefail
+          app=apps/mobile/build/ios/iphoneos/Runner.app
+          test -d "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.zwthys.ccpocket
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = 1.141.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 277
+          mkdir -p "$RUNNER_TEMP/Payload" installers
+          cp -R "$app" "$RUNNER_TEMP/Payload/"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/Payload" installers/CC-Pocket-1.141.0-277-TrollStore-unsigned.ipa
+          (cd installers && shasum -a 256 *.ipa > SHA256SUMS)
+      - name: Install required Android NDK
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;29.0.13846066'
+      - name: Build signed Android APK
+        if: matrix.platform == 'android'
+        working-directory: apps/mobile
+        run: flutter build apk --release --no-tree-shake-icons --dart-define=REVENUECAT_PUBLIC_KEY=
+      - name: Check APK signature and package
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+          mkdir -p installers
+          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk installers/CC-Pocket-1.141.0-277-Android.apk
+          (cd installers && sha256sum *.apk > SHA256SUMS)
+      - name: Record source and installation scope
+        run: |
+          git rev-parse HEAD > installers/BUILD_COMMIT
+          printf '%s\n' 'CC Pocket 1.141.0+277. iOS IPA is unsigned and requires TrollStore. Android APK uses repository signing credentials. No App Store or Play Store upload was performed. Real-device installation remains unverified.' > installers/INSTALLATION.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: CC-Pocket-1.141.0-277-${{ matrix.platform }}-${{ github.sha }}
+          path: installers/
+          if-no-files-found: error
+          retention-days: 30
