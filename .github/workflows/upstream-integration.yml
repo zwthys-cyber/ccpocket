@@ -28,7 +28,7 @@ jobs:
           cp scripts/upstream-integration/resolutions.tar.gz "$RUNNER_TEMP/resolutions.tar.gz"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git fetch --no-tags https://github.com/K9i-0/ccpocket.git main:refs/remotes/upstream/main
+          git fetch --no-tags https://github.com/K9i-0/ccpocket.git e2dcf534f93016310ccba84e47fa6c6b8159679d:refs/remotes/upstream/main
           test "$(git rev-parse refs/remotes/upstream/main)" = e2dcf534f93016310ccba84e47fa6c6b8159679d
           git merge --no-commit --no-ff refs/remotes/upstream/main || test -f .git/MERGE_HEAD
           tar -xzf "$RUNNER_TEMP/resolutions.tar.gz" --no-same-owner
@@ -87,3 +87,4 @@ jobs:
             bridge-linux-x64-upstream.tar.gz.sha256
             BUILD_COMMIT
           if-no-files-found: error
+
