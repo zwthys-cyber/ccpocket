@@ -1,15 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:ccpocket/features/chat_session/state/chat_session_cubit.dart';
 import 'package:ccpocket/features/chat_session/state/chat_session_state.dart';
 import 'package:ccpocket/features/chat_session/state/streaming_state_cubit.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/services/bridge_service.dart';
-import 'package:ccpocket/utils/request_user_input.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// Minimal mock BridgeService for testing the cubit.
 class MockBridgeService extends BridgeService {
@@ -18,27 +16,13 @@ class MockBridgeService extends BridgeService {
       StreamController<(ServerMessage, String?)>.broadcast();
   final _sessionListController =
       StreamController<List<SessionInfo>>.broadcast();
-  final _connectionStatusController =
-      StreamController<BridgeConnectionState>.broadcast();
   final sentMessages = <ClientMessage>[];
   final updatedOfflineInputs = <Map<String, dynamic>>[];
   final canceledOfflineInputs = <Map<String, dynamic>>[];
   final cachedMessagesBySession = <String, List<ServerMessage>>{};
-  final pendingInputMessages = <ClientMessage>[];
-  final attemptedInputClientMessageIds = <String>{};
   final historySeqBySession = <String, int>{};
-  Completer<void>? pendingInputRestoreGate;
   int requestSessionContextCallCount = 0;
   bool connected = true;
-  bool inputDelivery = false;
-  bool antigravityQueues = false;
-
-  @override
-  bool get supportsAntigravityCatalog => antigravityQueues;
-  Object? inputQueueError;
-
-  @override
-  bool get supportsInputDelivery => inputDelivery;
 
   void emitMessage(ServerMessage msg, {String? sessionId}) {
     _taggedController.add((msg, sessionId));
@@ -49,20 +33,11 @@ class MockBridgeService extends BridgeService {
     _sessionListController.add(sessions);
   }
 
-  void emitConnectionStatus(BridgeConnectionState status) {
-    connected = status == BridgeConnectionState.connected;
-    _connectionStatusController.add(status);
-  }
-
   @override
   Stream<ServerMessage> get messages => _messageController.stream;
 
   @override
   Stream<List<SessionInfo>> get sessionList => _sessionListController.stream;
-
-  @override
-  Stream<BridgeConnectionState> get connectionStatus =>
-      _connectionStatusController.stream;
 
   @override
   bool get isConnected => connected;
@@ -77,30 +52,6 @@ class MockBridgeService extends BridgeService {
   @override
   void send(ClientMessage message) {
     sentMessages.add(message);
-  }
-
-  @override
-  Future<void> queueInput(ClientMessage message) async {
-    final error = inputQueueError;
-    if (error != null) throw error;
-    send(message);
-  }
-
-  @override
-  bool inputDeliveryWasAttempted({
-    required String sessionId,
-    required String clientMessageId,
-  }) => attemptedInputClientMessageIds.contains(clientMessageId);
-
-  @override
-  Future<List<ClientMessage>> pendingInputMessagesForSession(
-    String sessionId,
-  ) async {
-    await pendingInputRestoreGate?.future;
-    return pendingInputMessages.where((message) {
-      final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
-      return json['sessionId'] == sessionId;
-    }).toList();
   }
 
   @override
@@ -133,18 +84,9 @@ class MockBridgeService extends BridgeService {
     return true;
   }
 
-  final interruptCalls = <({String sessionId, bool retract})>[];
-  final reloadedHistories = <String>[];
-
   @override
-  void reloadSessionHistory(String sessionId) {
-    reloadedHistories.add(sessionId);
-    emitMessage(const ConversationRewoundMessage(), sessionId: sessionId);
-  }
-
-  @override
-  void interrupt(String sessionId, {bool retract = false}) {
-    interruptCalls.add((sessionId: sessionId, retract: retract));
+  void interrupt(String sessionId) {
+    // no-op for tests
   }
 
   @override
@@ -190,7 +132,6 @@ class MockBridgeService extends BridgeService {
   void dispose() {
     _messageController.close();
     _taggedController.close();
-    _connectionStatusController.close();
     _sessionListController.close();
     super.dispose();
   }
@@ -229,573 +170,6 @@ void main() {
   }
 
   group('ChatSessionCubit', () {
-    test(
-      'Claude SDK-internal queued ack retains its optimistic bubble',
-      () async {
-        mockBridge.inputDelivery = true;
-        final cubit = createCubit('s1', provider: Provider.claude);
-        addTearDown(cubit.close);
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        await cubit.sendMessage('Normal SDK input');
-        final payload = jsonDecode(
-          mockBridge.sentMessages.last.toJson(),
-        ) as Map<String, dynamic>;
-        mockBridge.emitMessage(
-          InputAckMessage(
-            sessionId: 's1',
-            clientMessageId: payload['clientMessageId'] as String,
-            queued: true,
-          ),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        expect(
-          cubit.state.entries.whereType<UserChatEntry>().single.text,
-          'Normal SDK input',
-        );
-        expect(cubit.state.queuedInput, isNull);
-      },
-    );
-
-    group('Antigravity', () {
-      SystemMessage settings({String model = 'gemini-a'}) =>
-          ServerMessage.fromJson({
-            'type': 'system',
-            'subtype': 'antigravity_settings',
-            'sessionId': 's1',
-            'provider': 'antigravity',
-            'model': model,
-            'permissionMode': 'default',
-            'antigravity': {
-              'model': model,
-              'models': [
-                {'id': 'gemini-a', 'name': 'Gemini A'},
-                {'id': 'gemini-b', 'name': 'Gemini B'},
-              ],
-              'permissionMode': 'default',
-              'permissionModes': ['default', 'acceptEdits', 'plan'],
-              'authMode': 'api_key',
-            },
-          }) as SystemMessage;
-
-      group('a session that is still starting', () {
-        final catalog = AntigravitySettings.fromJsonOrNull({
-          'model': 'gemini-a-low',
-          'models': [
-            {'id': 'gemini-a-low', 'name': 'Gemini A (Low)'},
-            {'id': 'gemini-b-high', 'name': 'Gemini B (High)'},
-          ],
-          'baseModel': 'gemini-a',
-          'modelOptions': [
-            {
-              'id': 'gemini-a',
-              'name': 'Gemini A',
-              'thoughtLevels': ['low'],
-            },
-            {
-              'id': 'gemini-b',
-              'name': 'Gemini B',
-              'thoughtLevels': ['low', 'high'],
-            },
-          ],
-          'thoughtLevel': 'low',
-          'thoughtLevels': ['low'],
-          'permissionModes': ['default', 'auto', 'plan'],
-        })!;
-
-        SessionInfo summary(String status, {bool agentAnswered = false}) =>
-            SessionInfo(
-              id: 's1',
-              provider: 'antigravity',
-              projectPath: '/repo',
-              status: status,
-              createdAt: '',
-              lastActivityAt: '',
-              permissionMode: agentAnswered ? 'default' : null,
-              antigravitySettings: agentAnswered
-                  ? catalog.copyWith(permissionMode: PermissionMode.defaultMode)
-                  : const AntigravitySettings(),
-            );
-
-        test('the catalog shows the family and level asked for', () {
-          final asked = catalog.forNewSession(
-            model: 'gemini-b',
-            thoughtLevel: 'high',
-            permissionMode: PermissionMode.auto,
-          );
-          expect(asked.modelSummary, 'Gemini B · High');
-          expect(asked.permissionMode, PermissionMode.auto);
-          // Nothing chosen: the account's default model.
-          expect(catalog.forNewSession().modelSummary, 'Gemini A · Low');
-          // A level the family does not have is not shown.
-          expect(
-            catalog
-                .forNewSession(model: 'gemini-a', thoughtLevel: 'high')
-                .modelSummary,
-            'Gemini A',
-          );
-        });
-
-        test('keeps what was asked for until the agent answers', () async {
-          final asked = catalog.forNewSession(
-            model: 'gemini-b',
-            thoughtLevel: 'high',
-            permissionMode: PermissionMode.auto,
-          );
-          final cubit = ChatSessionCubit(
-            sessionId: 's1',
-            provider: Provider.antigravity,
-            bridge: mockBridge,
-            streamingCubit: streamingCubit,
-            initialPermissionMode: PermissionMode.auto,
-            initialAntigravitySettings: asked,
-          );
-          addTearDown(cubit.close);
-          expect(cubit.state.antigravitySettings, asked);
-
-          mockBridge.emitSessionList([summary('starting')]);
-          await Future<void>.delayed(Duration.zero);
-          expect(cubit.state.permissionMode, PermissionMode.auto);
-          expect(cubit.state.antigravitySettings, asked);
-
-          // Settings without models come before the agent has answered.
-          mockBridge.emitMessage(
-            ServerMessage.fromJson({
-              'type': 'system',
-              'subtype': 'session_created',
-              'sessionId': 's1',
-              'provider': 'antigravity',
-              'antigravity': {
-                'models': <Object>[],
-                'permissionModes': ['bypassPermissions'],
-              },
-            }),
-            sessionId: 's1',
-          );
-          await Future<void>.delayed(Duration.zero);
-          expect(cubit.state.permissionMode, PermissionMode.auto);
-          expect(cubit.state.antigravitySettings, asked);
-          expect(cubit.antigravitySettingsProvisional, isTrue);
-
-          mockBridge.emitSessionList([summary('idle', agentAnswered: true)]);
-          await Future<void>.delayed(Duration.zero);
-          expect(cubit.state.permissionMode, PermissionMode.defaultMode);
-          expect(cubit.state.antigravitySettings?.baseModel, 'gemini-a');
-        });
-      });
-
-      test('capability flags hide what Antigravity does not support', () {
-        mockBridge.inputDelivery = true;
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-
-        expect(cubit.isAntigravity, isTrue);
-        expect(cubit.isClaude, isFalse);
-        expect(cubit.supportsRewind, isFalse);
-        expect(cubit.supportsFork, isFalse);
-        expect(cubit.supportsMessageEdit, isFalse);
-        expect(cubit.supportsSandboxToggle, isFalse);
-        expect(cubit.supportsClaudeSessionSettings, isFalse);
-        // Tokens, time and the context window are reported per turn.
-        expect(cubit.showsUsageSummary, isTrue);
-        expect(cubit.supportsBackgroundTaskStop, isFalse);
-        expect(cubit.supportsInputDeliveryChoice, isFalse);
-        expect(cubit.usesInputQueue, isFalse);
-        expect(cubit.selectablePermissionModes, [
-          PermissionMode.defaultMode,
-          PermissionMode.acceptEdits,
-          PermissionMode.plan,
-        ]);
-      });
-
-      test(
-        'a Bridge that queues for Antigravity enables the delivery choice',
-        () {
-          mockBridge.inputDelivery = true;
-          mockBridge.antigravityQueues = true;
-          final cubit = createCubit('s1', provider: Provider.antigravity);
-          addTearDown(cubit.close);
-
-          expect(cubit.supportsInputDeliveryChoice, isTrue);
-          expect(cubit.usesInputQueue, isTrue);
-        },
-      );
-
-      test('Claude sessions keep their capabilities', () {
-        mockBridge.inputDelivery = true;
-        final cubit = createCubit('s1', provider: Provider.claude);
-        addTearDown(cubit.close);
-
-        expect(cubit.isClaude, isTrue);
-        expect(cubit.supportsRewind, isTrue);
-        expect(cubit.supportsSandboxToggle, isTrue);
-        expect(cubit.showsUsageSummary, isTrue);
-        expect(cubit.supportsInputDeliveryChoice, isTrue);
-        expect(cubit.usesInputQueue, isTrue);
-        expect(cubit.selectablePermissionModes, PermissionMode.values);
-      });
-
-      test(
-        'input during a running turn goes straight to the transcript',
-        () async {
-          // The Bridge steers the turn itself and answers queued:false.
-          mockBridge.inputDelivery = true;
-          final cubit = createCubit('s1', provider: Provider.antigravity);
-          addTearDown(cubit.close);
-          await pumpEventQueue();
-          mockBridge.emitMessage(
-            const StatusMessage(status: ProcessStatus.running),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-
-          await cubit.sendMessage('Also check the tests');
-          final payload = jsonDecode(
-            mockBridge.sentMessages.last.toJson(),
-          ) as Map<String, dynamic>;
-          expect(payload['type'], 'input');
-          expect(payload.containsKey('delivery'), isFalse);
-          expect(cubit.state.queuedInput, isNull);
-          expect(
-            cubit.state.entries.whereType<UserChatEntry>().single.status,
-            MessageStatus.sending,
-          );
-
-          mockBridge.emitMessage(
-            InputAckMessage(
-              sessionId: 's1',
-              clientMessageId: payload['clientMessageId'] as String,
-              queued: false,
-            ),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-
-          final entry = cubit.state.entries.whereType<UserChatEntry>().single;
-          expect(entry.text, 'Also check the tests');
-          expect(entry.status, MessageStatus.sent);
-          expect(cubit.state.queuedInput, isNull);
-        },
-      );
-
-      test('settings from the Bridge replace model and mode', () async {
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-
-        mockBridge.emitMessage(settings(), sessionId: 's1');
-        await pumpEventQueue();
-        expect(cubit.state.antigravitySettings?.model, 'gemini-a');
-        expect(cubit.state.permissionMode, PermissionMode.defaultMode);
-        // The Bridge session id is not the conversation id.
-        expect(cubit.state.claudeSessionId, isNull);
-
-        cubit.setAntigravityModel('gemini-b');
-        expect(cubit.state.antigravitySettings?.model, 'gemini-b');
-        expect(jsonDecode(mockBridge.sentMessages.last.toJson()), {
-          'type': 'set_antigravity_model',
-          'sessionId': 's1',
-          'model': 'gemini-b',
-        });
-
-        // Rejected: error first, then the unchanged settings.
-        mockBridge.emitMessage(
-          const ErrorMessage(
-            message: 'Failed to switch model',
-            errorCode: 'set_antigravity_model_rejected',
-          ),
-          sessionId: 's1',
-        );
-        mockBridge.emitMessage(settings(), sessionId: 's1');
-        await pumpEventQueue();
-        expect(cubit.state.antigravitySettings?.model, 'gemini-a');
-      });
-
-      test('model family and thinking level go out as settings', () async {
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-        mockBridge.emitMessage(
-          ServerMessage.fromJson({
-            'type': 'system',
-            'subtype': 'antigravity_settings',
-            'sessionId': 's1',
-            'provider': 'antigravity',
-            'antigravity': {
-              'model': 'flash-high',
-              'models': [
-                {'id': 'flash-high', 'name': 'Flash (High)'},
-              ],
-              'baseModel': 'flash',
-              'modelOptions': [
-                {
-                  'id': 'flash',
-                  'name': 'Flash',
-                  'thoughtLevels': ['high', 'low'],
-                },
-                {
-                  'id': 'pro',
-                  'name': 'Pro',
-                  'thoughtLevels': ['high'],
-                },
-              ],
-              'thoughtLevel': 'low',
-              'thoughtLevels': ['low', 'high'],
-              'permissionModes': ['default'],
-            },
-          }),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        mockBridge.sentMessages.clear();
-
-        // Nothing to change, or a family the account does not have.
-        cubit.setAntigravitySettings(model: 'flash', thoughtLevel: 'low');
-        cubit.setAntigravitySettings(model: 'unknown');
-        expect(mockBridge.sentMessages, isEmpty);
-
-        cubit.setAntigravitySettings(thoughtLevel: 'high');
-        expect(jsonDecode(mockBridge.sentMessages.last.toJson()), {
-          'type': 'set_antigravity_settings',
-          'sessionId': 's1',
-          'thoughtLevel': 'high',
-        });
-        expect(cubit.state.antigravitySettings?.thoughtLevel, 'high');
-
-        cubit.setAntigravitySettings(model: 'pro');
-        expect(jsonDecode(mockBridge.sentMessages.last.toJson()), {
-          'type': 'set_antigravity_settings',
-          'sessionId': 's1',
-          'model': 'pro',
-        });
-        // Shown at once, with the levels of the chosen family.
-        expect(cubit.state.antigravitySettings?.baseModel, 'pro');
-        expect(cubit.state.antigravitySettings?.thoughtLevels, ['high']);
-      });
-
-      test(
-        'a stale summary does not undo an unconfirmed model switch',
-        () async {
-          final cubit = createCubit('s1', provider: Provider.antigravity);
-          addTearDown(cubit.close);
-          await pumpEventQueue();
-          SessionInfo summary(String model) => SessionInfo.fromJson({
-            'id': 's1',
-            'provider': 'antigravity',
-            'projectPath': '/tmp/project',
-            'status': 'idle',
-            'antigravitySettings': {
-              'model': model,
-              'models': [
-                {'id': 'gemini-a', 'name': 'Gemini A'},
-                {'id': 'gemini-b', 'name': 'Gemini B'},
-              ],
-              'permissionMode': 'default',
-              'permissionModes': ['default'],
-              'authMode': 'login',
-            },
-          });
-          mockBridge.emitSessionList([summary('gemini-a')]);
-          await pumpEventQueue();
-
-          cubit.setAntigravityModel('gemini-b');
-          // Any session update republishes the list with the old model.
-          mockBridge.emitSessionList([summary('gemini-a')]);
-          await pumpEventQueue();
-          expect(cubit.state.antigravitySettings?.model, 'gemini-b');
-
-          // The Bridge confirms through a summary; later ones win again.
-          mockBridge.emitSessionList([summary('gemini-b')]);
-          mockBridge.emitSessionList([summary('gemini-a')]);
-          await pumpEventQueue();
-          expect(cubit.state.antigravitySettings?.model, 'gemini-a');
-        },
-      );
-
-      test('an approval cleared by a running summary comes back', () async {
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-        SessionInfo summary(String status) => SessionInfo.fromJson({
-          'id': 's1',
-          'provider': 'antigravity',
-          'projectPath': '/tmp/project',
-          'status': status,
-        });
-
-        mockBridge.emitMessage(
-          const PermissionRequestMessage(
-            toolUseId: 'tool-1',
-            toolName: 'Bash',
-            input: {'command': 'ls'},
-          ),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        expect(cubit.state.approval, isA<ApprovalPermission>());
-
-        // A summary built before the Bridge switched to waiting_approval.
-        mockBridge.emitSessionList([summary('running')]);
-        await pumpEventQueue();
-        expect(cubit.state.approval, isA<ApprovalNone>());
-
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.waitingApproval),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        expect(cubit.state.approval, isA<ApprovalPermission>());
-      });
-
-      test('a history reload keeps settings newer than the context', () async {
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-        final context = SessionInfo.fromJson({
-          'id': 's1',
-          'provider': 'antigravity',
-          'projectPath': '/tmp/project',
-          'status': 'idle',
-          'permissionMode': 'default',
-          'antigravitySettings': {
-            'model': 'gemini-a',
-            'models': [
-              {'id': 'gemini-a', 'name': 'Gemini A'},
-              {'id': 'gemini-b', 'name': 'Gemini B'},
-            ],
-            'permissionMode': 'default',
-            'permissionModes': ['default', 'acceptEdits', 'plan'],
-            'authMode': 'api_key',
-          },
-        });
-        mockBridge.emitMessage(
-          SessionContextMessage(sessionId: 's1', context: context),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        expect(cubit.state.antigravitySettings?.model, 'gemini-a');
-
-        mockBridge.emitMessage(settings(model: 'gemini-b'), sessionId: 's1');
-        mockBridge.emitMessage(
-          const HistoryMessage(messages: []),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-
-        expect(cubit.state.antigravitySettings?.model, 'gemini-b');
-      });
-
-      test('ignores a model the Bridge did not list and bypass mode', () async {
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-        mockBridge.emitMessage(settings(), sessionId: 's1');
-        await pumpEventQueue();
-        mockBridge.sentMessages.clear();
-
-        cubit.setAntigravityModel('not-listed');
-        cubit.setPermissionMode(PermissionMode.bypassPermissions);
-
-        expect(mockBridge.sentMessages, isEmpty);
-        expect(cubit.state.permissionMode, PermissionMode.defaultMode);
-      });
-
-      test('does not write Claude per-session settings', () async {
-        SharedPreferences.setMockInitialValues({});
-        final cubit = createCubit('s1', provider: Provider.antigravity);
-        addTearDown(cubit.close);
-        await pumpEventQueue();
-        mockBridge.emitMessage(
-          ServerMessage.fromJson({
-            'type': 'system',
-            'subtype': 'init',
-            'sessionId': 'conv-1',
-            'provider': 'antigravity',
-            'permissionMode': 'default',
-          }),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        expect(cubit.state.claudeSessionId, 'conv-1');
-
-        cubit.setPermissionMode(PermissionMode.plan);
-        await pumpEventQueue();
-
-        final prefs = await SharedPreferences.getInstance();
-        expect(prefs.getString('claude_session_settings_conv-1'), isNull);
-      });
-    });
-
-    for (final provider in [Provider.claude, Provider.codex]) {
-      test(
-        '$provider idle input moves into usage-limit queue and is echoed once',
-        () async {
-          mockBridge.inputDelivery = true;
-          final cubit = createCubit('s1', provider: provider);
-          addTearDown(cubit.close);
-          await pumpEventQueue();
-          mockBridge.emitMessage(
-            const StatusMessage(status: ProcessStatus.idle),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-          await cubit.sendMessage('After limit', delivery: InputDelivery.steer);
-          final payload = jsonDecode(
-            mockBridge.sentMessages.last.toJson(),
-          ) as Map<String, dynamic>;
-          final clientId = payload['clientMessageId'] as String;
-          expect(cubit.state.entries.whereType<UserChatEntry>(), hasLength(1));
-          mockBridge.emitMessage(
-            ConversationQueueMessage(
-              sessionId: 's1',
-              limit: 1,
-              items: [
-                QueuedInputItem(
-                  itemId: 'limit-1',
-                  clientMessageId: clientId,
-                  waitingForUsageLimit: true,
-                  text: 'After limit',
-                  createdAt: '2026-11-03T00:00:00Z',
-                  retryAt: '2026-11-03T02:40:00Z',
-                ),
-              ],
-            ),
-            sessionId: 's1',
-          );
-          mockBridge.emitMessage(
-            InputAckMessage(
-              sessionId: 's1',
-              clientMessageId: clientId,
-              queued: true,
-            ),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-          expect(cubit.state.entries.whereType<UserChatEntry>(), isEmpty);
-          expect(cubit.state.queuedInput?.retryAt, '2026-11-03T02:40:00Z');
-          mockBridge.emitMessage(
-            const ConversationQueueMessage(
-              sessionId: 's1',
-              limit: 1,
-              items: [],
-            ),
-            sessionId: 's1',
-          );
-          mockBridge.emitMessage(
-            UserInputMessage(text: 'After limit', clientMessageId: clientId),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-          expect(cubit.state.queuedInput, isNull);
-          expect(cubit.state.entries.whereType<UserChatEntry>(), hasLength(1));
-        },
-      );
-    }
-
     test('initial state is default ChatSessionState', () {
       final cubit = createCubit('test-session');
       addTearDown(cubit.close);
@@ -804,234 +178,6 @@ void main() {
       expect(cubit.state.entries, isEmpty);
       expect(cubit.state.approval, isA<ApprovalNone>());
       expect(cubit.state.totalCost, 0.0);
-    });
-
-    test('interrupt forwards the retract request to the bridge', () {
-      final cubit = createCubit('s1');
-      addTearDown(cubit.close);
-
-      cubit.interrupt();
-      cubit.interrupt(retract: true);
-
-      expect(mockBridge.interruptCalls, [
-        (sessionId: 's1', retract: false),
-        (sessionId: 's1', retract: true),
-      ]);
-    });
-
-    test(
-      'input_retracted is surfaced for the composer, not the chat',
-      () async {
-        final cubit = createCubit('s1');
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-        final retracted = <String>[];
-        final sub = cubit.retractedInputs.listen(retracted.add);
-        addTearDown(sub.cancel);
-        final entriesBefore = cubit.state.entries.length;
-
-        mockBridge.emitMessage(
-          ServerMessage.fromJson({'type': 'input_retracted', 'text': 'tpyo'}),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-
-        expect(retracted, ['tpyo']);
-        expect(cubit.state.entries.length, entriesBefore);
-      },
-    );
-
-    group('editMessage', () {
-      Future<ChatSessionCubit> seeded() async {
-        final cubit = createCubit('s1');
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          const HistoryMessage(
-            messages: [
-              UserInputMessage(text: 'one', userMessageUuid: 'u1'),
-              UserInputMessage(text: 'two', userMessageUuid: 'u2'),
-              UserInputMessage(text: 'three', userMessageUuid: 'u3'),
-            ],
-          ),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        return cubit;
-      }
-
-      List<String> userTexts(ChatSessionCubit cubit) => cubit.state.entries
-          .whereType<UserChatEntry>()
-          .map((e) => e.text)
-          .toList();
-
-      test('drops later turns and sends edit_message', () async {
-        final cubit = await seeded();
-        addTearDown(cubit.close);
-        final two = cubit.state.entries.whereType<UserChatEntry>().firstWhere(
-          (e) => e.text == 'two',
-        );
-
-        cubit.editMessage(two, '  TWO  ');
-
-        expect(userTexts(cubit), ['one', 'TWO']);
-        final edit = cubit.state.entries.whereType<UserChatEntry>().last;
-        expect(edit.status, MessageStatus.sending);
-        final sent = jsonDecode(mockBridge.sentMessages.last.toJson());
-        expect(sent, {
-          'type': 'edit_message',
-          'sessionId': 's1',
-          'targetUuid': 'u2',
-          'text': 'TWO',
-          'clientMessageId': edit.clientMessageId,
-        });
-      });
-
-      test(
-        'a rewind keeps only the pending edit until history returns',
-        () async {
-          final cubit = await seeded();
-          addTearDown(cubit.close);
-          final two = cubit.state.entries.whereType<UserChatEntry>().firstWhere(
-            (e) => e.text == 'two',
-          );
-          cubit.editMessage(two, 'TWO');
-
-          mockBridge.emitMessage(
-            const ConversationRewoundMessage(),
-            sessionId: 's1',
-          );
-          await pumpEventQueue();
-
-          expect(userTexts(cubit), ['TWO']);
-        },
-      );
-
-      test('a Codex edit shows the resent prompt and its answer', () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          ServerMessage.fromJson({
-            'type': 'history',
-            'messages': [
-              {
-                'type': 'user_input',
-                'text': 'one',
-                'userMessageUuid': 'codex:user-turn:1',
-              },
-              {
-                'type': 'user_input',
-                'text': 'two',
-                'userMessageUuid': 'codex:user-turn:2',
-              },
-            ],
-          }),
-          sessionId: 's1',
-        );
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-        final two = cubit.state.entries.whereType<UserChatEntry>().last;
-        cubit.editMessage(two, 'THIRD');
-        final cid = cubit.state.entries
-            .whereType<UserChatEntry>()
-            .last
-            .clientMessageId!;
-
-        final echo = {
-          'type': 'user_input',
-          'text': 'THIRD',
-          'userMessageUuid': 'codex:user-turn:2',
-          'clientMessageId': cid,
-        };
-        for (final json in [
-          {'type': 'conversation_rewound'},
-          echo,
-          {'type': 'input_ack', 'clientMessageId': cid, 'acceptedSeq': 44},
-          {'type': 'status', 'status': 'running'},
-          {
-            'type': 'history',
-            'messages': [
-              {
-                'type': 'user_input',
-                'text': 'one',
-                'userMessageUuid': 'codex:user-turn:1',
-              },
-              echo,
-              {'type': 'status', 'status': 'running'},
-            ],
-          },
-          echo,
-          {
-            'type': 'assistant',
-            'message': {
-              'id': 'm3',
-              'role': 'assistant',
-              'content': [
-                {'type': 'text', 'text': 'THIRD'},
-              ],
-              'model': 'x',
-            },
-            'messageUuid': 'm3',
-          },
-          {'type': 'result', 'subtype': 'success'},
-          {'type': 'status', 'status': 'idle'},
-        ]) {
-          mockBridge.emitMessage(ServerMessage.fromJson(json), sessionId: 's1');
-          await pumpEventQueue();
-        }
-
-        final users = cubit.state.entries.whereType<UserChatEntry>().toList();
-        expect(users.map((e) => e.text), ['one', 'THIRD']);
-        expect(users.last.status, MessageStatus.sent);
-        expect(
-          cubit.state.entries.whereType<ServerChatEntry>().any(
-            (e) => e.message is AssistantServerMessage,
-          ),
-          isTrue,
-        );
-      });
-
-      test('a retract clears the stale prompt', () async {
-        final cubit = await seeded();
-        addTearDown(cubit.close);
-
-        mockBridge.emitMessage(
-          const ConversationRewoundMessage(),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-
-        expect(cubit.state.entries, isEmpty);
-      });
-
-      test('a failed edit reloads the conversation', () async {
-        final cubit = await seeded();
-        addTearDown(cubit.close);
-        final two = cubit.state.entries.whereType<UserChatEntry>().firstWhere(
-          (e) => e.text == 'two',
-        );
-        cubit.editMessage(two, 'TWO');
-
-        mockBridge.emitMessage(
-          const ErrorMessage(
-            message: 'Cannot edit',
-            errorCode: 'edit_message_failed',
-          ),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-
-        expect(mockBridge.reloadedHistories, ['s1']);
-        expect(
-          cubit.state.entries.whereType<UserChatEntry>().where(
-            (e) => e.status == MessageStatus.sending,
-          ),
-          isEmpty,
-        );
-      });
     });
 
     test('status message updates state.status', () async {
@@ -1131,340 +277,6 @@ void main() {
       );
     }
 
-    test('queues optional Codex questions in arrival order', () async {
-      final cubit = createCubit('s1', provider: Provider.codex);
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      const first = PermissionRequestMessage(
-        toolUseId: 'ask-first',
-        toolName: 'AskUserQuestion',
-        input: {
-          'isBlocking': false,
-          'questions': [
-            {'id': 'first', 'question': 'First?', 'options': []},
-          ],
-        },
-      );
-      const second = PermissionRequestMessage(
-        toolUseId: 'ask-second',
-        toolName: 'AskUserQuestion',
-        input: {
-          'isBlocking': false,
-          'questions': [
-            {'id': 'second', 'question': 'Second?', 'options': []},
-          ],
-        },
-      );
-
-      mockBridge.emitMessage(first, sessionId: 's1');
-      mockBridge.emitMessage(second, sessionId: 's1');
-      await pumpEventQueue();
-
-      expect(cubit.state.approval, isA<ApprovalAskUser>());
-      expect((cubit.state.approval as ApprovalAskUser).toolUseId, 'ask-first');
-
-      // The answer may arrive from the session-list card rather than this chat.
-      mockBridge.emitMessage(
-        const ToolResultMessage(
-          toolUseId: 'ask-first',
-          content: 'Answered',
-          permissionOutcome: PermissionOutcome.answered,
-        ),
-        sessionId: 's1',
-      );
-      await pumpEventQueue();
-
-      expect(cubit.state.approval, isA<ApprovalAskUser>());
-      expect((cubit.state.approval as ApprovalAskUser).toolUseId, 'ask-second');
-    });
-
-    test('queues approvals and questions in one arrival order', () async {
-      final cubit = createCubit('s1', provider: Provider.codex);
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const PermissionRequestMessage(
-          toolUseId: 'approval-first',
-          toolName: 'Bash',
-          input: {'command': 'git status'},
-        ),
-        sessionId: 's1',
-      );
-      mockBridge.emitMessage(
-        const PermissionRequestMessage(
-          toolUseId: 'question-second',
-          toolName: 'AskUserQuestion',
-          input: {
-            'isBlocking': false,
-            'questions': [
-              {'id': 'choice', 'question': 'Choose?', 'options': []},
-            ],
-          },
-        ),
-        sessionId: 's1',
-      );
-      await pumpEventQueue();
-
-      expect(cubit.state.approval, isA<ApprovalPermission>());
-      expect(
-        (cubit.state.approval as ApprovalPermission).toolUseId,
-        'approval-first',
-      );
-
-      mockBridge.emitMessage(
-        const ToolResultMessage(
-          toolUseId: 'approval-first',
-          content: 'Approved',
-          permissionOutcome: PermissionOutcome.approved,
-        ),
-        sessionId: 's1',
-      );
-      await pumpEventQueue();
-
-      expect(cubit.state.approval, isA<ApprovalAskUser>());
-      expect(
-        (cubit.state.approval as ApprovalAskUser).toolUseId,
-        'question-second',
-      );
-    });
-
-    test(
-      'restores the oldest unanswered optional question from history',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-
-        mockBridge.emitMessage(
-          HistoryMessage(
-            messages: [
-              const AssistantServerMessage(
-                message: AssistantMessage(
-                  id: 'assistant-first',
-                  role: 'assistant',
-                  model: 'codex',
-                  content: [
-                    ToolUseContent(
-                      id: 'ask-first',
-                      name: 'AskUserQuestion',
-                      input: {
-                        'questions': [
-                          {'id': 'first', 'question': 'First?', 'options': []},
-                        ],
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const PermissionRequestMessage(
-                toolUseId: 'ask-first',
-                toolName: 'AskUserQuestion',
-                input: {
-                  'isBlocking': false,
-                  'questions': [
-                    {'id': 'first', 'question': 'First?', 'options': []},
-                  ],
-                },
-              ),
-              const AssistantServerMessage(
-                message: AssistantMessage(
-                  id: 'assistant-second',
-                  role: 'assistant',
-                  model: 'codex',
-                  content: [
-                    ToolUseContent(
-                      id: 'ask-second',
-                      name: 'AskUserQuestion',
-                      input: {
-                        'questions': [
-                          {
-                            'id': 'second',
-                            'question': 'Second?',
-                            'options': [],
-                          },
-                        ],
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const PermissionRequestMessage(
-                toolUseId: 'ask-second',
-                toolName: 'AskUserQuestion',
-                input: {
-                  'isBlocking': false,
-                  'questions': [
-                    {'id': 'second', 'question': 'Second?', 'options': []},
-                  ],
-                },
-              ),
-              const ResultMessage(subtype: 'success'),
-              const StatusMessage(status: ProcessStatus.idle),
-            ],
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        expect(cubit.state.approval, isA<ApprovalAskUser>());
-        expect(
-          (cubit.state.approval as ApprovalAskUser).toolUseId,
-          'ask-first',
-        );
-      },
-    );
-
-    test(
-      'restores an idle non-blocking question after an ineligible stale action',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-
-        mockBridge.emitMessage(
-          HistoryMessage(
-            messages: [
-              const PermissionRequestMessage(
-                toolUseId: 'stale-approval',
-                toolName: 'Bash',
-                input: {'command': 'git status'},
-              ),
-              const PermissionRequestMessage(
-                toolUseId: 'optional-question',
-                toolName: 'AskUserQuestion',
-                input: {
-                  'isBlocking': false,
-                  'questions': [
-                    {'id': 'choice', 'question': 'Choose?', 'options': []},
-                  ],
-                },
-              ),
-              const StatusMessage(status: ProcessStatus.idle),
-            ],
-          ),
-          sessionId: 's1',
-        );
-        await pumpEventQueue();
-
-        expect(cubit.state.approval, isA<ApprovalAskUser>());
-        expect(
-          (cubit.state.approval as ApprovalAskUser).toolUseId,
-          'optional-question',
-        );
-        cubit.answer('optional-question', 'A');
-        expect(cubit.state.approval, isA<ApprovalNone>());
-      },
-    );
-
-    test(
-      'session context restores a pending AskUserQuestion as a question',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.claude);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-
-        mockBridge.emitMessage(
-          SessionContextMessage(
-            sessionId: 's1',
-            context: SessionInfo(
-              id: 's1',
-              provider: 'claude',
-              projectPath: '/repo',
-              status: 'waiting_approval',
-              createdAt: '',
-              lastActivityAt: '',
-              pendingPermission: const PermissionRequestMessage(
-                toolUseId: 'ask-1',
-                toolName: 'AskUserQuestion',
-                input: {
-                  'questions': [
-                    {
-                      'id': 'framework',
-                      'header': 'Framework',
-                      'question': 'Which framework should we use?',
-                      'options': [
-                        {'label': 'React', 'description': 'UI library'},
-                        {
-                          'label': 'Vue',
-                          'description': 'Progressive framework',
-                        },
-                      ],
-                      'multiSelect': false,
-                    },
-                  ],
-                },
-              ),
-            ),
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        expect(cubit.state.approval, isA<ApprovalAskUser>());
-        final approval = cubit.state.approval as ApprovalAskUser;
-        expect(approval.toolUseId, 'ask-1');
-        expect(
-          requestUserInputQuestionText(approval.input),
-          'Which framework should we use?',
-        );
-      },
-    );
-
-    test(
-      'session-list snapshot keeps a live Claude question in question UI',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.claude);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-
-        const questionInput = {
-          'questions': [
-            {
-              'id': 'framework',
-              'header': 'Framework',
-              'question': 'Which framework should we use?',
-              'options': [
-                {'label': 'React', 'description': 'UI library'},
-                {'label': 'Vue', 'description': 'Progressive framework'},
-              ],
-              'multiSelect': false,
-            },
-          ],
-        };
-        const request = PermissionRequestMessage(
-          toolUseId: 'ask-1',
-          toolName: 'AskUserQuestion',
-          input: questionInput,
-        );
-
-        mockBridge.emitMessage(request, sessionId: 's1');
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.waitingApproval),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        expect(cubit.state.approval, isA<ApprovalAskUser>());
-
-        mockBridge.emitSessionList([
-          const SessionInfo(
-            id: 's1',
-            provider: 'claude',
-            projectPath: '/repo',
-            status: 'waiting_approval',
-            createdAt: '',
-            lastActivityAt: '',
-            pendingPermission: request,
-          ),
-        ]);
-        await pumpEventQueue();
-
-        expect(cubit.state.approval, isA<ApprovalAskUser>());
-        expect((cubit.state.approval as ApprovalAskUser).toolUseId, 'ask-1');
-      },
-    );
-
     test('canonical session context hydrates all screen metadata', () async {
       final cubit = createCubit('s1', provider: Provider.codex);
       addTearDown(cubit.close);
@@ -1530,15 +342,6 @@ void main() {
       await Future.microtask(() {});
 
       cubit.setCodexSpeed(CodexSpeed.fast);
-      mockBridge.emitMessage(
-        const SystemMessage(
-          subtype: 'set_codex_speed',
-          provider: 'codex',
-          serviceTier: 'fast',
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
       mockBridge.emitMessage(
         SessionContextMessage(
           sessionId: 's1',
@@ -1856,85 +659,11 @@ void main() {
       expect(payload.containsKey('baseSeq'), isFalse);
     });
 
-    test('sendMessage is rejected when the input cannot be queued', () async {
-      mockBridge.inputQueueError = StateError('Queue storage failed');
-      final cubit = createCubit('s1');
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      final accepted = await cubit.sendMessage('Keep this draft');
-
-      expect(accepted, isFalse);
-      expect(cubit.state.entries, isEmpty);
-      expect(mockBridge.sentMessages, isEmpty);
-    });
-
-    test('restores pending outbox input into the chat', () async {
-      mockBridge.pendingInputMessages.add(
-        ClientMessage.input(
-          'queued while offline',
-          sessionId: 's1',
-          clientMessageId: 'cm-restored-outbox',
-        ),
-      );
-      final cubit = createCubit('s1');
-      addTearDown(cubit.close);
-      await Future<void>.delayed(Duration.zero);
-
-      final entry = cubit.state.entries.single as UserChatEntry;
-      expect(entry.text, 'queued while offline');
-      expect(entry.clientMessageId, 'cm-restored-outbox');
-      expect(entry.status, MessageStatus.queued);
-    });
-
-    test(
-      'restores attempted input without marking it safe to resend',
-      () async {
-        mockBridge.pendingInputMessages.add(
-          ClientMessage.input(
-            'possibly delivered input',
-            sessionId: 's1',
-            clientMessageId: 'cm-attempted-outbox',
-          ),
-        );
-        mockBridge.attemptedInputClientMessageIds.add('cm-attempted-outbox');
-        final cubit = createCubit('s1');
-        addTearDown(cubit.close);
-        await Future<void>.delayed(Duration.zero);
-
-        final entry = cubit.state.entries.single as UserChatEntry;
-        expect(entry.text, 'possibly delivered input');
-        expect(entry.status, MessageStatus.sending);
-      },
-    );
-
-    test('waits for pending Codex input restoration before sending', () async {
-      mockBridge.pendingInputRestoreGate = Completer<void>();
-      mockBridge.pendingInputMessages.add(
-        ClientMessage.input(
-          'already queued',
-          sessionId: 's1',
-          clientMessageId: 'cm-restoring',
-        ),
-      );
-      final cubit = createCubit('s1', provider: Provider.codex);
-      addTearDown(cubit.close);
-
-      final sendFuture = cubit.sendMessage('new input');
-      await Future<void>.delayed(Duration.zero);
-      expect(mockBridge.sentMessages, isEmpty);
-
-      mockBridge.pendingInputRestoreGate!.complete();
-      expect(await sendFuture, isFalse);
-      expect(cubit.state.queuedInput?.text, 'already queued');
-      expect(mockBridge.sentMessages, isEmpty);
-    });
-
     test('Codex /goal command sets goal without creating a chat turn', () {
       final cubit = createCubit('s1', provider: Provider.codex);
       addTearDown(cubit.close);
 
-      cubit.sendMessage('/goal Goal機能をSozoroに追加する');
+      cubit.sendMessage('/goal Goal機能をCC Pocketに追加する');
 
       expect(cubit.state.entries, isEmpty);
       expect(mockBridge.sentMessages, hasLength(1));
@@ -1943,7 +672,7 @@ void main() {
         <String, dynamic>{
           'type': 'set_goal',
           'sessionId': 's1',
-          'objective': 'Goal機能をSozoroに追加する',
+          'objective': 'Goal機能をCC Pocketに追加する',
         },
       );
     });
@@ -2128,8 +857,8 @@ void main() {
         addTearDown(cubit.close);
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Offline Codex input');
-        await cubit.sendMessage('Second input is blocked');
+        cubit.sendMessage('Offline Codex input');
+        cubit.sendMessage('Second input is blocked');
 
         expect(cubit.state.entries.whereType<UserChatEntry>(), isEmpty);
         expect(cubit.state.queuedInput?.text, 'Offline Codex input');
@@ -2176,7 +905,7 @@ void main() {
         );
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Slow online Codex input');
+        cubit.sendMessage('Slow online Codex input');
 
         var users = cubit.state.entries.whereType<UserChatEntry>().toList();
         expect(users, hasLength(1));
@@ -2226,7 +955,7 @@ void main() {
         );
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Fast online Codex input');
+        cubit.sendMessage('Fast online Codex input');
         final payload = jsonDecode(
           mockBridge.sentMessages.single.toJson(),
         ) as Map<String, dynamic>;
@@ -2247,124 +976,6 @@ void main() {
       },
     );
 
-    group('Claude input delivery', () {
-      Future<ChatSessionCubit> runningClaude() async {
-        mockBridge.inputDelivery = true;
-        final cubit = createCubit('s1', provider: Provider.claude);
-        addTearDown(cubit.close);
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.running),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        return cubit;
-      }
-
-      test('sends the chosen delivery and holds the panel slot', () async {
-        final cubit = await runningClaude();
-
-        await cubit.sendMessage(
-          'after this turn',
-          delivery: InputDelivery.queue,
-        );
-
-        final payload = jsonDecode(
-          mockBridge.sentMessages.single.toJson(),
-        ) as Map<String, dynamic>;
-        expect(payload['delivery'], 'queue');
-        expect(cubit.state.entries.whereType<UserChatEntry>(), isEmpty);
-
-        mockBridge.emitMessage(
-          InputAckMessage(
-            sessionId: 's1',
-            clientMessageId: payload['clientMessageId'] as String,
-            queued: true,
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          const ConversationQueueMessage(
-            sessionId: 's1',
-            limit: 1,
-            items: [
-              QueuedInputItem(
-                itemId: 'q1',
-                text: 'after this turn',
-                createdAt: '2026-10-31T00:00:00.000Z',
-              ),
-            ],
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        expect(cubit.state.queuedInput?.itemId, 'q1');
-        cubit.steerQueuedInput(cubit.state.queuedInput!);
-        expect(jsonDecode(mockBridge.sentMessages.last.toJson()), {
-          'type': 'steer_queued_input',
-          'sessionId': 's1',
-          'itemId': 'q1',
-        });
-      });
-
-      test('steered input becomes a sent entry on ack', () async {
-        final cubit = await runningClaude();
-
-        await cubit.sendMessage(
-          'also check tests',
-          delivery: InputDelivery.steer,
-        );
-        final payload = jsonDecode(
-          mockBridge.sentMessages.single.toJson(),
-        ) as Map<String, dynamic>;
-        expect(payload['delivery'], 'steer');
-
-        mockBridge.emitMessage(
-          InputAckMessage(
-            sessionId: 's1',
-            clientMessageId: payload['clientMessageId'] as String,
-            queued: false,
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        final users = cubit.state.entries.whereType<UserChatEntry>().toList();
-        expect(users, hasLength(1));
-        expect(users.single.text, 'also check tests');
-        expect(users.single.status, MessageStatus.sent);
-        expect(cubit.state.queuedInput, isNull);
-      });
-
-      test(
-        'older Bridges keep the immediate Claude transcript entry',
-        () async {
-          mockBridge.inputDelivery = false;
-          final cubit = createCubit('s1', provider: Provider.claude);
-          addTearDown(cubit.close);
-          mockBridge.emitMessage(
-            const StatusMessage(status: ProcessStatus.running),
-            sessionId: 's1',
-          );
-          await Future.microtask(() {});
-
-          await cubit.sendMessage('legacy follow-up');
-
-          expect(
-            cubit.state.entries.whereType<UserChatEntry>().single.text,
-            'legacy follow-up',
-          );
-          expect(
-            (jsonDecode(
-              mockBridge.sentMessages.single.toJson(),
-            ) as Map<String, dynamic>).containsKey('delivery'),
-            isFalse,
-          );
-        },
-      );
-    });
-
     test('codex first input sent while starting is shown when ack arrives before delay', () async {
       final cubit = createCubit('s1', provider: Provider.codex);
       addTearDown(cubit.close);
@@ -2372,7 +983,7 @@ void main() {
 
       expect(cubit.state.status, ProcessStatus.starting);
 
-      await cubit.sendMessage('First Codex input while starting');
+      cubit.sendMessage('First Codex input while starting');
 
       expect(cubit.state.entries.whereType<UserChatEntry>(), isEmpty);
       expect(cubit.state.queuedInput, isNull);
@@ -2398,55 +1009,6 @@ void main() {
       expect(cubit.state.queuedInput, isNull);
     });
 
-    test(
-      'answered question cards do not advance Codex user-turn IDs',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        mockBridge.emitMessage(
-          const PermissionRequestMessage(
-            toolUseId: 'ask-1',
-            toolName: 'AskUserQuestion',
-            input: {
-              'questions': [
-                {
-                  'id': 'sound',
-                  'question': 'Which sound?',
-                  'options': [
-                    {'label': 'Birds'},
-                  ],
-                },
-              ],
-            },
-          ),
-          sessionId: 's1',
-        );
-        await Future<void>.delayed(Duration.zero);
-
-        cubit.answer('ask-1', 'Birds');
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        await Future<void>.delayed(Duration.zero);
-        expect(
-          cubit.state.entries.whereType<QuestionAnswerChatEntry>(),
-          hasLength(1),
-        );
-
-        await cubit.sendMessage('Follow-up prompt');
-
-        final followUp = cubit.state.entries
-            .whereType<UserChatEntry>()
-            .singleWhere((entry) => entry.text == 'Follow-up prompt');
-        expect(followUp.messageUuid, 'codex:user-turn:1');
-      },
-    );
-
     test('codex restored user input delta does not duplicate delivery pending entry', () async {
       final cubit = createCubit('s1', provider: Provider.codex);
       addTearDown(cubit.close);
@@ -2456,7 +1018,7 @@ void main() {
       );
       await Future.microtask(() {});
 
-      await cubit.sendMessage('Restored pending input');
+      cubit.sendMessage('Restored pending input');
       final payload = jsonDecode(
         mockBridge.sentMessages.single.toJson(),
       ) as Map<String, dynamic>;
@@ -2535,6 +1097,121 @@ void main() {
     );
 
     test(
+      'two clients converge on one accepted time after live echo and restore',
+      () async {
+        final sender = createCubit('s1', provider: Provider.codex);
+        final peerBridge = MockBridgeService();
+        final peerStreaming = StreamingStateCubit();
+        final observer = ChatSessionCubit(
+          sessionId: 's1',
+          provider: Provider.codex,
+          bridge: peerBridge,
+          streamingCubit: peerStreaming,
+        );
+        addTearDown(peerBridge.dispose);
+        addTearDown(peerStreaming.close);
+        addTearDown(sender.close);
+        addTearDown(observer.close);
+        mockBridge.emitMessage(
+          const StatusMessage(status: ProcessStatus.idle),
+          sessionId: 's1',
+        );
+        await pumpEventQueue();
+        final bytes = Uint8List.fromList([1, 2, 3]);
+        sender.sendMessage(
+          'Continue',
+          images: [(bytes: bytes, mimeType: 'image/png')],
+        );
+        final payload = jsonDecode(mockBridge.sentMessages.single.toJson());
+        final id = payload['clientMessageId'] as String;
+        final live = UserInputMessage(
+          text: 'Continue',
+          clientMessageId: id,
+          rawItemId: 'provider-item',
+          userMessageUuid: 'codex:user-turn:4',
+          timestamp: '2026-11-27T09:18:00Z',
+          imageCount: 1,
+        );
+        final restored = UserInputMessage(
+          text: 'Continue',
+          rawItemId: 'provider-item',
+          userMessageUuid: 'codex:user-turn:5',
+          timestamp: '2026-11-27T09:32:00Z',
+          imageCount: 1,
+          imageUrls: const ['/images/restored'],
+        );
+        for (final bridge in [mockBridge, peerBridge]) {
+          bridge.emitMessage(live, sessionId: 's1');
+        }
+        await pumpEventQueue();
+        for (var refresh = 0; refresh < 2; refresh++) {
+          mockBridge.emitMessage(
+            HistoryMessage(messages: [restored]),
+            sessionId: 's1',
+          );
+          peerBridge.emitMessage(
+            HistoryMessage(messages: [live, restored]),
+            sessionId: 's1',
+          );
+          await pumpEventQueue();
+          peerBridge.emitMessage(live, sessionId: 's1');
+          await pumpEventQueue();
+          for (final cubit in [sender, observer]) {
+            final user = cubit.state.entries.whereType<UserChatEntry>().single;
+            expect(user.clientMessageId, id);
+            expect(user.messageUuid, 'codex:user-turn:5');
+            expect(user.timestamp.toUtc(), DateTime.utc(2026, 11, 27, 9, 32));
+            expect(user.imageUrls, ['/images/restored']);
+            if (identical(cubit, sender)) {
+              expect(user.imageBytesList.single, bytes);
+            } else {
+              expect(user.imageBytesList, isEmpty);
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'identical text from distinct sends survives a colliding rewind ordinal',
+      () async {
+        final cubit = createCubit('s1', provider: Provider.codex);
+        addTearDown(cubit.close);
+        const first = UserInputMessage(
+          text: 'Continue',
+          clientMessageId: 'send-1',
+          userMessageUuid: 'codex:user-turn:5',
+        );
+        const second = UserInputMessage(
+          text: 'Continue',
+          clientMessageId: 'send-2',
+          userMessageUuid: 'codex:user-turn:5',
+        );
+        for (final message in [first, second, second]) {
+          mockBridge.emitMessage(message, sessionId: 's1');
+        }
+        await pumpEventQueue();
+        List<String?> sendIds() => cubit.state.entries
+            .whereType<UserChatEntry>()
+            .map((e) => e.clientMessageId)
+            .toList();
+        expect(sendIds(), ['send-1', 'send-2']);
+        mockBridge.emitMessage(
+          const HistoryMessage(messages: [first]),
+          sessionId: 's1',
+        );
+        await pumpEventQueue();
+        expect(sendIds(), ['send-1', 'send-2']);
+        mockBridge.emitMessage(
+          const HistoryMessage(messages: [first, second]),
+          sessionId: 's1',
+        );
+        await pumpEventQueue();
+        expect(sendIds(), ['send-1', 'send-2']);
+      },
+    );
+
+    test(
       'history replace keeps live tail without duplicating matched user input',
       () async {
         final cubit = createCubit('s1', provider: Provider.codex);
@@ -2549,12 +1226,10 @@ void main() {
           const SystemMessage(subtype: 'init', provider: 'codex'),
           sessionId: 's1',
         );
-        await cubit.sendMessage('History matched input');
-        final payload = mockBridge.sentMessages
-            .map(
-              (message) => jsonDecode(message.toJson()) as Map<String, dynamic>,
-            )
-            .singleWhere((message) => message['type'] == 'input');
+        cubit.sendMessage('History matched input');
+        final payload = jsonDecode(
+          mockBridge.sentMessages.single.toJson(),
+        ) as Map<String, dynamic>;
         final clientMessageId = payload['clientMessageId'] as String;
         mockBridge.emitMessage(
           AssistantServerMessage(
@@ -3188,7 +1863,7 @@ void main() {
         );
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Recreate delivery pending');
+        cubit.sendMessage('Recreate delivery pending');
         await cubit.close();
 
         await Future<void>.delayed(const Duration(milliseconds: 650));
@@ -3237,7 +1912,7 @@ void main() {
         );
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Recreate before delivery delay');
+        cubit.sendMessage('Recreate before delivery delay');
         final payload = jsonDecode(
           mockBridge.sentMessages.single.toJson(),
         ) as Map<String, dynamic>;
@@ -3336,7 +2011,7 @@ void main() {
         );
         await Future.microtask(() {});
 
-        await cubit.sendMessage(
+        cubit.sendMessage(
           r'$skill-creator draft a skill and ask $demo-app with @sample',
         );
 
@@ -3354,79 +2029,6 @@ void main() {
       },
     );
 
-    test('codex sendMessage converts slash skills to dollar skills', () async {
-      final cubit = createCubit('s1', provider: Provider.codex);
-      addTearDown(cubit.close);
-      mockBridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.idle),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const SystemMessage(
-          subtype: 'supported_commands',
-          provider: 'codex',
-          skills: ['skill-creator'],
-          skillMetadata: [
-            CodexSkillMetadata(
-              name: 'skill-creator',
-              path: '/tmp/skill-creator/SKILL.md',
-              description: 'Create a skill',
-            ),
-          ],
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-
-      await cubit.sendMessage('/skill-creator draft one under /tmp');
-
-      final json = jsonDecode(
-        mockBridge.sentMessages.single.toJson(),
-      ) as Map<String, dynamic>;
-      expect(json['text'], r'$skill-creator draft one under /tmp');
-      expect(json['skills'], [
-        {'name': 'skill-creator', 'path': '/tmp/skill-creator/SKILL.md'},
-      ]);
-      final user = cubit.state.entries.whereType<UserChatEntry>().single;
-      expect(user.text, r'$skill-creator draft one under /tmp');
-
-      // A retry re-attaches the structured skill.
-      mockBridge.sentMessages.clear();
-      await cubit.retryMessage(user);
-      final retried = jsonDecode(
-        mockBridge.sentMessages.single.toJson(),
-      ) as Map<String, dynamic>;
-      expect(retried['skills'], [
-        {'name': 'skill-creator', 'path': '/tmp/skill-creator/SKILL.md'},
-      ]);
-    });
-
-    test('claude sendMessage converts dollar skills to slash skills', () async {
-      final cubit = createCubit('s1');
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const SystemMessage(
-          subtype: 'supported_commands',
-          slashCommands: ['review-pr', 'compact'],
-          skills: ['review-pr', 'compact'],
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-
-      await cubit.sendMessage(r'$review-pr 42 costs $5 $compact');
-
-      final json = jsonDecode(
-        mockBridge.sentMessages.single.toJson(),
-      ) as Map<String, dynamic>;
-      expect(json['text'], r'/review-pr 42 costs $5 $compact');
-      expect(json.containsKey('skills'), isFalse);
-    });
-
     test(
       'codex sendMessage includes structured file and directory mentions',
       () async {
@@ -3438,7 +2040,7 @@ void main() {
         addTearDown(cubit.close);
         await Future.microtask(() {});
 
-        await cubit.sendMessage(
+        cubit.sendMessage(
           'Review @apps/mobile/ and @apps/mobile/lib/main.dart',
           mentionablePaths: const [
             'apps/',
@@ -3816,28 +2418,25 @@ void main() {
       expect(cubit.state.inPlanMode, isFalse);
     });
 
-    test(
-      'setCodexModel waits for confirmed state and sends bridge message',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
+    test('setCodexModel updates state and sends bridge message', () async {
+      final cubit = createCubit('s1', provider: Provider.codex);
+      addTearDown(cubit.close);
 
-        cubit.setCodexModel(
-          ' gpt-5.4-mini ',
-          reasoningEffort: ReasoningEffort.low,
-        );
+      cubit.setCodexModel(
+        ' gpt-5.4-mini ',
+        reasoningEffort: ReasoningEffort.low,
+      );
 
-        expect(cubit.state.codexModel, isNull);
-        expect(cubit.state.codexModelReasoningEffort, isNull);
-        expect(mockBridge.sentMessages, hasLength(1));
-        expect(jsonDecode(mockBridge.sentMessages.single.toJson()), {
-          'type': 'set_codex_model',
-          'model': 'gpt-5.4-mini',
-          'modelReasoningEffort': 'low',
-          'sessionId': 's1',
-        });
-      },
-    );
+      expect(cubit.state.codexModel, 'gpt-5.4-mini');
+      expect(cubit.state.codexModelReasoningEffort, ReasoningEffort.low);
+      expect(mockBridge.sentMessages, hasLength(1));
+      expect(jsonDecode(mockBridge.sentMessages.single.toJson()), {
+        'type': 'set_codex_model',
+        'model': 'gpt-5.4-mini',
+        'modelReasoningEffort': 'low',
+        'sessionId': 's1',
+      });
+    });
 
     test('setCodexModel is ignored for non-Codex sessions', () async {
       final cubit = createCubit('s1', provider: Provider.claude);
@@ -3850,65 +2449,18 @@ void main() {
       expect(mockBridge.sentMessages, isEmpty);
     });
 
-    test('setCodexSpeed waits for Bridge confirmation', () async {
+    test('setCodexSpeed updates state and sends bridge message', () async {
       final cubit = createCubit('s1', provider: Provider.codex);
       addTearDown(cubit.close);
 
-      await Future.microtask(() {});
       cubit.setCodexSpeed(CodexSpeed.fast);
 
-      expect(cubit.state.codexSpeed, CodexSpeed.standard);
+      expect(cubit.state.codexSpeed, CodexSpeed.fast);
       expect(jsonDecode(mockBridge.sentMessages.single.toJson()), {
         'type': 'set_codex_speed',
         'serviceTier': 'fast',
         'sessionId': 's1',
       });
-    });
-
-    test(
-      'a later explicit speed choice is sent while confirmation is pending',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-        cubit.setCodexSpeed(CodexSpeed.fast);
-        cubit.setCodexSpeed(CodexSpeed.standard);
-        expect(
-          mockBridge.sentMessages.map(
-            (message) => (jsonDecode(message.toJson()) as Map)['serviceTier'],
-          ),
-          ['fast', 'standard'],
-        );
-        expect(cubit.state.codexSpeed, CodexSpeed.standard);
-      },
-    );
-
-    test('a rejected speed change keeps the last confirmed setting', () async {
-      final cubit = createCubit('s1', provider: Provider.codex);
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-      const ultrafast = CodexSpeed('ultrafast', 'Ultrafast');
-      cubit.setCodexSpeed(ultrafast);
-      expect(cubit.state.codexSpeed, CodexSpeed.standard);
-      mockBridge.emitMessage(
-        const ErrorMessage(
-          message: 'Speed unavailable',
-          errorCode: 'set_codex_speed_rejected',
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-      expect(cubit.state.codexSpeed, CodexSpeed.standard);
-      mockBridge.emitMessage(
-        const SystemMessage(
-          subtype: 'set_codex_speed',
-          serviceTier: 'ultrafast',
-          provider: 'codex',
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-      expect(cubit.state.codexSpeed, ultrafast);
     });
 
     test('permission mode rolls back on mode-change error', () async {
@@ -4177,63 +2729,6 @@ void main() {
       expect(cubit.state.sessionUnavailable, isFalse);
     });
 
-    testWidgets('starting status refresh timer pauses when backgrounded or disconnected '
-        'and stops after exponential backoff retry cap', (tester) async {
-      final cubit = createCubit('s-starting');
-      addTearDown(cubit.close);
-      addTearDown(
-        () => tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        ),
-      );
-
-      expect(mockBridge.requestSessionHistoryCallCount, 1);
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isTrue);
-
-      // Backgrounding immediately pauses the polling timer.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pump();
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isFalse);
-
-      await tester.pump(const Duration(seconds: 15));
-      expect(mockBridge.requestSessionHistoryCallCount, 1);
-
-      // Returning to foreground resumes polling.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isTrue);
-
-      // Disconnecting pauses polling; reconnecting resumes it.
-      mockBridge.emitConnectionStatus(BridgeConnectionState.disconnected);
-      await tester.pump();
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isFalse);
-      await tester.pump(const Duration(seconds: 10));
-      expect(mockBridge.requestSessionHistoryCallCount, 1);
-
-      mockBridge.emitConnectionStatus(BridgeConnectionState.connected);
-      await tester.pump();
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isTrue);
-
-      // Exponential backoff: 3s, 6s, 12s, 24s, 30s, 30s (capped at 6 retries).
-      await tester.pump(const Duration(seconds: 3));
-      expect(mockBridge.requestSessionHistoryCallCount, 2);
-
-      // 3s later should NOT fire yet because next delay is 6s.
-      await tester.pump(const Duration(seconds: 3));
-      expect(mockBridge.requestSessionHistoryCallCount, 2);
-      await tester.pump(const Duration(seconds: 3));
-      expect(mockBridge.requestSessionHistoryCallCount, 3);
-
-      // Advance well past all remaining retries (12 + 24 + 30 + 30 = 96s).
-      await tester.pump(const Duration(minutes: 5));
-      expect(mockBridge.requestSessionHistoryCallCount, 7);
-      expect(cubit.hasActiveStatusRefreshTimerForTesting, isFalse);
-    });
-
     test('ignores duplicate past history messages in same session', () async {
       final cubit = createCubit('s1');
       addTearDown(cubit.close);
@@ -4478,140 +2973,41 @@ void main() {
       },
     );
 
-    test(
-      'Codex busy input with a reused turn UUID appears before its reply',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
+    test('codex busy send waits for bridge queue state', () async {
+      final cubit = createCubit('s1', provider: Provider.codex);
+      addTearDown(cubit.close);
+      await Future.microtask(() {});
 
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
+      mockBridge.emitMessage(
+        const StatusMessage(status: ProcessStatus.running),
+        sessionId: 's1',
+      );
+      await Future.microtask(() {});
+
+      cubit.sendMessage('Follow up');
+
+      expect(cubit.state.entries.whereType<UserChatEntry>(), isEmpty);
+      expect(mockBridge.sentMessages.last.type, 'input');
+
+      mockBridge.emitMessage(
+        const ConversationQueueMessage(
           sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        await cubit.sendMessage('Rejected prompt');
-        final rejectedPayload = jsonDecode(
-          mockBridge.sentMessages.last.toJson(),
-        ) as Map<String, dynamic>;
-        final rejectedClientMessageId =
-            rejectedPayload['clientMessageId'] as String;
-        expect(
-          (cubit.state.entries.whereType<UserChatEntry>().single).messageUuid,
-          'codex:user-turn:1',
-        );
-        mockBridge.emitMessage(
-          InputRejectedMessage(
-            sessionId: 's1',
-            clientMessageId: rejectedClientMessageId,
-            reason: 'conflict',
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        expect(
-          cubit.state.entries.whereType<UserChatEntry>().single.status,
-          MessageStatus.failed,
-        );
-
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.running),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        await cubit.sendMessage('Follow up');
-
-        final usersBeforeDelivery = cubit.state.entries
-            .whereType<UserChatEntry>()
-            .toList();
-        expect(usersBeforeDelivery, hasLength(1));
-        expect(usersBeforeDelivery.single.text, 'Rejected prompt');
-        expect(mockBridge.sentMessages.last.type, 'input');
-        final payload = jsonDecode(
-          mockBridge.sentMessages.last.toJson(),
-        ) as Map<String, dynamic>;
-        final clientMessageId = payload['clientMessageId'] as String;
-
-        mockBridge.emitMessage(
-          InputAckMessage(
-            sessionId: 's1',
-            clientMessageId: clientMessageId,
-            queued: true,
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        mockBridge.emitMessage(
-          const ConversationQueueMessage(
-            sessionId: 's1',
-            limit: 1,
-            items: [
-              QueuedInputItem(
-                itemId: 'q1',
-                text: 'Follow up',
-                createdAt: '2026-04-25T00:00:00.000Z',
-              ),
-            ],
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        expect(cubit.state.queuedInput?.itemId, 'q1');
-        expect(cubit.state.queuedInput?.text, 'Follow up');
-
-        mockBridge.emitMessage(
-          const ConversationQueueMessage(sessionId: 's1', limit: 1, items: []),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          UserInputMessage(
-            text: 'Follow up',
-            clientMessageId: clientMessageId,
-            // The server can reuse this UUID because the preceding prompt was
-            // rejected and never became part of the Codex thread.
-            userMessageUuid: 'codex:user-turn:1',
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          AssistantServerMessage(
-            message: AssistantMessage(
-              id: 'a-follow-up',
-              role: 'assistant',
-              content: [TextContent(text: 'I will do that.')],
-              model: 'codex',
+          limit: 1,
+          items: [
+            QueuedInputItem(
+              itemId: 'q1',
+              text: 'Follow up',
+              createdAt: '2026-04-25T00:00:00.000Z',
             ),
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
+          ],
+        ),
+        sessionId: 's1',
+      );
+      await Future.microtask(() {});
 
-        final entries = cubit.state.entries;
-        final deliveredUsers = entries.whereType<UserChatEntry>().toList();
-        final assistantIndex = entries.indexWhere(
-          (entry) =>
-              entry is ServerChatEntry &&
-              entry.message is AssistantServerMessage,
-        );
-        expect(deliveredUsers, hasLength(2));
-        expect(deliveredUsers.first.text, 'Rejected prompt');
-        expect(deliveredUsers.first.status, MessageStatus.failed);
-        expect(deliveredUsers.last.text, 'Follow up');
-        expect(deliveredUsers.last.status, MessageStatus.sent);
-        expect(deliveredUsers.last.messageUuid, 'codex:user-turn:1');
-        expect(entries.indexOf(deliveredUsers.last), lessThan(assistantIndex));
-        expect(
-          deliveredUsers.where((entry) => entry.text == 'Follow up'),
-          hasLength(1),
-        );
-      },
-    );
+      expect(cubit.state.queuedInput?.itemId, 'q1');
+      expect(cubit.state.queuedInput?.text, 'Follow up');
+    });
 
     test(
       'codex queued input update steer and cancel send client messages',
@@ -4650,129 +3046,6 @@ void main() {
       },
     );
 
-    test('Claude ACK before UUID echo keeps one local prompt', () async {
-      final cubit = createCubit('s1');
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-      await cubit.sendMessage('Confirmed prompt');
-      final local = cubit.state.entries.whereType<UserChatEntry>().single;
-      mockBridge.emitMessage(
-        InputAckMessage(
-          sessionId: 's1',
-          clientMessageId: local.clientMessageId,
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-      expect(
-        cubit.state.entries.whereType<UserChatEntry>().single.status,
-        MessageStatus.sent,
-      );
-      const echo = UserInputMessage(
-        text: 'Confirmed prompt',
-        userMessageUuid: 'claude-user-1',
-      );
-      mockBridge.emitMessage(echo, sessionId: 's1');
-      await Future.microtask(() {});
-      mockBridge.emitMessage(echo, sessionId: 's1');
-      await Future.microtask(() {});
-      final users = cubit.state.entries.whereType<UserChatEntry>().toList();
-      expect(users, hasLength(1));
-      expect(users.single.clientMessageId, local.clientMessageId);
-      expect(users.single.messageUuid, 'claude-user-1');
-      mockBridge.emitMessage(
-        const UserInputMessage(
-          text: 'Confirmed prompt',
-          userMessageUuid: 'claude-user-2',
-        ),
-        sessionId: 's1',
-      );
-      await Future.microtask(() {});
-      expect(cubit.state.entries.whereType<UserChatEntry>(), hasLength(2));
-    });
-
-    test(
-      'legacy Bridge echo does not attach a new turn to a rejected UUID',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        await Future.microtask(() {});
-
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        await cubit.sendMessage('Rejected prompt');
-        final rejectedClientMessageId =
-            (jsonDecode(mockBridge.sentMessages.last.toJson())
-                    as Map<String, dynamic>)['clientMessageId']
-                as String;
-        mockBridge.emitMessage(
-          InputRejectedMessage(
-            sessionId: 's1',
-            clientMessageId: rejectedClientMessageId,
-            reason: 'conflict',
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.running),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-        await cubit.sendMessage('Follow up');
-
-        // Protocol v1 Bridges may omit clientMessageId from user_input.
-        mockBridge.emitMessage(
-          const UserInputMessage(
-            text: 'Follow up',
-            userMessageUuid: 'codex:user-turn:1',
-          ),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        final users = cubit.state.entries.whereType<UserChatEntry>().toList();
-        expect(users, hasLength(2));
-        expect(users.first.status, MessageStatus.failed);
-        expect(users.last.text, 'Follow up');
-        expect(users.last.status, MessageStatus.sent);
-      },
-    );
-
-    test(
-      'legacy echo avoids an ambiguous text match for identical prompts',
-      () async {
-        final cubit = createCubit('s1', provider: Provider.codex);
-        addTearDown(cubit.close);
-        mockBridge.emitMessage(
-          const StatusMessage(status: ProcessStatus.idle),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        await cubit.sendMessage('Repeat this prompt');
-        await cubit.sendMessage('Repeat this prompt');
-        final clientIds = cubit.state.entries
-            .whereType<UserChatEntry>()
-            .map((entry) => entry.clientMessageId)
-            .toList();
-
-        mockBridge.emitMessage(
-          const UserInputMessage(text: 'Repeat this prompt'),
-          sessionId: 's1',
-        );
-        await Future.microtask(() {});
-
-        final users = cubit.state.entries.whereType<UserChatEntry>().toList();
-        expect(users, hasLength(3));
-        expect(users.take(2).map((entry) => entry.clientMessageId), clientIds);
-        expect(users.last.clientMessageId, isNull);
-      },
-    );
-
     test(
       'offline codex queued input update and cancel mutate local pending input',
       () async {
@@ -4781,7 +3054,7 @@ void main() {
         addTearDown(cubit.close);
         await Future.microtask(() {});
 
-        await cubit.sendMessage('Original offline');
+        cubit.sendMessage('Original offline');
         final item = cubit.state.queuedInput!;
         final clientMessageId = ChatSessionCubit.offlineQueuedClientMessageId(
           item,
@@ -4936,343 +3209,6 @@ void main() {
         expect(cubit.state.permissionMode, PermissionMode.bypassPermissions);
       },
     );
-
-    test('sending a message from idle clears lingering streaming state so prior output never appears below the new prompt', () async {
-      final cubit = ChatSessionCubit(
-        sessionId: 'agy-stream-order',
-        provider: Provider.antigravity,
-        bridge: mockBridge,
-        streamingCubit: streamingCubit,
-      );
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.idle),
-        sessionId: 'agy-stream-order',
-      );
-      await Future.microtask(() {});
-
-      // Simulate stale streaming text/thinking left in the cubit while idle.
-      streamingCubit.appendThinking('stale thinking');
-      streamingCubit.appendText('stale reply');
-      expect(streamingCubit.state.isStreaming, isTrue);
-
-      final accepted = await cubit.sendMessage('再開');
-      expect(accepted, isTrue);
-      expect(streamingCubit.state.isStreaming, isFalse);
-      expect(streamingCubit.state.text, isEmpty);
-      expect(streamingCubit.state.thinking, isEmpty);
-      expect(
-        cubit.state.entries.last,
-        isA<UserChatEntry>().having((e) => e.text, 'text', '再開'),
-      );
-    });
-
-    test('idle history snapshot clears active streaming buffer from a previous turn', () async {
-      final cubit = ChatSessionCubit(
-        sessionId: 'agy-history-stream',
-        provider: Provider.antigravity,
-        bridge: mockBridge,
-        streamingCubit: streamingCubit,
-      );
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.running),
-        sessionId: 'agy-history-stream',
-      );
-      mockBridge.emitMessage(
-        const ThinkingDeltaMessage(text: 'in-flight thinking'),
-        sessionId: 'agy-history-stream',
-      );
-      mockBridge.emitMessage(
-        const StreamDeltaMessage(text: 'in-flight text'),
-        sessionId: 'agy-history-stream',
-      );
-      await Future<void>.delayed(Duration.zero);
-      expect(streamingCubit.state.isStreaming, isTrue);
-
-      mockBridge.emitMessage(
-        HistoryMessage(
-          messages: [
-            const UserInputMessage(text: 'first'),
-            AssistantServerMessage(
-              message: AssistantMessage(
-                id: 'a1',
-                role: 'assistant',
-                content: const [TextContent(text: 'done')],
-                model: 'antigravity',
-              ),
-            ),
-            const StatusMessage(status: ProcessStatus.idle),
-          ],
-        ),
-        sessionId: 'agy-history-stream',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      expect(streamingCubit.state.isStreaming, isFalse);
-      expect(streamingCubit.state.text, isEmpty);
-      expect(streamingCubit.state.thinking, isEmpty);
-    });
-
-    test('keeps Antigravity user prompt below prior agent/swarm output arriving before input_ack', () async {
-      final cubit = ChatSessionCubit(
-        sessionId: 'agy-order-before-ack',
-        provider: Provider.antigravity,
-        bridge: mockBridge,
-        streamingCubit: streamingCubit,
-      );
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.idle),
-        sessionId: 'agy-order-before-ack',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final accepted = await cubit.sendMessage('次の指示');
-      expect(accepted, isTrue);
-      final payload = jsonDecode(
-        mockBridge.sentMessages.last.toJson(),
-      ) as Map<String, dynamic>;
-      final clientMessageId = payload['clientMessageId'] as String;
-
-      // Prior flushed assistant output and a swarm board post arrive before
-      // the Bridge acknowledges the newly sent user input.
-      mockBridge.emitMessage(
-        AssistantServerMessage(
-          message: AssistantMessage(
-            id: 'prior-reply',
-            role: 'assistant',
-            content: const [TextContent(text: '直前のエージェント出力')],
-            model: 'antigravity',
-          ),
-        ),
-        sessionId: 'agy-order-before-ack',
-      );
-      mockBridge.emitMessage(
-        AssistantServerMessage(
-          message: AssistantMessage(
-            id: 'swarm-post:agy:5',
-            role: 'assistant',
-            content: const [
-              ToolUseContent(
-                id: 'swarm-post:agy:5',
-                name: 'SwarmPost',
-                input: {
-                  'seq': 5,
-                  'agent': 'ocean-river',
-                  'text': '@architect done',
-                },
-              ),
-            ],
-            model: 'antigravity',
-          ),
-        ),
-        sessionId: 'agy-order-before-ack',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      // User message stays below the earlier agent output even before ack.
-      expect(cubit.state.entries, hasLength(3));
-      expect(
-        cubit.state.entries[0],
-        isA<ServerChatEntry>().having(
-          (e) => (e.message as AssistantServerMessage).message.id,
-          'id',
-          'prior-reply',
-        ),
-      );
-      expect(
-        cubit.state.entries[1],
-        isA<ServerChatEntry>().having(
-          (e) => (e.message as AssistantServerMessage).message.id,
-          'id',
-          'swarm-post:agy:5',
-        ),
-      );
-      expect(
-        cubit.state.entries[2],
-        isA<UserChatEntry>()
-            .having((e) => e.text, 'text', '次の指示')
-            .having((e) => e.status, 'status', MessageStatus.sending),
-      );
-
-      // Ack promotes the user prompt to sent, still at the bottom; later
-      // replies then render below it.
-      mockBridge.emitMessage(
-        InputAckMessage(
-          sessionId: 'agy-order-before-ack',
-          clientMessageId: clientMessageId,
-          acceptedSeq: 12,
-          queued: false,
-        ),
-        sessionId: 'agy-order-before-ack',
-      );
-      mockBridge.emitMessage(
-        AssistantServerMessage(
-          message: AssistantMessage(
-            id: 'next-reply',
-            role: 'assistant',
-            content: const [TextContent(text: '新しい返答')],
-            model: 'antigravity',
-          ),
-        ),
-        sessionId: 'agy-order-before-ack',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      expect(cubit.state.entries, hasLength(4));
-      expect(
-        cubit.state.entries[2],
-        isA<UserChatEntry>()
-            .having((e) => e.text, 'text', '次の指示')
-            .having((e) => e.status, 'status', MessageStatus.sent),
-      );
-      expect(
-        cubit.state.entries[3],
-        isA<ServerChatEntry>().having(
-          (e) => (e.message as AssistantServerMessage).message.id,
-          'id',
-          'next-reply',
-        ),
-      );
-    });
-
-    test('does not insert pending Antigravity prompt above in-flight assistant output while running', () async {
-      mockBridge.antigravityQueues = true;
-      mockBridge.inputDelivery = true;
-      final cubit = ChatSessionCubit(
-        sessionId: 'agy-running-order',
-        provider: Provider.antigravity,
-        bridge: mockBridge,
-        streamingCubit: streamingCubit,
-      );
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockBridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.running),
-        sessionId: 'agy-running-order',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final accepted = await cubit.sendMessage(
-        '割り込みメッセージ',
-        delivery: InputDelivery.steer,
-      );
-      expect(accepted, isTrue);
-      final payload = jsonDecode(
-        mockBridge.sentMessages.last.toJson(),
-      ) as Map<String, dynamic>;
-      final clientMessageId = payload['clientMessageId'] as String;
-
-      // In-flight assistant message arrives before input_ack.
-      mockBridge.emitMessage(
-        AssistantServerMessage(
-          message: AssistantMessage(
-            id: 'in-flight-assistant',
-            role: 'assistant',
-            content: const [TextContent(text: '進行中の出力')],
-            model: 'antigravity',
-          ),
-        ),
-        sessionId: 'agy-running-order',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      // Must NOT have inserted the user message above the in-flight assistant.
-      expect(cubit.state.entries, hasLength(1));
-      expect(
-        (cubit.state.entries.single as ServerChatEntry).message,
-        isA<AssistantServerMessage>(),
-      );
-
-      // When ack arrives, the steered message appends below the prior output.
-      mockBridge.emitMessage(
-        InputAckMessage(
-          sessionId: 'agy-running-order',
-          clientMessageId: clientMessageId,
-          acceptedSeq: 20,
-          queued: false,
-        ),
-        sessionId: 'agy-running-order',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      expect(cubit.state.entries, hasLength(2));
-      expect(
-        (cubit.state.entries[0] as ServerChatEntry).message,
-        isA<AssistantServerMessage>(),
-      );
-      expect(
-        cubit.state.entries[1],
-        isA<UserChatEntry>().having((e) => e.text, 'text', '割り込みメッセージ'),
-      );
-    });
-
-    test('keeps repeated identical prompt at the bottom when history reconciles against replayed UUID', () async {
-      final cubit = ChatSessionCubit(
-        sessionId: 'agy-repeat-text',
-        provider: Provider.antigravity,
-        bridge: mockBridge,
-        streamingCubit: streamingCubit,
-      );
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      final historyMessages = <ServerMessage>[
-        const UserInputMessage(
-          text: '続けて',
-          userMessageUuid: 'antigravity:replay:1',
-        ),
-        AssistantServerMessage(
-          message: AssistantMessage(
-            id: 'a1',
-            role: 'assistant',
-            content: const [TextContent(text: '了解しました')],
-            model: 'antigravity',
-          ),
-        ),
-        const StatusMessage(status: ProcessStatus.idle),
-      ];
-      mockBridge.emitMessage(
-        HistoryMessage(messages: historyMessages),
-        sessionId: 'agy-repeat-text',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      final accepted = await cubit.sendMessage('続けて');
-      expect(accepted, isTrue);
-
-      // Stale history snapshot without the new turn arrives.
-      mockBridge.emitMessage(
-        HistoryMessage(messages: historyMessages),
-        sessionId: 'agy-repeat-text',
-      );
-      await Future<void>.delayed(Duration.zero);
-
-      expect(cubit.state.entries, hasLength(3));
-      expect(
-        cubit.state.entries[0],
-        isA<UserChatEntry>().having(
-          (e) => e.messageUuid,
-          'messageUuid',
-          'antigravity:replay:1',
-        ),
-      );
-      expect(cubit.state.entries[1], isA<ServerChatEntry>());
-      expect(
-        cubit.state.entries[2],
-        isA<UserChatEntry>()
-            .having((e) => e.text, 'text', '続けて')
-            .having((e) => e.messageUuid, 'messageUuid', isNull),
-      );
-    });
   });
 
   group('updateRecentPeekedFiles', () {

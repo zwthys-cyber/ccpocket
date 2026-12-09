@@ -5,10 +5,9 @@ import 'dart:io';
 import 'package:ccpocket/features/file_peek/state/finder_reveal_cubit.dart';
 import 'package:ccpocket/features/file_peek/widgets/finder_reveal_button.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/services/bridge_service.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -144,7 +143,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: FinderRevealButton(

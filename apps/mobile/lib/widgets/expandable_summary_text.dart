@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 /// A text widget that truncates to [maxLines] with a "more" link
 /// positioned inline at the bottom-right, maximising visible text.

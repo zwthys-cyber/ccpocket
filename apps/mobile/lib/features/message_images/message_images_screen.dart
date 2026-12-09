@@ -1,17 +1,13 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:extended_image/extended_image.dart';
+import 'package:flutter/material.dart';
 
-import '../media_feedback/media_feedback_scope.dart';
-import '../media_feedback/state/media_feedback_state.dart';
-import '../media_feedback/widgets/media_feedback_editor.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/messages.dart';
 import '../../services/bridge_service.dart';
 import '../../widgets/bubbles/image_preview.dart';
-import '../../widgets/cached_network_image.dart';
 import '../../widgets/workspace_pane_chrome.dart';
-import '../../widgets/zoomable_image_viewer.dart';
 
 /// Screen that loads and displays images attached to a specific message.
 ///
@@ -23,7 +19,6 @@ class MessageImagesScreen extends StatefulWidget {
   final String claudeSessionId;
   final String messageUuid;
   final int imageCount;
-  final MediaFeedbackBinding? feedback;
 
   const MessageImagesScreen({
     super.key,
@@ -32,7 +27,6 @@ class MessageImagesScreen extends StatefulWidget {
     required this.claudeSessionId,
     required this.messageUuid,
     required this.imageCount,
-    this.feedback,
   });
 
   @override
@@ -129,19 +123,7 @@ class _MessageImagesScreenState extends State<MessageImagesScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: widget.feedback != null && _images?.length == 1
-          ? Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: MediaFeedbackEditor(
-                binding: widget.feedback!,
-                media: _feedbackMedia(_images!.first, widget.httpBaseUrl),
-              ),
-            )
-          : null,
       body: _MessageImagesContent(
-        feedback: widget.feedback,
         loading: _loading,
         error: _error,
         images: _images,
@@ -162,11 +144,9 @@ class _MessageImagesContent extends StatelessWidget {
   final List<ImageRef>? images;
   final String httpBaseUrl;
   final VoidCallback onRetry;
-  final MediaFeedbackBinding? feedback;
 
   const _MessageImagesContent({
     required this.loading,
-    this.feedback,
     this.error,
     this.images,
     required this.httpBaseUrl,
@@ -186,11 +166,7 @@ class _MessageImagesContent extends StatelessWidget {
     if (imageList.length == 1) {
       return _SingleImageView(url: '$httpBaseUrl${imageList.first.url}');
     }
-    return _MultiImageList(
-      images: imageList,
-      httpBaseUrl: httpBaseUrl,
-      feedback: feedback,
-    );
+    return _MultiImageList(images: imageList, httpBaseUrl: httpBaseUrl);
   }
 }
 
@@ -249,8 +225,12 @@ class _SingleImageView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ZoomableImageViewer(
-      child: _NetworkImage(url: url, failedIconSize: 48),
+    return Center(
+      child: InteractiveViewer(
+        minScale: 0.5,
+        maxScale: 4.0,
+        child: _NetworkImage(url: url, failedIconSize: 48),
+      ),
     );
   }
 }
@@ -259,12 +239,7 @@ class _MultiImageList extends StatelessWidget {
   final List<ImageRef> images;
   final String httpBaseUrl;
 
-  final MediaFeedbackBinding? feedback;
-  const _MultiImageList({
-    required this.images,
-    required this.httpBaseUrl,
-    this.feedback,
-  });
+  const _MultiImageList({required this.images, required this.httpBaseUrl});
 
   @override
   Widget build(BuildContext context) {
@@ -277,11 +252,7 @@ class _MultiImageList extends StatelessWidget {
         return GestureDetector(
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
-              builder: (_) => FullScreenImageViewer(
-                url: url,
-                feedback: feedback,
-                feedbackMedia: _feedbackMedia(images[index], httpBaseUrl),
-              ),
+              builder: (_) => FullScreenImageViewer(url: url),
             ),
           ),
           child: ClipRRect(
@@ -308,39 +279,38 @@ class _NetworkImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CachedNetworkImage(
-      url: url,
+    return ExtendedImage.network(
+      url,
       fit: BoxFit.contain,
+      cache: true,
       cacheMaxAge: const Duration(days: 7),
-      loadingBuilder: (context, child, loadingProgress) {
-        if (loadingProgress == null) return child;
-        return SizedBox(
-          height: placeholderHeight,
-          child: const Center(
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: Colors.white,
-            ),
-          ),
-        );
+      loadStateChanged: (state) {
+        switch (state.extendedImageLoadState) {
+          case LoadState.loading:
+            return SizedBox(
+              height: placeholderHeight,
+              child: const Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              ),
+            );
+          case LoadState.completed:
+            return state.completedWidget;
+          case LoadState.failed:
+            return SizedBox(
+              height: placeholderHeight,
+              child: Center(
+                child: Icon(
+                  Icons.broken_image,
+                  color: Colors.white54,
+                  size: failedIconSize,
+                ),
+              ),
+            );
+        }
       },
-      errorBuilder: (_, _, _) => SizedBox(
-        height: placeholderHeight,
-        child: Center(
-          child: Icon(
-            Icons.broken_image,
-            color: Colors.white54,
-            size: failedIconSize,
-          ),
-        ),
-      ),
     );
   }
 }
-
-FeedbackMedia _feedbackMedia(ImageRef image, String baseUrl) => FeedbackMedia(
-  key: 'image:${image.id}',
-  label: image.id,
-  url: '$baseUrl${image.url}',
-  mimeType: image.mimeType,
-);

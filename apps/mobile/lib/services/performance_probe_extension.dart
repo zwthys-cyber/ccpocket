@@ -11,7 +11,7 @@ final _probe = _FrameTimingProbe();
 final chatListPerformanceProbe = ChatListPerformanceProbe();
 
 void registerPerformanceProbeExtensions() {
-  if (kReleaseMode) return;
+  if (!kDebugMode) return;
   _probe.ensureAttached();
 
   registerMarionetteExtension(
@@ -54,12 +54,12 @@ class ChatListPerformanceProbe {
   }
 
   void recordBuild() {
-    if (kReleaseMode) return;
+    if (!kDebugMode) return;
     _buildCount++;
   }
 
   void recordDerivedData(Duration elapsed) {
-    if (kReleaseMode) return;
+    if (!kDebugMode) return;
     _derivedDataCount++;
     _derivedDataMicros += elapsed.inMicroseconds;
   }

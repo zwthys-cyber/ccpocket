@@ -18,8 +18,7 @@ mixin _$StreamingState {
 /// Accumulated assistant text from stream_delta messages.
  String get text;/// Accumulated thinking text from thinking_delta messages.
  String get thinking;/// Whether we are actively receiving deltas.
- bool get isStreaming;/// Ephemeral mid-turn live agent activity (`agent_activity`).
- AgentActivityInfo? get activity;
+ bool get isStreaming;
 /// Create a copy of StreamingState
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -30,21 +29,16 @@ $StreamingStateCopyWith<StreamingState> get copyWith => _$StreamingStateCopyWith
 
 @override
 bool operator ==(Object other) {
-  final _this = this as StreamingState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is StreamingState&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.thinking, _this.thinking) || other.thinking == _this.thinking)&&(identical(other.isStreaming, _this.isStreaming) || other.isStreaming == _this.isStreaming)&&(identical(other.activity, _this.activity) || other.activity == _this.activity));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is StreamingState&&(identical(other.text, text) || other.text == text)&&(identical(other.thinking, thinking) || other.thinking == thinking)&&(identical(other.isStreaming, isStreaming) || other.isStreaming == isStreaming));
 }
 
 
 @override
-int get hashCode {
-  final _this = this as StreamingState;
-  return Object.hash(runtimeType,_this.text,_this.thinking,_this.isStreaming,_this.activity);
-}
+int get hashCode => Object.hash(runtimeType,text,thinking,isStreaming);
 
 @override
 String toString() {
-  final _this = this as StreamingState;
-  return 'StreamingState(text: ${_this.text}, thinking: ${_this.thinking}, isStreaming: ${_this.isStreaming}, activity: ${_this.activity})';
+  return 'StreamingState(text: $text, thinking: $thinking, isStreaming: $isStreaming)';
 }
 
 
@@ -55,7 +49,7 @@ abstract mixin class $StreamingStateCopyWith<$Res>  {
   factory $StreamingStateCopyWith(StreamingState value, $Res Function(StreamingState) _then) = _$StreamingStateCopyWithImpl;
 @useResult
 $Res call({
- String text, String thinking, bool isStreaming, AgentActivityInfo? activity
+ String text, String thinking, bool isStreaming
 });
 
 
@@ -72,13 +66,12 @@ class _$StreamingStateCopyWithImpl<$Res>
 
 /// Create a copy of StreamingState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? text = null,Object? thinking = null,Object? isStreaming = null,Object? activity = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? text = null,Object? thinking = null,Object? isStreaming = null,}) {
   return _then(StreamingState(
 text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,thinking: null == thinking ? _self.thinking : thinking // ignore: cast_nullable_to_non_nullable
 as String,isStreaming: null == isStreaming ? _self.isStreaming : isStreaming // ignore: cast_nullable_to_non_nullable
-as bool,activity: freezed == activity ? _self.activity : activity // ignore: cast_nullable_to_non_nullable
-as AgentActivityInfo?,
+as bool,
   ));
 }
 
@@ -163,10 +156,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String text,  String thinking,  bool isStreaming,  AgentActivityInfo? activity)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String text,  String thinking,  bool isStreaming)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _StreamingState() when $default != null:
-return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case _:
+return $default(_that.text,_that.thinking,_that.isStreaming);case _:
   return orElse();
 
 }
@@ -184,10 +177,10 @@ return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String text,  String thinking,  bool isStreaming,  AgentActivityInfo? activity)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String text,  String thinking,  bool isStreaming)  $default,) {final _that = this;
 switch (_that) {
 case _StreamingState():
-return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case _:
+return $default(_that.text,_that.thinking,_that.isStreaming);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -204,10 +197,10 @@ return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String text,  String thinking,  bool isStreaming,  AgentActivityInfo? activity)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String text,  String thinking,  bool isStreaming)?  $default,) {final _that = this;
 switch (_that) {
 case _StreamingState() when $default != null:
-return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case _:
+return $default(_that.text,_that.thinking,_that.isStreaming);case _:
   return null;
 
 }
@@ -219,7 +212,7 @@ return $default(_that.text,_that.thinking,_that.isStreaming,_that.activity);case
 
 
 class _StreamingState implements StreamingState {
-  const _StreamingState({this.text = '', this.thinking = '', this.isStreaming = false, this.activity});
+  const _StreamingState({this.text = '', this.thinking = '', this.isStreaming = false});
   
 
 /// Accumulated assistant text from stream_delta messages.
@@ -228,8 +221,6 @@ class _StreamingState implements StreamingState {
 @override@JsonKey() final  String thinking;
 /// Whether we are actively receiving deltas.
 @override@JsonKey() final  bool isStreaming;
-/// Ephemeral mid-turn live agent activity (`agent_activity`).
-@override final  AgentActivityInfo? activity;
 
 /// Create a copy of StreamingState
 /// with the given fields replaced by the non-null parameter values.
@@ -241,18 +232,16 @@ _$StreamingStateCopyWith<_StreamingState> get copyWith => __$StreamingStateCopyW
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _StreamingState&&(identical(other.text, text) || other.text == text)&&(identical(other.thinking, thinking) || other.thinking == thinking)&&(identical(other.isStreaming, isStreaming) || other.isStreaming == isStreaming)&&(identical(other.activity, activity) || other.activity == activity));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _StreamingState&&(identical(other.text, text) || other.text == text)&&(identical(other.thinking, thinking) || other.thinking == thinking)&&(identical(other.isStreaming, isStreaming) || other.isStreaming == isStreaming));
 }
 
 
 @override
-int get hashCode {
-    return Object.hash(runtimeType,text,thinking,isStreaming,activity);
-}
+int get hashCode => Object.hash(runtimeType,text,thinking,isStreaming);
 
 @override
 String toString() {
-    return 'StreamingState(text: $text, thinking: $thinking, isStreaming: $isStreaming, activity: $activity)';
+  return 'StreamingState(text: $text, thinking: $thinking, isStreaming: $isStreaming)';
 }
 
 
@@ -263,7 +252,7 @@ abstract mixin class _$StreamingStateCopyWith<$Res> implements $StreamingStateCo
   factory _$StreamingStateCopyWith(_StreamingState value, $Res Function(_StreamingState) _then) = __$StreamingStateCopyWithImpl;
 @override @useResult
 $Res call({
- String text, String thinking, bool isStreaming, AgentActivityInfo? activity
+ String text, String thinking, bool isStreaming
 });
 
 
@@ -280,13 +269,12 @@ class __$StreamingStateCopyWithImpl<$Res>
 
 /// Create a copy of StreamingState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? text = null,Object? thinking = null,Object? isStreaming = null,Object? activity = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? text = null,Object? thinking = null,Object? isStreaming = null,}) {
   return _then(_StreamingState(
 text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,thinking: null == thinking ? _self.thinking : thinking // ignore: cast_nullable_to_non_nullable
 as String,isStreaming: null == isStreaming ? _self.isStreaming : isStreaming // ignore: cast_nullable_to_non_nullable
-as bool,activity: freezed == activity ? _self.activity : activity // ignore: cast_nullable_to_non_nullable
-as AgentActivityInfo?,
+as bool,
   ));
 }
 

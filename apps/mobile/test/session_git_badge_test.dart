@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -64,7 +64,7 @@ void main() {
         unstagedCount: 1,
       ),
     );
-    await tester.pump(Duration.zero);
+    await tester.pump();
 
     expect(badge().isLabelVisible, isTrue);
 
@@ -75,7 +75,7 @@ void main() {
         hasUncommittedChanges: false,
       ),
     );
-    await tester.pump(Duration.zero);
+    await tester.pump();
 
     expect(badge().isLabelVisible, isFalse);
   });
@@ -122,7 +122,7 @@ void main() {
         commitsAhead: 1,
       ),
     );
-    await tester.pump(Duration.zero);
+    await tester.pump();
 
     final buttonFinder = find.byKey(const ValueKey('appbar_view_changes'));
     final badge = tester.widget<Badge>(

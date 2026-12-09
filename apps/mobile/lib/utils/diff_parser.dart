@@ -161,7 +161,6 @@ class DiffFile {
 }
 
 /// Regex for the hunk header: @@ -oldStart[,oldCount] +newStart[,newCount] @@
-final _hunkCountsRegex = RegExp(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@');
 final _hunkHeaderRegex = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@');
 
 /// Parse unified diff text into a list of [DiffFile].
@@ -177,12 +176,10 @@ List<DiffFile> parseDiff(String diffText) {
 
   final lines = diffText.split('\n');
 
-  // If the content has no `diff --git` header, split on `--- ` / `+++ ` file
-  // boundaries when multiple unified diffs were concatenated (e.g. FileChange
-  // tool results), otherwise treat it as a single-file diff.
-  if (!lines.any((line) => line.startsWith('diff --git '))) {
-    final sections = _splitHeaderlessDiffSections(lines);
-    return [for (final section in sections) _parseSingleFileDiff(section)];
+  // If the content has no `diff --git` header, treat it as a single-file diff
+  // (common for tool_result content from Edit/FileEdit tools).
+  if (!diffText.contains('diff --git')) {
+    return [_parseSingleFileDiff(lines)];
   }
 
   final files = <DiffFile>[];
@@ -260,98 +257,23 @@ List<DiffFile> parseDiff(String diffText) {
   return files;
 }
 
-/// Split concatenated headerless unified diffs (`--- ...` followed by `+++ ...`)
-/// into per-file line slices.
-List<List<String>> _splitHeaderlessDiffSections(List<String> lines) {
-  final starts = <int>[];
-  // Lines still owed to the current hunk. Inside a hunk a removed line that
-  // begins with "-- " followed by an added line that begins with "++ " reads
-  // exactly like a file header, so headers are only looked for between hunks.
-  var oldRemaining = 0;
-  var newRemaining = 0;
-  for (var i = 0; i + 1 < lines.length; i++) {
-    final line = lines[i];
-    // A real header is followed by a hunk, which also covers a hunk header
-    // that overstates its line counts.
-    final startsFile =
-        line.startsWith('--- ') &&
-        lines[i + 1].startsWith('+++ ') &&
-        (i + 2 >= lines.length || _hunkCountsRegex.hasMatch(lines[i + 2]));
-    if (startsFile) {
-      starts.add(i);
-      oldRemaining = 0;
-      newRemaining = 0;
-      continue;
-    }
-    if (oldRemaining > 0 || newRemaining > 0) {
-      if (line.startsWith('+')) {
-        newRemaining--;
-      } else if (line.startsWith('-')) {
-        oldRemaining--;
-      } else if (!line.startsWith(r'\')) {
-        oldRemaining--;
-        newRemaining--;
-      }
-      continue;
-    }
-    final hunk = _hunkCountsRegex.firstMatch(line);
-    if (hunk != null) {
-      oldRemaining = int.parse(hunk.group(1) ?? '1');
-      newRemaining = int.parse(hunk.group(2) ?? '1');
-      continue;
-    }
-    if (line.startsWith('--- ') && lines[i + 1].startsWith('+++ ')) {
-      starts.add(i);
-    }
-  }
-  if (starts.length <= 1) return [lines];
-
-  final sections = <List<String>>[];
-  for (var idx = 0; idx < starts.length; idx++) {
-    final start = starts[idx];
-    final end = idx + 1 < starts.length ? starts[idx + 1] : lines.length;
-    sections.add(lines.sublist(start, end));
-  }
-  return sections;
-}
-
-/// Git ends the path on a `---` / `+++` line with a tab when the path contains
-/// a space, so that the path can be told apart from what follows it.
-String _withoutPathTerminator(String path) =>
-    path.endsWith('\t') ? path.substring(0, path.length - 1) : path;
-
 /// Parse a diff that lacks `diff --git` header (single-file tool result).
 DiffFile _parseSingleFileDiff(List<String> lines) {
   var filePath = '';
-  var isNewFile = false;
-  var isDeleted = false;
 
   // Try to extract path from --- / +++ lines
   for (final line in lines) {
-    if (line.startsWith('--- /dev/null')) {
-      isNewFile = true;
-    } else if (line.startsWith('+++ /dev/null')) {
-      isDeleted = true;
-    } else if (filePath.isEmpty && line.startsWith('+++ b/')) {
-      filePath = _withoutPathTerminator(line.substring(6));
-    } else if (filePath.isEmpty && line.startsWith('+++ "b/')) {
-      filePath = _decodeGitPathToken(line.substring(4));
-    } else if (filePath.isEmpty &&
-        line.startsWith('+++ ') &&
-        !line.startsWith('+++ /dev/null')) {
-      filePath = _decodeGitPathToken(line.substring(4));
+    if (line.startsWith('+++ b/')) {
+      filePath = line.substring(6);
+      break;
     }
-  }
-  if (filePath.isEmpty) {
-    for (final line in lines) {
-      if (line.startsWith('--- a/')) {
-        filePath = _withoutPathTerminator(line.substring(6));
-        break;
-      }
-      if (line.startsWith('--- ') && !line.startsWith('--- /dev/null')) {
-        filePath = _decodeGitPathToken(line.substring(4));
-        break;
-      }
+    if (line.startsWith('+++ "b/')) {
+      filePath = _decodeGitPathToken(line.substring(4));
+      break;
+    }
+    if (line.startsWith('+++ ') && !line.startsWith('+++ /dev/null')) {
+      filePath = _decodeGitPathToken(line.substring(4));
+      break;
     }
   }
 
@@ -378,13 +300,7 @@ DiffFile _parseSingleFileDiff(List<String> lines) {
     hunks.add(_parseRawDiffLines(lines));
   }
 
-  return DiffFile(
-    filePath: filePath,
-    hunks: hunks,
-    isNewFile: isNewFile,
-    isDeleted: isDeleted,
-    isImage: isImageFile(filePath),
-  );
+  return DiffFile(filePath: filePath, hunks: hunks);
 }
 
 /// Parse a single hunk starting at [startIndex].
@@ -617,7 +533,7 @@ DiffSelection reconstructDiff(
 
     for (final hunkIdx in selectedHunks) {
       final hunk = file.hunks[hunkIdx];
-      buffer.writeln(_hunkHeaderFor(hunk));
+      if (hunk.header.isNotEmpty) buffer.writeln(hunk.header);
       for (final line in hunk.lines) {
         final prefix = switch (line.type) {
           DiffLineType.addition => '+',
@@ -645,77 +561,8 @@ DiffFile? synthesizeEditToolDiff(String toolName, Map<String, dynamic> input) {
     'Edit' => _synthesizeSingleEdit(filePath, input),
     'MultiEdit' => _synthesizeMultiEdit(filePath, input),
     'Write' => _synthesizeWrite(filePath, input),
-    'FileChange' => _synthesizeFileChange(input),
     _ => null,
   };
-}
-
-/// Join non-empty unified `diff` strings from a `FileChange` tool's `changes`
-/// array into a single unified diff document, or `null` when none exist.
-String? combineFileChangeDiffs(Map<String, dynamic> input) {
-  final changes = input['changes'];
-  if (changes is! List || changes.isEmpty) return null;
-  final sections = <String>[];
-  for (final change in changes) {
-    if (change is! Map) continue;
-    final rawDiff = change['diff']?.toString() ?? '';
-    if (rawDiff.trim().isEmpty) continue;
-    final path = change['path']?.toString() ?? '';
-    final trimmedStart = rawDiff.trimLeft();
-    if (trimmedStart.startsWith('diff --git ') ||
-        trimmedStart.startsWith('--- ')) {
-      sections.add(rawDiff.trimRight());
-    } else if (path.isNotEmpty) {
-      final kind = change['kind']?.toString();
-      final oldHeader = kind == 'add' ? '--- /dev/null' : '--- a/$path';
-      final newHeader = kind == 'delete' || kind == 'deleted'
-          ? '+++ /dev/null'
-          : '+++ b/$path';
-      sections.add('$oldHeader\n$newHeader\n${rawDiff.trimRight()}');
-    } else {
-      sections.add(rawDiff.trimRight());
-    }
-  }
-  if (sections.isEmpty) return null;
-  return sections.join('\n\n');
-}
-
-DiffFile? _synthesizeFileChange(Map<String, dynamic> input) {
-  final combined = combineFileChangeDiffs(input);
-  if (combined == null) return null;
-
-  final parsedFiles = parseDiff(combined);
-  final allHunks = <DiffHunk>[
-    for (final file in parsedFiles)
-      for (final hunk in file.hunks)
-        if (hunk.lines.isNotEmpty) hunk,
-  ];
-  if (allHunks.isEmpty) return null;
-
-  var fallbackPath = '';
-  final changes = input['changes'];
-  if (changes is List) {
-    for (final change in changes) {
-      if (change is Map) {
-        final path = change['path']?.toString() ?? '';
-        if (path.isNotEmpty) {
-          fallbackPath = path;
-          break;
-        }
-      }
-    }
-  }
-  final filePath = parsedFiles
-      .map((f) => f.filePath)
-      .firstWhere((p) => p.isNotEmpty, orElse: () => fallbackPath);
-
-  return DiffFile(
-    filePath: filePath,
-    hunks: allHunks,
-    isNewFile: parsedFiles.length == 1 && parsedFiles.first.isNewFile,
-    isDeleted: parsedFiles.length == 1 && parsedFiles.first.isDeleted,
-    isImage: isImageFile(filePath),
-  );
 }
 
 DiffFile _synthesizeSingleEdit(String filePath, Map<String, dynamic> input) {
@@ -803,7 +650,7 @@ String reconstructUnifiedDiff(DiffFile file) {
   if (file.isBinary) return buffer.toString().trimRight();
 
   for (final hunk in file.hunks) {
-    buffer.writeln(_hunkHeaderFor(hunk));
+    if (hunk.header.isNotEmpty) buffer.writeln(hunk.header);
     for (final line in hunk.lines) {
       final prefix = switch (line.type) {
         DiffLineType.addition => '+',
@@ -814,27 +661,6 @@ String reconstructUnifiedDiff(DiffFile file) {
     }
   }
   return buffer.toString().trimRight();
-}
-
-/// Returns the hunk's `@@` header, generating one from its lines when the
-/// hunk was synthesized without a header (tool inputs, raw +/- output).
-/// Without a header, [parseDiff] would drop the hunk entirely.
-String _hunkHeaderFor(DiffHunk hunk) {
-  if (hunk.header.isNotEmpty) return hunk.header;
-  var oldCount = 0;
-  var newCount = 0;
-  for (final line in hunk.lines) {
-    switch (line.type) {
-      case DiffLineType.context:
-        oldCount++;
-        newCount++;
-      case DiffLineType.deletion:
-        oldCount++;
-      case DiffLineType.addition:
-        newCount++;
-    }
-  }
-  return '@@ -${hunk.oldStart},$oldCount +${hunk.newStart},$newCount @@';
 }
 
 void _writeFileHeader(StringBuffer buffer, DiffFile file) {
@@ -902,15 +728,6 @@ String _extractFilePath(String diffGitLine) {
     tokens.add(buffer.toString());
   }
 
-  if (tokens.length > 2) {
-    // One side is quoted and the other is not, so the unquoted side may hold
-    // spaces: `"a/\343\201\202.md" b/my file.md` or the reverse.
-    if (tokens.last.startsWith('"')) return _decodeGitPathToken(tokens.last);
-    if (tokens.first.startsWith('"')) {
-      final rest = payload.trimLeft().substring(tokens.first.length);
-      return _decodeGitPathToken(rest);
-    }
-  }
   if (tokens.length >= 2) {
     return _decodeGitPathToken(tokens[1]);
   }
@@ -920,11 +737,7 @@ String _extractFilePath(String diffGitLine) {
 
 String _decodeGitPathToken(String token) {
   var normalized = token.trim();
-  final isQuoted =
-      normalized.length >= 2 &&
-      normalized.startsWith('"') &&
-      normalized.endsWith('"');
-  if (isQuoted) {
+  if (normalized.startsWith('"') && normalized.endsWith('"')) {
     normalized = normalized.substring(1, normalized.length - 1);
   }
 
@@ -932,9 +745,7 @@ String _decodeGitPathToken(String token) {
     normalized = normalized.substring(2);
   }
 
-  // Git escapes a path only when it quotes it. In an unquoted path a backslash
-  // is an ordinary character (`C:\work\new.txt`).
-  if (!isQuoted || !normalized.contains(r'\')) {
+  if (!normalized.contains(r'\')) {
     return normalized;
   }
 

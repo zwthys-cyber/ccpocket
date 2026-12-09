@@ -1,6 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import '../../../l10n/app_localizations.dart';
 
-import '../../../widgets/frosted_composer.dart';
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
 
 class ScrollToBottomButton extends StatelessWidget {
   final VoidCallback onPressed;
@@ -12,14 +14,18 @@ class ScrollToBottomButton extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final useBlur = shouldUseLiveBackdropBlur(context);
 
-    final buttonSurface = DecoratedBox(
-      decoration: BoxDecoration(
+    return Semantics(
+      button: true,
+      label: AppLocalizations.of(context).scrollToBottom,
+      child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
-        color: useBlur ? null : nonBlurredChromeSurfaceColor(cs),
-        gradient: useBlur
-            ? LinearGradient(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
@@ -28,59 +34,41 @@ class ScrollToBottomButton extends StatelessWidget {
                     alpha: isDark ? 0.48 : 0.72,
                   ),
                 ],
-              )
-            : null,
-        border: Border.all(
-          color: useBlur
-              ? Colors.white.withValues(alpha: isDark ? 0.14 : 0.55)
-              : nonBlurredChromeBorderColor(cs, isDark: isDark),
-        ),
-        boxShadow: !useBlur && flattenNonBlurredChromeShadows
-            ? null
-            : [
+              ),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.55),
+              ),
+              boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.10),
-                  blurRadius: useBlur ? 18 : 10,
-                  offset: Offset(0, useBlur ? 8 : 4),
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
                 ),
               ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const ValueKey('scroll_to_bottom_button'),
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Center(
-              child: Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 24,
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.92)
-                    : cs.onSurface.withValues(alpha: 0.78),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('scroll_to_bottom_button'),
+                onTap: onPressed,
+                borderRadius: BorderRadius.circular(18),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 24,
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.92)
+                          : cs.onSurface.withValues(alpha: 0.78),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-
-    return RepaintBoundary(
-      child: Semantics(
-        button: true,
-        label: 'Scroll to bottom',
-        child: useBlur
-            ? ClipRRect(
-                borderRadius: BorderRadius.circular(18),
-                child: BackdropFilter.grouped(
-                  filter: floatingChromeBlurFilter,
-                  child: buttonSurface,
-                ),
-              )
-            : buttonSurface,
       ),
     );
   }

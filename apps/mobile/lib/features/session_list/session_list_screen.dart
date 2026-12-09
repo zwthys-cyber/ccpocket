@@ -1,52 +1,39 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-
-import '../../widgets/shortcut_tooltip.dart';
-
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../../constants/app_constants.dart';
 import '../../l10n/app_localizations.dart';
 import '../../utils/network_endpoint.dart';
 import '../../utils/platform_helper.dart';
 
 import '../../models/messages.dart';
 import '../../models/machine.dart';
-import '../../models/new_session_tab.dart';
 import '../../models/offline_pending_action.dart';
 import '../../models/protocol_version.dart';
-import '../../models/usage_summary_items.dart';
 import '../../providers/bridge_cubits.dart';
 import '../../providers/machine_manager_cubit.dart';
 import '../../providers/unseen_sessions_cubit.dart';
+import '../../providers/server_discovery_cubit.dart';
 import '../../router/app_router.dart';
 import '../../services/app_update_service.dart';
 import '../../services/bridge_endpoint_probe.dart';
 import '../../services/bridge_service.dart';
-import '../../services/draft_service.dart';
-import '../../services/connect_deep_link_scope.dart';
 import '../../services/connection_url_parser.dart';
+import '../../services/notification_service.dart';
 import '../../services/platform_environment_service.dart';
+import '../../services/server_discovery_service.dart';
 import '../../services/ssh_bridge_tunnel_service.dart';
 import '../../widgets/workspace_pane_chrome.dart';
 import '../../widgets/adaptive_context_menu.dart';
-import '../../theme/provider_style.dart';
 import '../../widgets/new_session_sheet.dart';
 import '../../widgets/rename_session_dialog.dart';
-import '../../widgets/session_visual_status.dart';
-import '../../widgets/soft_keyboard_dismissal.dart';
-import '../chat_session/widgets/reconnect_banner.dart'
-    show kReconnectIndicatorDelay;
 import '../settings/state/settings_cubit.dart';
 import '../settings/state/settings_state.dart';
-import '../../widgets/duo/duo_control_strip.dart';
-import 'services/clipboard_connect_helper.dart';
 import 'services/codex_project_profile_store.dart';
 import 'state/archive_request_tracker.dart';
 import 'state/session_list_cubit.dart';
@@ -55,7 +42,6 @@ import 'services/session_start_defaults_store.dart';
 import 'widgets/connect_form.dart';
 import 'widgets/home_content.dart';
 import 'widgets/machine_edit_sheet.dart';
-import 'widgets/machine_quick_connect_sheet.dart';
 import 'widgets/session_list_app_bar.dart';
 import 'widgets/session_list_loading_view.dart';
 import 'workspace_shell_screen.dart';
@@ -64,27 +50,8 @@ export 'services/session_resume_coordinator.dart'
     show CodexRecentResumeSettings, factualCodexResumeSettings;
 
 import 'services/session_resume_coordinator.dart';
-import '../../models/logo_style.dart';
-import '../../utils/bridge_link_kind.dart';
-import '../../widgets/app_toast.dart';
 
 // ---- Testable helpers (top-level) ----
-
-/// Whether stopping [session] should ask for user confirmation first.
-///
-/// Confirmation is requested when the session is actively working or waiting
-/// for user input, or when background tasks/agents are still running.
-bool sessionNeedsStopConfirmation(SessionInfo session) {
-  final visualStatus = sessionVisualStatusFor(
-    rawStatus: session.status,
-    permissionMode: session.effectivePermissionMode,
-    planMode: session.resolvedPlanMode,
-    pendingPermission: session.pendingPermission,
-  );
-  return visualStatus.primary != SessionPrimaryStatus.ready ||
-      session.backgroundTaskCount > 0 ||
-      session.backgroundAgentCount > 0;
-}
 
 /// Project name → session count, preserving first-seen order.
 Map<String, int> projectCounts(List<RecentSession> sessions) {
@@ -141,224 +108,9 @@ String shortenPath(String path) {
 bool autoRenameForProvider(SettingsState settings, Provider provider) {
   return switch (provider) {
     Provider.codex => settings.autoRenameCodexSessions,
-    // Claude and Antigravity title their own sessions, and the Bridge shows
-    // that title. Auto rename would also have the Bridge send a prompt the
-    // user did not write.
-    Provider.claude || Provider.antigravity => false,
+    Provider.claude => settings.autoRenameClaudeSessions,
   };
 }
-
-/// `start` for a new Antigravity session.
-///
-/// Antigravity takes a permission mode, a model family with its thinking
-/// level, and the shared project / worktree options. Claude and Codex options
-/// and auto rename are left out. [permissionModes] is the account's list from
-/// the Bridge, when known; a mode outside it starts in default.
-ClientMessage antigravityStartMessage(
-  NewSessionParams params, {
-  String? initialPrompt,
-  String? projectName,
-  List<PermissionMode>? permissionModes,
-  required String requestId,
-}) => ClientMessage.start(
-  params.projectPath,
-  initialPrompt: initialPrompt?.isNotEmpty == true ? initialPrompt : null,
-  projectId: params.projectId,
-  projectName: projectName,
-  workspaceKind: params.workspaceKind,
-  permissionMode: antigravityStartPermissionMode(
-    params.permissionMode,
-    available: permissionModes,
-  ).value,
-  model: params.antigravityModel,
-  effort: params.antigravityThoughtLevel,
-  additionalWritableRoots: params.additionalWritableRoots.isEmpty
-      ? null
-      : params.additionalWritableRoots,
-  useWorktree: params.useWorktree ? true : null,
-  worktreeBranch: params.worktreeBranch,
-  existingWorktreePath: params.existingWorktreePath,
-  provider: Provider.antigravity.value,
-  requestId: requestId,
-);
-
-/// `start` for a new session with [result], for any provider.
-///
-/// [antigravityPermissionModes] is the account's list from the Bridge, when
-/// known; see [antigravityStartMessage].
-ClientMessage sessionStartMessage(
-  NewSessionParams result, {
-  String? initialPrompt,
-  String? projectName,
-  required bool autoRename,
-  List<PermissionMode>? antigravityPermissionModes,
-  required String requestId,
-}) {
-  final useCodexProfile =
-      result.provider == Provider.codex &&
-      (result.codexProfile?.isNotEmpty ?? false);
-  final useCodexCustomPermissions =
-      result.provider == Provider.codex &&
-      (useCodexProfile ||
-          result.codexPermissionsMode == CodexPermissionsMode.custom);
-  return result.provider == Provider.antigravity
-      ? antigravityStartMessage(
-          result,
-          initialPrompt: initialPrompt,
-          projectName: projectName,
-          // Without the catalog a newer Bridge still checks the mode
-          // itself and falls back to default.
-          permissionModes: antigravityPermissionModes,
-          requestId: requestId,
-        )
-      : ClientMessage.start(
-          result.projectPath,
-          initialPrompt: initialPrompt?.isNotEmpty == true
-              ? initialPrompt
-              : null,
-          projectId: result.projectId,
-          projectName: projectName,
-          workspaceKind: result.workspaceKind,
-          permissionMode: result.provider == Provider.codex && useCodexProfile
-              ? null
-              : result.permissionMode.value,
-          executionMode: result.provider == Provider.codex && useCodexProfile
-              ? null
-              : result.executionMode.value,
-          approvalPolicy: result.provider == Provider.codex
-              ? (useCodexCustomPermissions
-                    ? null
-                    : result.codexApprovalPolicy.value)
-              : null,
-          approvalsReviewer: result.provider == Provider.codex
-              ? (useCodexCustomPermissions
-                    ? null
-                    : result.codexApprovalsReviewer)
-              : null,
-          codexPermissionsMode: result.provider == Provider.codex
-              ? (useCodexCustomPermissions
-                    ? CodexPermissionsMode.custom.value
-                    : result.codexPermissionsMode.value)
-              : null,
-          planMode: result.provider == Provider.codex && useCodexProfile
-              ? null
-              : result.planMode,
-          effort: result.provider == Provider.claude
-              ? result.claudeEffort?.value
-              : null,
-          claudeFastMode: result.provider == Provider.claude
-              ? result.claudeFastMode
-              : null,
-          claudeUltracode: result.provider == Provider.claude
-              ? result.claudeUltracode
-              : null,
-          maxTurns: result.provider == Provider.claude
-              ? result.claudeMaxTurns
-              : null,
-          maxBudgetUsd: result.provider == Provider.claude
-              ? result.claudeMaxBudgetUsd
-              : null,
-          fallbackModel: result.provider == Provider.claude
-              ? result.claudeFallbackModel
-              : null,
-          // --fork-session applies to resume/continue only.
-          forkSession: null,
-          persistSession: result.provider == Provider.claude
-              ? result.claudePersistSession
-              : null,
-          useWorktree: result.useWorktree ? true : null,
-          worktreeBranch: result.worktreeBranch,
-          existingWorktreePath: result.existingWorktreePath,
-          provider: result.provider.value,
-          profile: result.provider == Provider.codex
-              ? result.codexProfile
-              : null,
-          model: result.provider == Provider.claude
-              ? result.claudeModel
-              : (useCodexProfile ? null : result.model),
-          sandboxMode:
-              result.provider == Provider.codex && useCodexCustomPermissions
-              ? null
-              : result.sandboxMode?.value,
-          modelReasoningEffort:
-              result.provider == Provider.codex && useCodexProfile
-              ? null
-              : result.modelReasoningEffort?.value,
-          serviceTier: result.provider == Provider.codex
-              ? result.codexSpeed.value
-              : null,
-          networkAccessEnabled:
-              result.provider == Provider.codex && useCodexCustomPermissions
-              ? null
-              : result.networkAccessEnabled,
-          webSearchMode: result.provider == Provider.codex && useCodexProfile
-              ? null
-              : result.webSearchMode?.value,
-          additionalWritableRoots:
-              result.provider == Provider.claude ||
-                  result.projectId != null ||
-                  !useCodexCustomPermissions
-              ? result.additionalWritableRoots
-              : null,
-          autoRename: autoRename,
-          requestId: requestId,
-        );
-}
-
-/// The Antigravity permission modes `start` may ask for: the account's list
-/// when the Bridge has reported it, every mode when it will, and null for a
-/// Bridge that does not report it at all.
-List<PermissionMode>? antigravityStartPermissionModes(BridgeService bridge) =>
-    bridge.antigravityCatalog?.selectablePermissionModes ??
-    (bridge.supportsAntigravityCatalog ? PermissionMode.values : null);
-
-/// Route of the chat screen for a session of [provider].
-///
-/// Antigravity shares the Claude-style screen (its permission modes map onto
-/// the Claude chip); the route carries the provider so the screen knows which
-/// one it hosts.
-PageRouteInfo<dynamic> chatRouteForProvider(
-  Provider? provider, {
-  required String sessionId,
-  String? projectPath,
-  SessionWorkspaceInfo? workspace,
-  String? gitBranch,
-  String? worktreePath,
-  bool isPending = false,
-  String? permissionMode,
-  String? sandboxMode,
-  String? approvalPolicy,
-  String? approvalsReviewer,
-  ValueNotifier<SystemMessage?>? pendingSessionCreated,
-}) => switch (provider) {
-  // Unknown provider: Bridges that predate the field only ran Claude.
-  Provider.claude || Provider.antigravity || null => ClaudeSessionRoute(
-    sessionId: sessionId,
-    // Antigravity shares the Claude-style screen.
-    provider: provider ?? Provider.claude,
-    projectPath: projectPath,
-    workspace: workspace,
-    gitBranch: gitBranch,
-    worktreePath: worktreePath,
-    isPending: isPending,
-    initialPermissionMode: permissionMode,
-    initialSandboxMode: sandboxMode,
-    pendingSessionCreated: pendingSessionCreated,
-  ),
-  Provider.codex => CodexSessionRoute(
-    sessionId: sessionId,
-    projectPath: projectPath,
-    workspace: workspace,
-    gitBranch: gitBranch,
-    worktreePath: worktreePath,
-    isPending: isPending,
-    initialSandboxMode: sandboxMode,
-    initialPermissionMode: permissionMode,
-    initialApprovalPolicy: approvalPolicy,
-    initialApprovalsReviewer: approvalsReviewer,
-    pendingSessionCreated: pendingSessionCreated,
-  ),
-};
 
 /// Quote a shell argument so it can be pasted safely into POSIX shells.
 String shellQuote(String value) {
@@ -372,16 +124,16 @@ String buildResumeCommand(RecentSession session) {
   final cwd = (session.resumeCwd?.isNotEmpty ?? false)
       ? session.resumeCwd!
       : session.projectPath;
-  final provider = providerFromRaw(session.provider);
+  final provider = session.provider == Provider.codex.value
+      ? Provider.codex
+      : Provider.claude;
 
   String resumeCommand;
   final additionalRoots = (session.workspace?.rootPaths ?? const <String>[])
       .skip(1)
       .where((root) => root.isNotEmpty && root != cwd)
       .toList();
-  if (provider == Provider.antigravity) {
-    resumeCommand = 'agy --conversation ${shellQuote(session.sessionId)}';
-  } else if (provider == Provider.codex) {
+  if (provider == Provider.codex) {
     final addDirs = additionalRoots
         .map((root) => '--add-dir ${shellQuote(root)}')
         .join(' ');
@@ -446,34 +198,6 @@ NewSessionParams? mergeCodexDefaultsIntoInitialSessionDefaults(
   );
 }
 
-/// Decides how a `session_created` message affects a pending Claude start.
-///
-/// Returns `matched: false` for messages that belong to other sessions (other
-/// clients, Codex, restarts of unrelated projects), so the pending start keeps
-/// waiting for its own message. A matched message only yields [corrected]
-/// defaults when the Bridge explicitly reports that Auto fell back to another
-/// mode; a missing `permissionMode` means "unknown" and keeps the defaults.
-({bool matched, NewSessionParams? corrected}) claudeDefaultsCorrectionFor(
-  NewSessionParams pending,
-  SystemMessage msg,
-) {
-  const unmatched = (matched: false, corrected: null);
-  if (pending.provider != Provider.claude ||
-      msg.subtype != 'session_created' ||
-      msg.provider != Provider.claude.value ||
-      msg.projectPath != pending.projectPath) {
-    return unmatched;
-  }
-  const noChange = (matched: true, corrected: null);
-  if (pending.permissionMode != PermissionMode.auto) return noChange;
-  final actualMode = permissionModeFromRaw(msg.permissionMode);
-  if (actualMode == null || actualMode == PermissionMode.auto) return noChange;
-  return (
-    matched: true,
-    corrected: pending.copyWith(claudePermissionMode: actualMode),
-  );
-}
-
 // ---- Screen ----
 
 class SessionListScreen extends StatefulWidget {
@@ -484,27 +208,12 @@ class SessionListScreen extends StatefulWidget {
   final bool embedded;
   final ValueChanged<WorkspaceSessionSelection>? onSelectWorkspaceSession;
 
-  /// Whether another pane fully covers this list (compact workspace with a
-  /// chat or tool pane in front).
-  ///
-  /// While obscured, data changes do not rebuild the list content: the
-  /// previously built subtree is reused as-is, and the first build after the
-  /// list becomes visible again picks up the current state. Listeners and
-  /// subscriptions (unseen tracking, connection handling, bridge messages)
-  /// keep running regardless.
-  final bool obscured;
-
-  /// Optional clipboard reader override for testing Universal Clipboard connect.
-  final ClipboardTextReader? clipboardReader;
-
   const SessionListScreen({
     super.key,
     this.deepLinkNotifier,
     this.debugRecentSessions,
     this.embedded = false,
     this.onSelectWorkspaceSession,
-    this.obscured = false,
-    this.clipboardReader,
   });
 
   @override
@@ -514,10 +223,6 @@ class SessionListScreen extends StatefulWidget {
 class _SessionListScreenState extends State<SessionListScreen>
     with WidgetsBindingObserver {
   bool _isAutoConnecting = false;
-
-  /// Connect deep-link source: the constructor argument when provided,
-  /// otherwise the app-level notifier from [ConnectDeepLinkScope].
-  ValueNotifier<ConnectionParams?>? _deepLinkNotifier;
 
   /// Key to access HomeContent state for programmatic search (Cmd+K).
   final _homeContentKey = GlobalKey<HomeContentState>();
@@ -555,19 +260,11 @@ class _SessionListScreenState extends State<SessionListScreen>
   // Unseen session tracking
   final _unseenCubit = UnseenSessionsCubit();
   StreamSubscription<List<SessionInfo>>? _activeSessionsSub;
-  StreamSubscription<bool>? _antigravitySub;
-
-  // Last built list content, reused while [SessionListScreen.obscured] so
-  // data changes behind a covering chat do not rebuild the whole list.
-  Widget? _lastVisibleBody;
-  Widget? _lastVisibleHomeContent;
-  WorkspaceShellScreenState? _attachedShell;
-  Timer? _reconnectingIndicatorTimer;
-  bool _showReconnectingIndicator = false;
 
   static const _prefKeyUrl = 'bridge_url';
   static const _prefKeyMacOSNativeAppBannerDismissed =
       'macos_native_app_banner.dismissed';
+  static const _prefKeyClaudeSessionSettingsPrefix = 'claude_session_settings_';
   static const _codexProjectProfileStore = CodexProjectProfileStore();
   static const _sessionStartDefaultsStore = SessionStartDefaultsStore();
 
@@ -581,20 +278,9 @@ class _SessionListScreenState extends State<SessionListScreen>
     WidgetsBinding.instance.addObserver(this);
     // session_created navigation (the only manual subscription)
     final bridge = context.read<BridgeService>();
-    if (widget.debugRecentSessions == null) {
-      final connectionCubit = context.read<ConnectionCubit?>();
-      if (connectionCubit != null) {
-        _syncReconnectingIndicator(connectionCubit.state, notify: false);
-      }
-    }
     if (bridge.isConnected && bridge.lastUsageResult == null) {
       bridge.requestUsage();
     }
-    // The Antigravity filter option follows a capability that arrives after
-    // connecting and can change while connected.
-    _antigravitySub = bridge.antigravityAvailabilityChanged.listen((_) {
-      if (mounted) setState(() {});
-    });
     _messageSub = bridge.messages.listen((msg) {
       if (!mounted) return;
       if (msg is SystemMessage && msg.subtype == 'session_created') {
@@ -637,7 +323,9 @@ class _SessionListScreenState extends State<SessionListScreen>
               workspace: msg.workspace ?? _pendingResumeWorkspace,
               gitBranch: _pendingResumeGitBranch,
               worktreePath: msg.worktreePath,
-              provider: Provider.fromValue(msg.provider),
+              provider: Provider.values
+                  .where((p) => p.value == msg.provider)
+                  .firstOrNull,
               permissionMode: msg.permissionMode,
               sandboxMode: msg.sandboxMode,
               approvalPolicy: msg.approvalPolicy,
@@ -672,17 +360,14 @@ class _SessionListScreenState extends State<SessionListScreen>
       }
 
       if (msg is ErrorMessage && _matchesFailedResumeError(msg)) {
+        final showWriterConflict =
+            msg.errorCode == 'codex_thread_writer_conflict';
         _clearFailedResumeCorrelation();
-        if (mounted) {
-          // A rejected resume never opens a chat screen, so this list is the
-          // only place that can tell the user why the tap did nothing.
+        if (showWriterConflict && mounted) {
           final l = AppLocalizations.of(context);
-          final text = switch (msg.errorCode) {
-            'codex_thread_writer_conflict' => l.codexWriterConflictGuidance,
-            'path_not_allowed' => l.resumePathNotAllowed(msg.path ?? ''),
-            _ => msg.message,
-          };
-          AppToast.of(context).show(text);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l.codexWriterConflictGuidance)),
+          );
         }
         return;
       }
@@ -698,28 +383,30 @@ class _SessionListScreenState extends State<SessionListScreen>
             : (msg.error?.isNotEmpty == true
                   ? l.archiveFailedWithError(msg.error!)
                   : l.archiveFailed);
-        AppToast.of(context).show(text);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(text)));
       }
     });
-    _deepLinkNotifier =
-        widget.deepLinkNotifier ?? ConnectDeepLinkScope.maybeOf(context);
-    _deepLinkNotifier?.addListener(_onDeepLink);
-    if (_deepLinkNotifier?.value != null) {
-      // A link arrived before this screen subscribed (e.g. cold start).
-      // It takes precedence over auto-connecting to the saved URL.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _onDeepLink();
-      });
-    } else {
-      _loadPreferencesAndAutoConnect();
-    }
+    widget.deepLinkNotifier?.addListener(_onDeepLink);
+    _loadPreferencesAndAutoConnect();
 
     // Feed active session updates to the unseen tracker.
     final activeCubit = context.read<ActiveSessionsCubit>();
-    _unseenCubit.updateSessions(activeCubit.state);
-    _activeSessionsSub = activeCubit.stream.listen(_unseenCubit.updateSessions);
+    _updateUnseenSessions(activeCubit.state);
+    _activeSessionsSub = activeCubit.stream.listen(_updateUnseenSessions);
     unawaited(_loadMacOSNativeAppBannerState());
     _checkAppUpdate();
+  }
+
+  void _updateUnseenSessions(List<SessionInfo> sessions) {
+    final isForeground =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _unseenCubit.updateSessions(
+      sessions,
+      visibleSessionId: isForeground
+          ? NotificationService.instance.activeSessionId
+          : null,
+    );
   }
 
   Future<void> _loadMacOSNativeAppBannerState() async {
@@ -756,10 +443,10 @@ class _SessionListScreenState extends State<SessionListScreen>
   }
 
   void _onDeepLink() {
-    final params = _deepLinkNotifier?.value;
+    final params = widget.deepLinkNotifier?.value;
     if (params == null) return;
     // Reset notifier to avoid re-triggering
-    _deepLinkNotifier?.value = null;
+    widget.deepLinkNotifier?.value = null;
     _connectWithParams(params.serverUrl, params.token);
   }
 
@@ -805,7 +492,6 @@ class _SessionListScreenState extends State<SessionListScreen>
     String rawUrl,
     String? apiKey, {
     BridgeConnectionMode? requestedConnectionMode,
-    bool markFavorite = false,
   }) async {
     var url = rawUrl.trim();
     if (url.isEmpty) return;
@@ -895,7 +581,6 @@ class _SessionListScreenState extends State<SessionListScreen>
           apiKey: trimmedApiKey.isNotEmpty ? trimmedApiKey : null,
           useSsl: uri.scheme == 'https',
           connectionMode: connectionMode,
-          markFavorite: markFavorite,
         );
       }
     }
@@ -912,9 +597,6 @@ class _SessionListScreenState extends State<SessionListScreen>
       connectUrl = '$connectUrl${sep}token=$trimmedApiKey';
     }
     final bridge = context.read<BridgeService>();
-    await WorkspaceShellScreen.maybeOf(context)
-        ?.prepareForBridgeConnection(connectUrl);
-    if (!mounted) return;
     bridge.connect(connectUrl);
     bridge.savePreferences(url);
   }
@@ -949,15 +631,14 @@ class _SessionListScreenState extends State<SessionListScreen>
       context: context,
       builder: (ctx) {
         final l = AppLocalizations.of(ctx);
-        final cs = Theme.of(ctx).colorScheme;
-        final troubleshootingUrl = AppConstants.troubleshootingUrlForLocale(
-          Localizations.localeOf(ctx).languageCode,
-        );
         return AlertDialog(
           title: Row(
             children: [
-              Icon(Icons.warning_amber_rounded, color: cs.primary),
-              const SizedBox(width: 8),
+              Icon(
+                Icons.warning_amber_rounded,
+                color: Theme.of(ctx).colorScheme.primary,
+              ),
+              SizedBox(width: 8),
               Expanded(child: Text(l.serverUnreachable)),
             ],
           ),
@@ -968,7 +649,9 @@ class _SessionListScreenState extends State<SessionListScreen>
               children: [
                 Text(
                   l.serverUnreachableBody,
-                  style: TextStyle(color: cs.onSurfaceVariant),
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 SelectableText(
@@ -977,7 +660,7 @@ class _SessionListScreenState extends State<SessionListScreen>
                     fontFamily: 'monospace',
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: cs.primary,
+                    color: Theme.of(ctx).colorScheme.primary,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -985,59 +668,27 @@ class _SessionListScreenState extends State<SessionListScreen>
                   l.setupSteps,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
+                    color: Theme.of(ctx).colorScheme.onSurface,
                   ),
                 ),
                 const SizedBox(height: 8),
                 _SetupStep(
                   number: '1',
-                  title: l.serverUnreachableMacStepTitle,
-                  detail: l.serverUnreachableMacStepBody,
-                ),
-                _SetupStep(
-                  number: '2',
                   title: l.setupStep1Title,
                   command: l.setupStep1Command,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  l.setupNetworkHint,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                _SetupStep(
+                  number: '2',
+                  title: l.setupStep2Title,
+                  command: l.setupStep2Command,
                 ),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey(
-                        'unreachable_open_setup_guide_button',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: () {
-                        Navigator.pop(ctx, false);
-                        context.router.push(SetupGuideRoute());
-                      },
-                      icon: const Icon(Icons.lightbulb_outline, size: 16),
-                      label: Text(l.setupGuide),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey(
-                        'unreachable_open_troubleshooting_button',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: () => launchUrl(
-                        Uri.parse(troubleshootingUrl),
-                        mode: LaunchMode.externalApplication,
-                      ),
-                      icon: const Icon(Icons.menu_book_rounded, size: 16),
-                      label: Text(l.openTroubleshootingDocs),
-                    ),
-                  ],
+                Text(
+                  l.setupNetworkHint,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -1066,28 +717,10 @@ class _SessionListScreenState extends State<SessionListScreen>
     }
   }
 
-  Future<void> _connectFromClipboard() async {
-    await handleClipboardConnect(
-      context,
-      readClipboard: widget.clipboardReader ?? defaultClipboardTextReader,
-      onConnect: (params) => _connectWithParams(params.serverUrl, params.token),
-    );
-  }
-
-  bool _wasBackgrounded = false;
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      _wasBackgrounded = true;
-      return;
-    }
     if (state == AppLifecycleState.resumed) {
-      if (!_wasBackgrounded) return;
-      _wasBackgrounded = false;
       final bridge = context.read<BridgeService>();
       bridge.ensureConnected();
       if (bridge.isConnected) {
@@ -1100,54 +733,13 @@ class _SessionListScreenState extends State<SessionListScreen>
 
   @override
   void dispose() {
-    final shell = _attachedShell;
-    if (shell != null) {
-      shell.newSessionHandler = null;
-      shell.openSearchHandler = null;
-      shell.refreshHandler = null;
-      shell.disconnectHandler = null;
-      shell.selectSessionByIndexHandler = null;
-      _attachedShell = null;
-    }
     _archiveRequests.dispose();
-    _reconnectingIndicatorTimer?.cancel();
-    _reconnectingIndicatorTimer = null;
     WidgetsBinding.instance.removeObserver(this);
-    _deepLinkNotifier?.removeListener(_onDeepLink);
+    widget.deepLinkNotifier?.removeListener(_onDeepLink);
     _messageSub?.cancel();
     _activeSessionsSub?.cancel();
-    _antigravitySub?.cancel();
     _unseenCubit.close();
     super.dispose();
-  }
-
-  void _syncReconnectingIndicator(
-    BridgeConnectionState state, {
-    bool notify = true,
-  }) {
-    if (state == BridgeConnectionState.reconnecting) {
-      if (_showReconnectingIndicator || _reconnectingIndicatorTimer != null) {
-        return;
-      }
-      _reconnectingIndicatorTimer = Timer(kReconnectIndicatorDelay, () {
-        _reconnectingIndicatorTimer = null;
-        if (!mounted) return;
-        if (context.read<ConnectionCubit>().state ==
-            BridgeConnectionState.reconnecting) {
-          setState(() => _showReconnectingIndicator = true);
-        }
-      });
-      return;
-    }
-    _reconnectingIndicatorTimer?.cancel();
-    _reconnectingIndicatorTimer = null;
-    if (_showReconnectingIndicator) {
-      if (notify) {
-        setState(() => _showReconnectingIndicator = false);
-      } else {
-        _showReconnectingIndicator = false;
-      }
-    }
   }
 
   void _onTitleTap() {
@@ -1173,19 +765,17 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (tunnelService != null) {
       unawaited(tunnelService.closeAll());
     }
+    WorkspaceShellScreen.maybeOf(context)?.resetWorkspace();
     context.read<SessionListCubit>().resetFilters();
   }
 
-  /// Opens settings. While the badge shows a pending app update, it jumps
-  /// straight to the update card so the badge's meaning is obvious.
   Future<void> _openSettings() async {
-    final hasAppUpdate = AppUpdateService.instance.cachedUpdate != null;
     final shell = WorkspaceShellScreen.maybeOf(context);
     if (shell != null) {
-      shell.openSettingsCenter(focusAppUpdate: hasAppUpdate);
+      shell.openSettingsCenter();
       return;
     }
-    await context.router.push(SettingsRoute(focusAppUpdate: hasAppUpdate));
+    await context.router.push(SettingsRoute());
   }
 
   void _openSupportSettings() {
@@ -1215,6 +805,15 @@ class _SessionListScreenState extends State<SessionListScreen>
     context.pushRoute(SettingsRoute(focusUsage: true));
   }
 
+  Future<void> _openGallery() async {
+    final shell = WorkspaceShellScreen.maybeOf(context);
+    if (shell != null) {
+      shell.openGlobalGalleryCenter();
+      return;
+    }
+    await context.router.push(GalleryRoute());
+  }
+
   void _refresh() {
     context.read<SessionListCubit>().refresh();
     final bridge = context.read<BridgeService>();
@@ -1227,107 +826,12 @@ class _SessionListScreenState extends State<SessionListScreen>
     }
   }
 
-  void _handleWorkspaceReload({
-    required bool showConnectedUI,
-    required MachineManagerCubit? machineManagerCubit,
-  }) {
-    final bridge = context.read<BridgeService>();
-    if (showConnectedUI) {
-      _refresh();
-      final liveSessionId = _attachedShell?.liveSessionId;
-      if (liveSessionId != null && bridge.isConnected) {
-        bridge.requestSessionHistory(liveSessionId);
-      }
-      return;
-    }
-    machineManagerCubit?.refreshAll();
-    if (bridge.lastUrl != null && !bridge.isConnected) {
-      bridge.ensureConnected();
-    }
-  }
-
-  void _selectVisibleSessionByIndex(
-    int index, {
-    required List<SessionInfo> sessions,
-    required List<RecentSession> recentSessionsList,
-    required SessionListState slState,
-  }) {
-    if (index < 0) return;
-    final pinnedIdentities = pinIdentitiesOf(slState.pinnedSessionKeys);
-    bool isRunningPinned(SessionInfo session) {
-      final identity = runningSessionPinIdentity(session);
-      return identity != null && pinnedIdentities.contains(identity);
-    }
-
-    // Must match the running sessions order HomeContent shows.
-    final orderedRunning =
-        context.read<SettingsCubit>().state.prioritizePinnedRunningSessions
-        ? prioritizePinned(
-            sessions,
-            isPinned: isRunningPinned,
-            isProjectPinned: (session) =>
-                slState.pinnedProjectPaths.contains(session.workspaceGroupKey),
-          )
-        : sessions;
-    if (index < orderedRunning.length) {
-      final session = orderedRunning[index];
-      _navigateToChat(
-        session.id,
-        projectPath: session.projectPath,
-        workspace: session.workspace,
-        gitBranch: session.worktreePath != null
-            ? session.worktreeBranch
-            : session.gitBranch,
-        worktreePath: session.worktreePath,
-        provider: Provider.fromValue(session.provider),
-        permissionMode: session.permissionMode,
-        sandboxMode: session.codexSandboxMode,
-        approvalPolicy: session.codexApprovalPolicy,
-        approvalsReviewer: session.codexApprovalsReviewer,
-      );
-      return;
-    }
-
-    final runningIds = sessions
-        .expand(
-          (s) => [s.id, if (s.claudeSessionId != null) s.claudeSessionId!],
-        )
-        .toSet();
-    final dedupedRecent = recentSessionsList.where((rs) {
-      if (runningIds.contains(rs.sessionId)) return false;
-      for (final s in sessions) {
-        if (s.provider == rs.provider &&
-            s.projectPath == rs.projectPath &&
-            s.createdAt == rs.created) {
-          return false;
-        }
-      }
-      return true;
-    });
-    final orderedRecent = prioritizePinned(
-      dedupedRecent,
-      isPinned: (session) =>
-          pinnedIdentities.contains(recentSessionPinIdentity(session)),
-      isProjectPinned: (session) =>
-          slState.pinnedProjectPaths.contains(session.workspaceGroupKey),
-    );
-    final recentIndex = index - orderedRunning.length;
-    if (recentIndex >= 0 && recentIndex < orderedRecent.length) {
-      _resumeSession(orderedRecent[recentIndex]);
-    }
-  }
-
   void _showNewSessionDialog() async {
     final defaults = await _loadInitialNewSessionDefaults();
-    final providerDefaults = await _loadProviderSessionDefaults();
     if (!mounted) return;
-    final result = await _openNewSessionSheet(
-      initialParams: defaults,
-      providerDefaults: providerDefaults,
-    );
-
+    final result = await _openNewSessionSheet(initialParams: defaults);
     if (result == null || !mounted) return;
-    if (!result.isNewProject) await _sessionStartDefaultsStore.save(result);
+    await _sessionStartDefaultsStore.save(result);
     _trackPendingClaudeDefaultsCorrection(result);
     await _saveProjectCodexProfileFromParams(result);
     if (!mounted) return;
@@ -1336,10 +840,7 @@ class _SessionListScreenState extends State<SessionListScreen>
 
   Future<NewSessionParams?> _openNewSessionSheet({
     NewSessionParams? initialParams,
-    Map<Provider, NewSessionParams> providerDefaults = const {},
     bool lockProvider = false,
-    bool lockProject = false,
-    bool multiProjectOnly = false,
   }) async {
     final sessions =
         widget.debugRecentSessions ??
@@ -1353,82 +854,25 @@ class _SessionListScreenState extends State<SessionListScreen>
       projectHistory: history,
       bridge: bridge,
       initialParams: initialParams,
-      providerDefaults: providerDefaults,
       lockProvider: lockProvider,
-      lockProject: lockProject,
-      multiProjectOnly: multiProjectOnly,
-      visibleTabs: visibleNewSessionTabs(
-        settings.newSessionTabs,
-        supportsAntigravity:
-            bridge.supportsAntigravity && settings.showAntigravityTab,
-      ),
+      visibleTabs: settings.newSessionTabs,
       showExtendedCodexEfforts: settings.showExtendedCodexEfforts,
       showHiddenDirectories: settings.showHiddenDirectories,
-      modelPickerStyle: settings.modelPickerStyle,
-      enabledClaudeModels: settings.enabledClaudeModels,
-      enabledCodexModels: settings.enabledCodexModels,
-      enabledAntigravityModels: settings.enabledAntigravityModels,
     );
   }
 
-  /// Issues / PRs entry of a project: the screen always works for a session,
-  /// so this starts one in the project of [session] with no message. The
-  /// user picks the agent and its options as for any new session, and the
-  /// new chat then opens the Issues / PRs screen by itself.
-  Future<void> _openProjectGitHub(RecentSession session) async {
-    // The Bridge reads the repository from the project's first root.
-    final projectPath = session.workspaceRootPaths.first;
-    if (!mounted) return;
-    final defaults = await _loadInitialNewSessionDefaults();
-    final providerDefaults = await _loadProviderSessionDefaults();
-    final projectId = session.workspaceKind == 'project'
-        ? session.workspace?.projectId
-        : null;
-    final savedProfile = await _loadProjectCodexProfile(
-      projectPath,
-      projectId: projectId,
-    );
-    if (!mounted) return;
-    final codexProfiles = context.read<BridgeService>().codexProfiles;
-    final target = (defaults ?? NewSessionParams(projectPath: projectPath))
-        .forProject(
-          projectPath: projectPath,
-          projectId: projectId,
-          workspaceKind: projectId == null ? null : 'project',
-        )
-        .copyWith(
-          codexProfile:
-              savedProfile != null &&
-                  savedProfile.isNotEmpty &&
-                  (codexProfiles.isEmpty ||
-                      codexProfiles.contains(savedProfile))
-              ? savedProfile
-              : null,
-        );
-    final result = await _openNewSessionSheet(
-      initialParams: target,
-      providerDefaults: providerDefaults,
-      // The Issues / PRs screen that follows shows this repository.
-      lockProject: true,
-    );
-    if (result == null || !mounted) return;
-    await _sessionStartDefaultsStore.save(result);
-    _trackPendingClaudeDefaultsCorrection(result);
-    await _saveProjectCodexProfileFromParams(result);
-    if (!mounted) return;
-    _startNewSession(result, openGitHub: true);
-  }
-
-  void _startNewSession(
-    NewSessionParams result, {
-    String? initialPrompt,
-    bool openGitHub = false,
-  }) {
-    initialPrompt ??= result.initialPrompt;
+  void _startNewSession(NewSessionParams result) {
     final bridge = context.read<BridgeService>();
     final settings = context.read<SettingsCubit>().state;
     final workspace = _workspaceForNewSession(result);
     final isOffline = !bridge.isConnected;
+    final useCodexProfile =
+        result.provider == Provider.codex &&
+        (result.codexProfile?.isNotEmpty ?? false);
+    final useCodexCustomPermissions =
+        result.provider == Provider.codex &&
+        (useCodexProfile ||
+            result.codexPermissionsMode == CodexPermissionsMode.custom);
     final pendingId = 'pending_${DateTime.now().millisecondsSinceEpoch}';
     _clearFailedResumeCorrelation();
     _pendingResumeProjectPath = result.projectPath;
@@ -1437,42 +881,96 @@ class _SessionListScreenState extends State<SessionListScreen>
     _pendingResumeSessionId = null;
     _pendingResumeRequestId = null;
     bridge.send(
-      sessionStartMessage(
-        result,
-        initialPrompt: initialPrompt,
+      ClientMessage.start(
+        result.projectPath,
+        projectId: result.projectId,
         projectName: workspace?.projectName,
+        workspaceKind: result.workspaceKind,
+        permissionMode: result.provider == Provider.codex && useCodexProfile
+            ? null
+            : result.permissionMode.value,
+        executionMode: result.provider == Provider.codex && useCodexProfile
+            ? null
+            : result.executionMode.value,
+        approvalPolicy: result.provider == Provider.codex
+            ? (useCodexCustomPermissions
+                  ? null
+                  : result.codexApprovalPolicy.value)
+            : null,
+        approvalsReviewer: result.provider == Provider.codex
+            ? (useCodexCustomPermissions ? null : result.codexApprovalsReviewer)
+            : null,
+        codexPermissionsMode: result.provider == Provider.codex
+            ? (useCodexCustomPermissions
+                  ? CodexPermissionsMode.custom.value
+                  : result.codexPermissionsMode.value)
+            : null,
+        planMode: result.provider == Provider.codex && useCodexProfile
+            ? null
+            : result.planMode,
+        effort: result.provider == Provider.claude
+            ? result.claudeEffort?.value
+            : null,
+        maxTurns: result.provider == Provider.claude
+            ? result.claudeMaxTurns
+            : null,
+        maxBudgetUsd: result.provider == Provider.claude
+            ? result.claudeMaxBudgetUsd
+            : null,
+        fallbackModel: result.provider == Provider.claude
+            ? result.claudeFallbackModel
+            : null,
+        // --fork-session applies to resume/continue only.
+        forkSession: null,
+        persistSession: result.provider == Provider.claude
+            ? result.claudePersistSession
+            : null,
+        useWorktree: result.useWorktree ? true : null,
+        worktreeBranch: result.worktreeBranch,
+        existingWorktreePath: result.existingWorktreePath,
+        provider: result.provider.value,
+        profile: result.provider == Provider.codex ? result.codexProfile : null,
+        model: result.provider == Provider.claude
+            ? result.claudeModel
+            : (useCodexProfile ? null : result.model),
+        sandboxMode:
+            result.provider == Provider.codex && useCodexCustomPermissions
+            ? null
+            : result.sandboxMode?.value,
+        modelReasoningEffort:
+            result.provider == Provider.codex && useCodexProfile
+            ? null
+            : result.modelReasoningEffort?.value,
+        serviceTier: result.provider == Provider.codex
+            ? result.codexSpeed.value
+            : null,
+        networkAccessEnabled:
+            result.provider == Provider.codex && useCodexCustomPermissions
+            ? null
+            : result.networkAccessEnabled,
+        webSearchMode: result.provider == Provider.codex && useCodexProfile
+            ? null
+            : result.webSearchMode?.value,
+        additionalWritableRoots:
+            result.provider == Provider.claude ||
+                result.projectId != null ||
+                !useCodexCustomPermissions
+            ? result.additionalWritableRoots
+            : null,
         autoRename: autoRenameForProvider(settings, result.provider),
-        antigravityPermissionModes: antigravityStartPermissionModes(bridge),
         requestId: pendingId,
       ),
     );
-    final antigravityCatalog = bridge.antigravityCatalog;
-    if (!isOffline &&
-        result.provider == Provider.antigravity &&
-        antigravityCatalog != null) {
-      bridge.rememberAntigravityStartSettings(
-        pendingId,
-        antigravityCatalog.forNewSession(
-          model: result.antigravityModel,
-          thoughtLevel: result.antigravityThoughtLevel,
-          permissionMode: antigravityStartPermissionMode(
-            result.permissionMode,
-            available: antigravityStartPermissionModes(bridge),
-          ),
+    if (isOffline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).sessionQueuedForReconnect),
         ),
       );
-    }
-    if (isOffline) {
-      AppToast.of(context)
-          .show(AppLocalizations.of(context).sessionQueuedForReconnect);
       return;
     }
     if (_hasPendingStart(bridge, result)) {
       return;
-    }
-    if (openGitHub) {
-      // Consumed by the chat once it is ready; see `EmptyChatGitHubButton`.
-      context.read<DraftService>().githubSelection.requestOpen(pendingId);
     }
     // Navigate immediately to chat with pending state
     _pendingNavigation = true;
@@ -1485,9 +983,7 @@ class _SessionListScreenState extends State<SessionListScreen>
       isPending: true,
       provider: result.provider,
       permissionMode: result.permissionMode.value,
-      sandboxMode: result.provider == Provider.antigravity
-          ? null
-          : result.sandboxMode?.value,
+      sandboxMode: result.sandboxMode?.value,
       approvalPolicy: result.provider == Provider.codex
           ? result.codexApprovalPolicy.value
           : null,
@@ -1526,28 +1022,17 @@ class _SessionListScreenState extends State<SessionListScreen>
     SystemMessage msg,
   ) async {
     final pending = _pendingClaudeDefaultsCorrection;
-    if (pending == null) return;
-    final decision = claudeDefaultsCorrectionFor(pending, msg);
-    if (!decision.matched) return;
     _pendingClaudeDefaultsCorrection = null;
-    final corrected = decision.corrected;
-    if (corrected == null) return;
-    await _sessionStartDefaultsStore.save(corrected);
-  }
+    if (pending == null || pending.provider != Provider.claude) return;
+    if (pending.permissionMode != PermissionMode.auto) return;
 
-  /// Saved defaults of each provider, so the tab the sheet does not open on
-  /// still shows that provider's own choices (model, approval mode, ...).
-  Future<Map<Provider, NewSessionParams>> _loadProviderSessionDefaults() async {
-    final claude = await _sessionStartDefaultsStore.loadFor(Provider.claude);
-    final codex = await _sessionStartDefaultsStore.loadFor(Provider.codex);
-    final antigravity = await _sessionStartDefaultsStore.loadFor(
-      Provider.antigravity,
+    final actualMode =
+        permissionModeFromRaw(msg.permissionMode) ?? PermissionMode.defaultMode;
+    if (actualMode == pending.permissionMode) return;
+
+    await _sessionStartDefaultsStore.save(
+      pending.copyWith(claudePermissionMode: actualMode),
     );
-    return {
-      Provider.claude: ?claude,
-      Provider.codex: ?codex,
-      Provider.antigravity: ?antigravity,
-    };
   }
 
   Future<NewSessionParams?> _loadInitialNewSessionDefaults() async {
@@ -1614,12 +1099,30 @@ class _SessionListScreenState extends State<SessionListScreen>
     String sessionId,
     Map<String, dynamic> settings,
   ) async {
-    await const ClaudeSessionSettingsStore().save(sessionId, settings);
+    final prefs = await SharedPreferences.getInstance();
+    // Merge with existing settings to preserve fields not being updated.
+    final existing = await loadClaudeSessionSettings(sessionId);
+    final merged = <String, dynamic>{...?existing, ...settings};
+    await prefs.setString(
+      '$_prefKeyClaudeSessionSettingsPrefix$sessionId',
+      jsonEncode(merged),
+    );
   }
 
   static Future<Map<String, dynamic>?> loadClaudeSessionSettings(
     String sessionId,
-  ) => const ClaudeSessionSettingsStore().load(sessionId);
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(
+      '$_prefKeyClaudeSessionSettingsPrefix$sessionId',
+    );
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Build a settings map from NewSessionParams (Claude fields only).
   static Map<String, dynamic> _claudeSettingsFromParams(
@@ -1633,10 +1136,6 @@ class _SessionListScreenState extends State<SessionListScreen>
       if (params.claudeModel != null) 'claudeModel': params.claudeModel,
       if (params.claudeEffort != null)
         'claudeEffort': params.claudeEffort!.value,
-      if (params.claudeFastMode != null)
-        'claudeFastMode': params.claudeFastMode,
-      if (params.claudeUltracode != null)
-        'claudeUltracode': params.claudeUltracode,
       if (params.claudeFallbackModel != null)
         'claudeFallbackModel': params.claudeFallbackModel,
       if (params.claudeForkSession != null)
@@ -1649,29 +1148,13 @@ class _SessionListScreenState extends State<SessionListScreen>
   Future<NewSessionParams> _newSessionFromRecentSession(
     RecentSession session,
   ) async {
-    final provider = providerFromRaw(session.provider);
+    final provider = session.provider == Provider.codex.value
+        ? Provider.codex
+        : Provider.claude;
     final codexModels = context.read<BridgeService>().codexModels;
     final existingWorktreePath = session.resumeCwd;
     final hasExistingWorktree =
         existingWorktreePath != null && existingWorktreePath.isNotEmpty;
-    if (provider == Provider.antigravity) {
-      // Antigravity rows carry no start settings; only the place is reused.
-      return NewSessionParams(
-        projectPath: session.projectPath,
-        projectId: session.workspace?.projectId,
-        workspaceKind: session.workspaceKind == 'unassigned'
-            ? null
-            : session.workspaceKind,
-        provider: provider,
-        // The sheet checks it against the account's modes once it knows them.
-        permissionMode:
-            permissionModeFromRaw(session.rawPermissionMode) ??
-            PermissionMode.defaultMode,
-        useWorktree: hasExistingWorktree,
-        worktreeBranch: session.gitBranch.isNotEmpty ? session.gitBranch : null,
-        existingWorktreePath: hasExistingWorktree ? existingWorktreePath : null,
-      );
-    }
 
     // Load per-session Claude settings (saved from previous runs).
     final sessionSettings = provider == Provider.claude
@@ -1743,8 +1226,6 @@ class _SessionListScreenState extends State<SessionListScreen>
       claudeEffort: claudeEffortFromRaw(
         sessionSettings?['claudeEffort'] as String?,
       ),
-      claudeFastMode: sessionSettings?['claudeFastMode'] as bool?,
-      claudeUltracode: sessionSettings?['claudeUltracode'] as bool?,
       claudeFallbackModel: sessionSettings?['claudeFallbackModel'] as String?,
       claudeForkSession: sessionSettings?['claudeForkSession'] as bool?,
       claudePersistSession: sessionSettings?['claudePersistSession'] as bool?,
@@ -1776,49 +1257,22 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (action == null || !mounted) return;
 
     if (action == 'rename') {
-      await _renameRunningSession(session);
+      final newName = await showRenameSessionDialog(
+        context,
+        currentName: session.name,
+      );
+      if (newName == null || !mounted) return;
+      context.read<BridgeService>().renameSession(
+        sessionId: session.id,
+        name: newName.isEmpty ? null : newName,
+      );
+      // Running session list will auto-update via broadcastSessionList
       return;
     }
 
     if (action == 'stop') {
-      _stopSessionImmediately(session.id);
+      context.read<BridgeService>().stopSession(session.id);
     }
-  }
-
-  Future<void> _renameRunningSession(SessionInfo session) async {
-    final newName = await showRenameSessionDialog(
-      context,
-      currentName: session.name,
-    );
-    if (newName == null || !mounted) return;
-    context.read<BridgeService>().renameSession(
-      sessionId: session.id,
-      name: newName.isEmpty ? null : newName,
-    );
-    // Running session list will auto-update via broadcastSessionList
-  }
-
-  Future<void> _renameRecentSession(RecentSession session) async {
-    final newName = await showRenameSessionDialog(
-      context,
-      currentName: session.name,
-    );
-    if (newName == null || !mounted) return;
-    final effectiveName = newName.isEmpty ? null : newName;
-    // Optimistically update the local state for instant UI feedback
-    context.read<SessionListCubit>().updateSessionName(
-      session.sessionId,
-      effectiveName,
-    );
-    context.read<BridgeService>().renameSession(
-      sessionId: session.sessionId,
-      name: effectiveName,
-      provider: session.provider,
-      providerSessionId: session.sessionId,
-      projectPath: session.projectPath,
-    );
-    // Also refresh from server to confirm persistence
-    context.read<BridgeService>().requestRecentSessions();
   }
 
   void _showRecentSessionActions(
@@ -1852,12 +1306,6 @@ class _SessionListScreenState extends State<SessionListScreen>
           label: l.editSettingsThenStart,
         ),
         AdaptiveActionMenuItem(
-          key: const ValueKey('recent_session_github_action'),
-          value: 'github',
-          icon: Icons.fact_check_outlined,
-          label: l.githubIssuesAndPrs,
-        ),
-        AdaptiveActionMenuItem(
           value: 'archive',
           icon: Icons.archive_outlined,
           label: l.archive,
@@ -1868,12 +1316,26 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (action == null || !mounted) return;
 
     if (action == 'rename') {
-      await _renameRecentSession(session);
-      return;
-    }
-
-    if (action == 'github') {
-      await _openProjectGitHub(session);
+      final newName = await showRenameSessionDialog(
+        context,
+        currentName: session.name,
+      );
+      if (newName == null || !mounted) return;
+      final effectiveName = newName.isEmpty ? null : newName;
+      // Optimistically update the local state for instant UI feedback
+      context.read<SessionListCubit>().updateSessionName(
+        session.sessionId,
+        effectiveName,
+      );
+      context.read<BridgeService>().renameSession(
+        sessionId: session.sessionId,
+        name: effectiveName,
+        provider: session.provider,
+        providerSessionId: session.sessionId,
+        projectPath: session.projectPath,
+      );
+      // Also refresh from server to confirm persistence
+      context.read<BridgeService>().requestRecentSessions();
       return;
     }
 
@@ -1889,7 +1351,8 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (action == 'copy_resume_command') {
       await Clipboard.setData(ClipboardData(text: buildResumeCommand(session)));
       if (!mounted) return;
-      AppToast.of(context).show(l.resumeCommandCopied);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.resumeCommandCopied)));
       return;
     }
 
@@ -1929,7 +1392,9 @@ class _SessionListScreenState extends State<SessionListScreen>
     setState(() {});
     final bridge = context.read<BridgeService>();
     bridge.requestRecentSessions(projectPath: bridge.currentProjectFilter);
-    AppToast.of(context).show(AppLocalizations.of(context).responseTimedOut);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).responseTimedOut)),
+    );
   }
 
   void _navigateToChat(
@@ -1972,22 +1437,32 @@ class _SessionListScreenState extends State<SessionListScreen>
       return;
     }
 
-    final navigation = context.router.push(
-      chatRouteForProvider(
-        provider,
+    final navigation = context.router.push(switch (provider) {
+      Provider.codex => CodexSessionRoute(
         sessionId: sessionId,
         projectPath: projectPath,
         workspace: workspace,
         gitBranch: gitBranch,
         worktreePath: worktreePath,
         isPending: isPending,
-        permissionMode: permissionMode,
-        sandboxMode: sandboxMode,
-        approvalPolicy: approvalPolicy,
-        approvalsReviewer: approvalsReviewer,
+        initialSandboxMode: sandboxMode,
+        initialPermissionMode: permissionMode,
+        initialApprovalPolicy: approvalPolicy,
+        initialApprovalsReviewer: approvalsReviewer,
         pendingSessionCreated: pendingNotifier,
       ),
-    );
+      _ => ClaudeSessionRoute(
+        sessionId: sessionId,
+        projectPath: projectPath,
+        workspace: workspace,
+        gitBranch: gitBranch,
+        worktreePath: worktreePath,
+        isPending: isPending,
+        initialPermissionMode: permissionMode,
+        initialSandboxMode: sandboxMode,
+        pendingSessionCreated: pendingNotifier,
+      ),
+    });
     navigation.then((_) {
       if (!mounted) return;
       final isConnected =
@@ -2015,13 +1490,19 @@ class _SessionListScreenState extends State<SessionListScreen>
       if (_pendingResumeRequestId == resumeRequestId) {
         _clearPendingResumeState();
       }
-      AppToast.of(context)
-          .show(AppLocalizations.of(context).resumeAlreadyQueued);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).resumeAlreadyQueued),
+        ),
+      );
       return;
     }
     if (!bridge.isConnected) {
-      AppToast.of(context)
-          .show(AppLocalizations.of(context).resumeQueuedForReconnect);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).resumeQueuedForReconnect),
+        ),
+      );
     }
   }
 
@@ -2032,8 +1513,11 @@ class _SessionListScreenState extends State<SessionListScreen>
   ) {
     final bridge = context.read<BridgeService>();
     if (_isResumePending(bridge, session)) {
-      AppToast.of(context)
-          .show(AppLocalizations.of(context).resumeAlreadyQueued);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).resumeAlreadyQueued),
+        ),
+      );
       return;
     }
     final resumeProjectPath = session.resumeCwd ?? session.projectPath;
@@ -2045,24 +1529,6 @@ class _SessionListScreenState extends State<SessionListScreen>
       workspace: workspace,
     );
 
-    if (edited.provider == Provider.antigravity) {
-      // Only the permission mode applies; the Bridge restores the rest.
-      bridge.resumeSession(
-        session.sessionId,
-        resumeProjectPath,
-        permissionMode: edited.permissionMode.value,
-        provider: Provider.antigravity.value,
-        projectId: edited.projectId,
-        projectName: workspace?.projectName,
-        workspaceKind: edited.workspaceKind,
-        resumeRequestId: resumeRequestId,
-      );
-      if (!bridge.isConnected) {
-        AppToast.of(context)
-            .show(AppLocalizations.of(context).resumeQueuedForReconnect);
-      }
-      return;
-    }
     final isCodex = edited.provider == Provider.codex;
     final useCodexProfile =
         isCodex && (edited.codexProfile?.isNotEmpty ?? false);
@@ -2094,8 +1560,6 @@ class _SessionListScreenState extends State<SessionListScreen>
           : null,
       planMode: isCodex && useCodexProfile ? null : edited.planMode,
       effort: !isCodex ? edited.claudeEffort?.value : null,
-      claudeFastMode: !isCodex ? edited.claudeFastMode : null,
-      claudeUltracode: !isCodex ? edited.claudeUltracode : null,
       maxTurns: !isCodex ? edited.claudeMaxTurns : null,
       maxBudgetUsd: !isCodex ? edited.claudeMaxBudgetUsd : null,
       fallbackModel: !isCodex ? edited.claudeFallbackModel : null,
@@ -2134,8 +1598,11 @@ class _SessionListScreenState extends State<SessionListScreen>
       resumeRequestId: resumeRequestId,
     );
     if (!bridge.isConnected) {
-      AppToast.of(context)
-          .show(AppLocalizations.of(context).resumeQueuedForReconnect);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context).resumeQueuedForReconnect),
+        ),
+      );
     }
 
     // Persist per-session Claude settings for future resumes.
@@ -2194,13 +1661,6 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (_failedResumeSessionId == null || _failedResumeRequestId == null) {
       return false;
     }
-    // Bridge 1.106.0 and older send path_not_allowed for a rejected resume
-    // without sessionId/requestId, right after session_resume_failed.
-    if (message.errorCode == 'path_not_allowed' &&
-        message.sessionId == null &&
-        message.requestId == null) {
-      return true;
-    }
     if (message.sessionId != _failedResumeSessionId) return false;
     return message.requestId == _failedResumeRequestId;
   }
@@ -2226,68 +1686,8 @@ class _SessionListScreenState extends State<SessionListScreen>
     });
   }
 
-  void _stopSessionImmediately(String sessionId) {
+  void _stopSession(String sessionId) {
     context.read<BridgeService>().stopSession(sessionId);
-  }
-
-  Future<void> _stopSession(String sessionId) async {
-    final sessions = context.read<ActiveSessionsCubit>().state;
-    SessionInfo? target;
-    for (final session in sessions) {
-      if (session.id == sessionId) {
-        target = session;
-        break;
-      }
-    }
-    if (target != null && sessionNeedsStopConfirmation(target)) {
-      final confirmed = await _confirmStopSession(target);
-      if (!confirmed || !mounted) return;
-    }
-    _stopSessionImmediately(sessionId);
-  }
-
-  Future<bool> _confirmStopSession(SessionInfo session) async {
-    final l = AppLocalizations.of(context);
-    final colorScheme = Theme.of(context).colorScheme;
-    final visualStatus = sessionVisualStatusFor(
-      rawStatus: session.status,
-      permissionMode: session.effectivePermissionMode,
-      planMode: session.resolvedPlanMode,
-      pendingPermission: session.pendingPermission,
-    );
-    final isActive = visualStatus.primary != SessionPrimaryStatus.ready;
-    final hasBackgroundTasks =
-        session.backgroundTaskCount > 0 || session.backgroundAgentCount > 0;
-    final message = switch ((isActive, hasBackgroundTasks)) {
-      (true, true) => l.stopSessionConfirmActiveAndBackground,
-      (true, false) => l.stopSessionConfirmActive,
-      (false, true) => l.stopSessionConfirmBackground,
-      (false, false) => l.stopSessionConfirmActive,
-    };
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l.stopSession),
-        content: Text(message),
-        actions: [
-          TextButton(
-            key: const ValueKey('cancel_stop_session_button'),
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(l.cancel),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm_stop_session_button'),
-            style: FilledButton.styleFrom(
-              backgroundColor: colorScheme.error,
-              foregroundColor: colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(l.stop),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
   }
 
   String? _connectedBridgeLabel({
@@ -2298,6 +1698,7 @@ class _SessionListScreenState extends State<SessionListScreen>
     if (!settingsState.showBridgeNameInSessionList) return null;
 
     final machines = machineState?.machines ?? const <MachineWithStatus>[];
+    if (machines.length < 2) return null;
 
     final activeMachineId = settingsState.activeMachineId;
     if (activeMachineId != null) {
@@ -2311,48 +1712,7 @@ class _SessionListScreenState extends State<SessionListScreen>
     final url = context.read<BridgeService>().lastUrl;
     final machine = _machineForBridgeUrl(machines, url);
     if (machine != null) return machine.displayName;
-    return _bridgeLabelFromUrl(url);
-  }
-
-  /// Status line under the Bridge name: how the app reaches the Bridge, or
-  /// that it is reconnecting.
-  String _connectionStatusLabel(
-    AppLocalizations l,
-    BridgeConnectionState connectionState,
-    MachineManagerState? machineState,
-  ) {
-    if (connectionState == BridgeConnectionState.reconnecting) {
-      return l.bridgeStatusReconnecting;
-    }
-    final url = context.read<BridgeService>().lastUrl;
-    final machine = _machineForBridgeUrl(
-      machineState?.machines ?? const <MachineWithStatus>[],
-      url,
-    );
-    return switch (bridgeLinkKindOf(
-      url,
-      sshEnabled: machine?.sshEnabled ?? false,
-    )) {
-      BridgeLinkKind.local => l.bridgeStatusLocal,
-      BridgeLinkKind.lan => l.bridgeStatusLan,
-      BridgeLinkKind.tailscale => l.bridgeStatusTailscale,
-      BridgeLinkKind.ssh => l.bridgeStatusSsh,
-      BridgeLinkKind.other => l.bridgeStatusConnected,
-    };
-  }
-
-  /// Whether the list header has room for the connection status. The iPhone
-  /// Duo strip header and the macOS pane header have no title line, so there
-  /// the reconnect banner stays.
-  bool _headerShowsStatus(BuildContext context) {
-    if (DuoStripScope.hasStrip(context)) return false;
-    if (!widget.embedded) return true;
-    return !resolveWorkspacePaneChrome(
-      platform: Theme.of(context).platform,
-      isAdaptiveWorkspace: true,
-      isLeftPaneVisible: true,
-      slot: WorkspacePaneSlot.left,
-    ).useMacOSAdaptiveChrome;
+    return bridgeEndpointLabel(url);
   }
 
   Machine? _machineForBridgeUrl(List<MachineWithStatus> machines, String? url) {
@@ -2369,23 +1729,6 @@ class _SessionListScreenState extends State<SessionListScreen>
     return null;
   }
 
-  String? _bridgeLabelFromUrl(String? url) {
-    final uri = _bridgeUri(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    final port = uri.hasPort ? uri.port : 8765;
-    return formatHostPort(uri.host, port);
-  }
-
-  /// Clear a stale health-check error on the machine card once the Bridge
-  /// WebSocket (re)connects successfully.
-  void _markConnectedMachineOnline() {
-    final cubit = context.read<MachineManagerCubit?>();
-    if (cubit == null) return;
-    final uri = _bridgeUri(context.read<BridgeService>().lastUrl);
-    if (uri == null || uri.host.isEmpty) return;
-    cubit.markConnected(uri.host, uri.hasPort ? uri.port : 8765);
-  }
-
   Uri? _bridgeUri(String? url) {
     if (url == null || url.isEmpty) return null;
     return Uri.tryParse(
@@ -2395,8 +1738,7 @@ class _SessionListScreenState extends State<SessionListScreen>
 
   @override
   Widget build(BuildContext context) {
-    // Read state from cubits. The dependencies are kept registered even when
-    // the cached body is served below, so the list rebuilds once it is shown.
+    // Read state from cubits
     final slState = context.watch<SessionListCubit>().state;
     final connectionState = widget.debugRecentSessions != null
         ? BridgeConnectionState.connected
@@ -2409,22 +1751,11 @@ class _SessionListScreenState extends State<SessionListScreen>
         .watch<WorkspaceProjectsCubit>()
         .state
         .projects;
+    final discoveredServers = context.watch<ServerDiscoveryCubit>().state;
 
-    final bridge = context.read<BridgeService>();
-    final isBackgroundPaused =
-        connectionState == BridgeConnectionState.disconnected &&
-        bridge.isBackgroundConnectionPaused;
     final isConnected = connectionState == BridgeConnectionState.connected;
     final showConnectedUI =
-        isConnected ||
-        connectionState == BridgeConnectionState.reconnecting ||
-        isBackgroundPaused;
-    final displayConnectionState =
-        isBackgroundPaused ||
-            (connectionState == BridgeConnectionState.reconnecting &&
-                !_showReconnectingIndicator)
-        ? BridgeConnectionState.connected
-        : connectionState;
+        isConnected || connectionState == BridgeConnectionState.reconnecting;
 
     final l = AppLocalizations.of(context);
 
@@ -2437,64 +1768,50 @@ class _SessionListScreenState extends State<SessionListScreen>
       machineState: machineState,
     );
 
-    final canDisconnect =
-        showConnectedUI ||
-        _isAutoConnecting ||
-        connectionState == BridgeConnectionState.connecting;
-    final shell = WorkspaceShellScreen.maybeOf(context);
-    _attachedShell = shell;
-    if (shell != null) {
-      shell.newSessionHandler = showConnectedUI ? _showNewSessionDialog : null;
-      shell.openSearchHandler = showConnectedUI
-          ? () => _homeContentKey.currentState?.openSearch()
-          : null;
-      shell.refreshHandler = () => _handleWorkspaceReload(
-        showConnectedUI: showConnectedUI,
-        machineManagerCubit: machineManagerCubit,
-      );
-      shell.disconnectHandler = canDisconnect ? _disconnect : null;
-      shell.selectSessionByIndexHandler = showConnectedUI
-          ? (index) => _selectVisibleSessionByIndex(
-              index,
-              sessions: sessions,
-              recentSessionsList: recentSessionsList,
-              slState: slState,
-            )
-          : null;
-    }
-
     return BlocProvider<UnseenSessionsCubit>.value(
       value: _unseenCubit,
       child: BlocBuilder<UnseenSessionsCubit, Set<String>>(
-        builder: (context, unseenSessionIds) {
-          shell?.updateUnseenSessionIds(unseenSessionIds);
-          return BlocListener<ConnectionCubit, BridgeConnectionState>(
-            listener: (context, nextState) {
-              _syncReconnectingIndicator(nextState);
-              // Clear auto-connecting spinner once we get any connection state update
-              if (_isAutoConnecting) {
-                setState(() => _isAutoConnecting = false);
-              }
-              if (nextState == BridgeConnectionState.connected) {
-                _refresh();
-                _markConnectedMachineOnline();
-              }
-            },
-            child: _buildVisibleBody(
-              () => Focus(
-                autofocus: true,
-                child: DismissKeyboardOnUserScroll(
+        builder: (context, unseenSessionIds) =>
+            BlocListener<ConnectionCubit, BridgeConnectionState>(
+              listener: (context, nextState) {
+                // Clear auto-connecting spinner once we get any connection state update
+                if (_isAutoConnecting) {
+                  setState(() => _isAutoConnecting = false);
+                }
+                if (nextState == BridgeConnectionState.connected) {
+                  _refresh();
+                }
+              },
+              child: CallbackShortcuts(
+                bindings: <ShortcutActivator, VoidCallback>{
+                  // Cmd+N: New Session
+                  const SingleActivator(
+                    LogicalKeyboardKey.keyN,
+                    meta: true,
+                  ): () {
+                    if (showConnectedUI) _showNewSessionDialog();
+                  },
+                  // Cmd+K: Focus search
+                  const SingleActivator(
+                    LogicalKeyboardKey.keyK,
+                    meta: true,
+                  ): () {
+                    _homeContentKey.currentState?.openSearch();
+                  },
+                },
+                child: Focus(
+                  autofocus: true,
                   child: _buildScaffoldBody(
                     context: context,
                     l: l,
                     showConnectedUI: showConnectedUI,
                     connectionState: connectionState,
-                    displayConnectionState: displayConnectionState,
                     sessions: sessions,
                     recentSessionsList: recentSessionsList,
                     workspaceProjects: workspaceProjects,
                     slState: slState,
                     unseenSessionIds: unseenSessionIds,
+                    discoveredServers: discoveredServers,
                     machineState: machineState,
                     machineManagerCubit: machineManagerCubit,
                     connectedBridgeLabel: connectedBridgeLabel,
@@ -2502,19 +1819,8 @@ class _SessionListScreenState extends State<SessionListScreen>
                 ),
               ),
             ),
-          );
-        },
       ),
     );
-  }
-
-  /// Returns the previously built list body while the list is obscured, so
-  /// its subtree is not rebuilt on data changes. Builds (and caches) a fresh
-  /// body whenever the list is visible.
-  Widget _buildVisibleBody(Widget Function() build) {
-    final cached = _lastVisibleBody;
-    if (widget.obscured && cached != null) return cached;
-    return _lastVisibleBody = build();
   }
 
   Widget _buildScaffoldBody({
@@ -2522,25 +1828,23 @@ class _SessionListScreenState extends State<SessionListScreen>
     required AppLocalizations l,
     required bool showConnectedUI,
     required BridgeConnectionState connectionState,
-    required BridgeConnectionState displayConnectionState,
     required List<SessionInfo> sessions,
     required List<RecentSession> recentSessionsList,
     required List<WorkspaceProject> workspaceProjects,
     required SessionListState slState,
     required Set<String> unseenSessionIds,
+    required List<DiscoveredServer> discoveredServers,
     required MachineManagerState? machineState,
     required MachineManagerCubit? machineManagerCubit,
     required String? connectedBridgeLabel,
   }) {
-    final logoStyle = context.select<SettingsCubit, LogoStyle>(
-      (cubit) => cubit.state.logoStyle,
-    );
     final canDisconnect =
         showConnectedUI ||
         _isAutoConnecting ||
         connectionState == BridgeConnectionState.connecting;
+    final theme = Theme.of(context);
     final chrome = resolveWorkspacePaneChrome(
-      platform: Theme.of(context).platform,
+      platform: theme.platform,
       isAdaptiveWorkspace: false,
       isLeftPaneVisible: true,
       slot: WorkspacePaneSlot.center,
@@ -2549,156 +1853,91 @@ class _SessionListScreenState extends State<SessionListScreen>
       context: context,
       showConnectedUI: showConnectedUI,
       connectionState: connectionState,
-      displayConnectionState: displayConnectionState,
       sessions: sessions,
       recentSessionsList: recentSessionsList,
       workspaceProjects: workspaceProjects,
       slState: slState,
       unseenSessionIds: unseenSessionIds,
+      discoveredServers: discoveredServers,
       machineState: machineState,
       machineManagerCubit: machineManagerCubit,
       connectedBridgeLabel: connectedBridgeLabel,
     );
 
-    final hasStrip = DuoStripScope.hasStrip(context);
-    final shell = WorkspaceShellScreen.maybeOf(context);
-    final showNewSession =
-        showConnectedUI && MediaQuery.of(context).viewInsets.bottom == 0;
-
-    // With an iPhone Duo strip, a connected list puts search and New there;
-    // settings and disconnect live in the bridge menu of the title.
-    final compactConnectedStrip = showConnectedUI;
-    return DuoStripActions(
-      enabled: true,
-      top: [
-        if (compactConnectedStrip)
-          ShortcutTooltip(
-            message: l.search,
-            shortcutId: 'quick_search',
-            child: IconButton(
-              key: const ValueKey('duo_search_button'),
-              icon: const Icon(Icons.search),
-              onPressed: () => _homeContentKey.currentState?.toggleSearch(),
-            ),
-          )
-        else ...[
-          ShortcutTooltip(
-            message: l.settings,
-            shortcutId: 'open_settings',
-            child: IconButton(
-              key: const ValueKey('settings_button'),
-              icon: Badge(
-                isLabelVisible: AppUpdateService.instance.cachedUpdate != null,
-                smallSize: 8,
-                child: const Icon(Icons.settings),
+    return Scaffold(
+      appBar: widget.embedded
+          ? PreferredSize(
+              preferredSize: Size.fromHeight(
+                resolveWorkspacePaneChrome(
+                  platform: theme.platform,
+                  isAdaptiveWorkspace: true,
+                  isLeftPaneVisible: true,
+                  slot: WorkspacePaneSlot.left,
+                ).toolbarHeight,
               ),
-              onPressed: _openSettings,
-            ),
-          ),
-          if (canDisconnect)
-            IconButton(
-              key: const ValueKey('disconnect_button'),
-              icon: const Icon(Icons.link_off),
-              onPressed: _disconnect,
-              tooltip: l.disconnect,
-            ),
-        ],
-      ],
-      bottom: [
-        if (showNewSession)
-          DuoStripPrimaryButton(
-            key: const ValueKey('new_session_fab'),
-            onPressed: _showNewSessionDialog,
-            // Same icon as the chats' new-session tool on the strip.
-            icon: const Icon(Icons.edit_square),
-            tooltip: l.newSession,
-            shortcutId: 'new_session',
-          ),
-      ],
-      child: Scaffold(
-        appBar: widget.embedded
-            ? PreferredSize(
-                preferredSize: Size.fromHeight(
-                  resolveWorkspacePaneChrome(
-                    platform: Theme.of(context).platform,
-                    isAdaptiveWorkspace: true,
-                    isLeftPaneVisible: true,
-                    slot: WorkspacePaneSlot.left,
-                  ).toolbarHeight,
+              child: SafeArea(
+                bottom: false,
+                child: SessionListPaneHeader(
+                  onTitleTap: _onTitleTap,
+                  onOpenSettings: _openSettings,
+                  onOpenGallery: showConnectedUI ? _openGallery : null,
+                  onDisconnect: canDisconnect ? _disconnect : null,
+                  bridgeLabel: connectedBridgeLabel,
                 ),
-                child: SafeArea(
-                  bottom: false,
-                  child: SessionListPaneHeader(
-                    onTitleTap: _onTitleTap,
-                    onOpenSettings: _openSettings,
-                    onDisconnect: canDisconnect ? _disconnect : null,
-                    onToggleSidebar: !hasStrip && shell != null
-                        ? shell.toggleSidebar
-                        : null,
-                    bridgeLabel: connectedBridgeLabel,
-                    statusLabel: showConnectedUI
-                        ? _connectionStatusLabel(
-                            l,
-                            displayConnectionState,
-                            machineState,
-                          )
-                        : null,
-                    reconnecting:
-                        displayConnectionState ==
-                        BridgeConnectionState.reconnecting,
-                    logoStyle: logoStyle,
-                    showLogo: showConnectedUI,
-                    showActions: !hasStrip,
-                  ),
+              ),
+            )
+          : showConnectedUI
+          ? null
+          : chrome.wrapAppBar(
+              AppBar(
+                toolbarHeight: chrome.toolbarHeight,
+                title: GestureDetector(
+                  onTap: _onTitleTap,
+                  child: Text(l.appTitle),
                 ),
-              )
-            : showConnectedUI || hasStrip
-            ? null
-            : chrome.wrapAppBar(
-                AppBar(
-                  toolbarHeight: chrome.toolbarHeight,
-                  actions: [
-                    ShortcutTooltip(
-                      message: l.settings,
-                      shortcutId: 'open_settings',
-                      child: IconButton(
-                        key: const ValueKey('settings_button'),
-                        icon: Badge(
-                          isLabelVisible:
-                              AppUpdateService.instance.cachedUpdate != null,
-                          smallSize: 8,
-                          child: const Icon(Icons.settings),
-                        ),
-                        onPressed: _openSettings,
-                      ),
+                actions: [
+                  IconButton(
+                    key: const ValueKey('settings_button'),
+                    icon: Badge(
+                      isLabelVisible:
+                          AppUpdateService.instance.cachedUpdate != null,
+                      smallSize: 8,
+                      child: const Icon(Icons.settings),
                     ),
-                    if (canDisconnect)
-                      IconButton(
-                        key: const ValueKey('disconnect_button'),
-                        icon: const Icon(Icons.link_off),
-                        onPressed: _disconnect,
-                        tooltip: l.disconnect,
-                      ),
-                  ],
-                ),
+                    onPressed: _openSettings,
+                    tooltip: l.settings,
+                  ),
+                  if (canDisconnect)
+                    IconButton(
+                      key: const ValueKey('disconnect_button'),
+                      icon: const Icon(Icons.link_off),
+                      onPressed: _disconnect,
+                      tooltip: l.disconnect,
+                    ),
+                ],
               ),
-        body: body,
-        floatingActionButtonLocation: widget.embedded
-            ? FloatingActionButtonLocation.startFloat
-            : FloatingActionButtonLocation.endFloat,
-        floatingActionButton: showNewSession && !hasStrip
-            ? Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: FloatingActionButton.extended(
-                  key: const ValueKey('new_session_fab'),
-                  heroTag: null,
-                  onPressed: _showNewSessionDialog,
-                  icon: const Icon(Icons.add),
-                  label: const Text('New'),
-                ),
-              )
-            : null,
-      ),
+            ),
+      // The floating home toolbar can scroll away. Keep the display cutout
+      // and status bar outside the viewport even while the toolbar is hidden.
+      // Keep the scroll subtree mounted when the layout switches panes.
+      body: showConnectedUI
+          ? AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarBrightness: theme.brightness,
+                statusBarIconBrightness: theme.brightness == Brightness.dark
+                    ? Brightness.light
+                    : Brightness.dark,
+              ),
+              child: SafeArea(
+                top: !widget.embedded,
+                left: !widget.embedded,
+                right: !widget.embedded,
+                bottom: false,
+                child: body,
+              ),
+            )
+          : body,
     );
   }
 
@@ -2706,12 +1945,12 @@ class _SessionListScreenState extends State<SessionListScreen>
     required BuildContext context,
     required bool showConnectedUI,
     required BridgeConnectionState connectionState,
-    required BridgeConnectionState displayConnectionState,
     required List<SessionInfo> sessions,
     required List<RecentSession> recentSessionsList,
     required List<WorkspaceProject> workspaceProjects,
     required SessionListState slState,
     required Set<String> unseenSessionIds,
+    required List<DiscoveredServer> discoveredServers,
     required MachineManagerState? machineState,
     required MachineManagerCubit? machineManagerCubit,
     required String? connectedBridgeLabel,
@@ -2721,26 +1960,16 @@ class _SessionListScreenState extends State<SessionListScreen>
       final settingsState = context.watch<SettingsCubit>().state;
       final allowedProviderFilters = providerFiltersForEnabledTabs(
         settingsState.newSessionTabs,
-        supportsAntigravity:
-            bridge.supportsAntigravity && settingsState.showAntigravityTab,
       );
       final effectiveProviderFilter = coerceProviderFilter(
         slState.providerFilter,
         allowedProviderFilters,
       );
-      // Only the agents setting rewrites the saved filter. A saved
-      // Antigravity filter survives a missing capability (it arrives after
-      // connecting) and is shown as All meanwhile.
-      final settingsAllowedFilters = providerFiltersForEnabledTabs(
-        settingsState.newSessionTabs,
-        supportsAntigravity: settingsState.showAntigravityTab,
-      );
-      if (!settingsAllowedFilters.contains(slState.providerFilter)) {
+      if (effectiveProviderFilter != slState.providerFilter) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           context.read<SessionListCubit>().applyEnabledAgents(
             settingsState.newSessionTabs,
-            antigravity: settingsState.showAntigravityTab,
           );
         });
       }
@@ -2748,16 +1977,13 @@ class _SessionListScreenState extends State<SessionListScreen>
         stream: bridge.offlinePendingActionsStream,
         initialData: bridge.offlinePendingActions,
         builder: (context, snapshot) {
-          final cachedHome = _lastVisibleHomeContent;
-          if (widget.obscured && cachedHome != null) return cachedHome;
           final offlinePendingActions =
               snapshot.data ?? const <OfflinePendingAction>[];
-          return _lastVisibleHomeContent = RefreshIndicator(
+          return RefreshIndicator(
             onRefresh: () async => _refresh(),
             child: HomeContent(
               key: _homeContentKey,
-              connectionState: displayConnectionState,
-              showReconnectBanner: !_headerShowsStatus(context),
+              connectionState: connectionState,
               bridgeVersion: bridge.bridgeVersion,
               latestBridgeVersion: machineState?.latestBridgeVersion,
               sessions: sessions,
@@ -2771,13 +1997,9 @@ class _SessionListScreenState extends State<SessionListScreen>
               projectSessionDisplayLimits: slState.projectSessionDisplayLimits,
               pinnedSessionKeys: slState.pinnedSessionKeys,
               pinnedProjectPaths: slState.pinnedProjectPaths,
-              prioritizePinnedRunningSessions:
-                  settingsState.prioritizePinnedRunningSessions,
               searchQuery: slState.searchQuery,
               isLoadingMore: slState.isLoadingMore,
-              isInitialLoading:
-                  widget.debugRecentSessions == null &&
-                  slState.isInitialLoading,
+              isInitialLoading: slState.isInitialLoading,
               hasMoreSessions: slState.hasMore,
               archivingSessionIds: _archiveRequests.pendingSessionIds,
               unseenSessionIds: unseenSessionIds,
@@ -2801,14 +2023,13 @@ class _SessionListScreenState extends State<SessionListScreen>
                     workspace: workspace,
                     gitBranch: gitBranch,
                     worktreePath: worktreePath,
-                    provider: Provider.fromValue(provider),
+                    provider: provider == 'codex' ? Provider.codex : null,
                     permissionMode: permissionMode,
                     sandboxMode: sandboxMode,
                     approvalPolicy: approvalPolicy,
                     approvalsReviewer: approvalsReviewer,
                   ),
               onStopSession: _stopSession,
-              onStopSessionImmediately: _stopSessionImmediately,
               onCancelOfflinePendingAction: (actionId) =>
                   unawaited(bridge.cancelOfflinePendingAction(actionId)),
               onApprovePermission:
@@ -2822,7 +2043,7 @@ class _SessionListScreenState extends State<SessionListScreen>
                         clearContext: clearContext,
                       ),
                     );
-                    bridge.clearSessionPendingInput(sessionId);
+                    bridge.clearSessionPermission(sessionId);
                   },
               onApproveAlways: (sessionId, toolUseId) {
                 final bridge = context.read<BridgeService>();
@@ -2830,7 +2051,7 @@ class _SessionListScreenState extends State<SessionListScreen>
                 bridge.send(
                   ClientMessage.approveAlways(toolUseId, sessionId: sessionId),
                 );
-                bridge.clearSessionPendingInput(sessionId);
+                bridge.clearSessionPermission(sessionId);
               },
               onRejectPermission: (sessionId, toolUseId, {message}) {
                 final bridge = context.read<BridgeService>();
@@ -2842,7 +2063,7 @@ class _SessionListScreenState extends State<SessionListScreen>
                     sessionId: sessionId,
                   ),
                 );
-                bridge.clearSessionPendingInput(sessionId);
+                bridge.clearSessionPermission(sessionId);
               },
               onAnswerQuestion: (sessionId, toolUseId, result) {
                 final bridge = context.read<BridgeService>();
@@ -2850,22 +2071,18 @@ class _SessionListScreenState extends State<SessionListScreen>
                 bridge.send(
                   ClientMessage.answer(toolUseId, result, sessionId: sessionId),
                 );
-                bridge.clearSessionPendingInput(sessionId);
+                bridge.clearSessionPermission(sessionId);
               },
               onResumeSession: _resumeSession,
               onToggleRecentSessionPinned: (session) => context
                   .read<SessionListCubit>()
                   .toggleRecentSessionPinned(session),
-              onRenameRecentSession: (session) =>
-                  unawaited(_renameRecentSession(session)),
               onLongPressRecentSession: _showRecentSessionActions,
               onArchiveSession: _archiveSession,
               onLongPressRunningSession: _showRunningSessionActions,
               onToggleRunningSessionPinned: (session) => context
                   .read<SessionListCubit>()
                   .toggleRunningSessionPinned(session),
-              onRenameRunningSession: (session) =>
-                  unawaited(_renameRunningSession(session)),
               onSelectProject: (path) =>
                   context.read<SessionListCubit>().selectProject(path),
               onLoadMore: () => context.read<SessionListCubit>().loadMore(),
@@ -2875,13 +2092,8 @@ class _SessionListScreenState extends State<SessionListScreen>
                   context.read<SessionListCubit>().toggleProjectCollapsed(path),
               onToggleProjectPinned: (path) =>
                   context.read<SessionListCubit>().toggleProjectPinned(path),
-              onOpenProjectGitHub: (session) =>
-                  unawaited(_openProjectGitHub(session)),
               providerFilter: effectiveProviderFilter,
               namedOnly: slState.namedOnly,
-              filters: slState.filters,
-              supportsAdvancedFilters: bridge.supportsRecentSessionFilters,
-              providerFilterOptions: allowedProviderFilters,
               onToggleProvider: () => context
                   .read<SessionListCubit>()
                   .toggleProviderFilter(allowedFilters: allowedProviderFilters),
@@ -2897,13 +2109,6 @@ class _SessionListScreenState extends State<SessionListScreen>
               connectedBridgeLabel: connectedBridgeLabel,
               usageBridgeService: bridge,
               usageDisplayMode: settingsState.usageDisplayMode,
-              hiddenUsageKeys: settingsState.hiddenUsageKeys,
-              usageSummaryItems: settingsState.usageSummaryItems,
-              usageSummarySmart: settingsState.usageSummarySmart,
-              usageProviderOrder: usageProviderOrder(
-                settingsState.newSessionTabs,
-                antigravity: settingsState.showAntigravityTab,
-              ),
             ),
           );
         },
@@ -2924,23 +2129,14 @@ class _SessionListScreenState extends State<SessionListScreen>
                   SliverToBoxAdapter(child: SizedBox(height: chrome.topInset)),
                 SessionListSliverAppBar(
                   onOpenSettings: _openSettings,
+                  onOpenGallery: _openGallery,
                   onTitleTap: _onTitleTap,
                   onDisconnect: _disconnect,
                   forceElevated: innerBoxIsScrolled,
-                  toolbarHeight: DuoStripScope.hasStrip(context)
-                      ? DuoSlimHeader.height + 8
-                      : chrome.toolbarHeight,
+                  toolbarHeight: chrome.toolbarHeight,
                   bridgeLabel: connectedBridgeLabel,
-                  statusLabel: _connectionStatusLabel(
-                    AppLocalizations.of(context),
-                    displayConnectionState,
-                    machineState,
-                  ),
-                  reconnecting:
-                      displayConnectionState ==
-                      BridgeConnectionState.reconnecting,
-                  logoStyle: settingsState.logoStyle,
-                  showActions: !DuoStripScope.hasStrip(context),
+                  isConnected:
+                      connectionState == BridgeConnectionState.connected,
                 ),
               ],
         body: content,
@@ -2953,20 +2149,15 @@ class _SessionListScreenState extends State<SessionListScreen>
     }
 
     return _ConnectFormWidget(
-      logoStyle: context.select<SettingsCubit, LogoStyle>(
-        (cubit) => cubit.state.logoStyle,
-      ),
-      onLogoTap: _onTitleTap,
       protocolCompatibility: context
           .read<BridgeService>()
           .protocolCompatibility,
-      authRejection: context.watch<BridgeAuthRejectionCubit?>()?.state,
+      discoveredServers: discoveredServers,
       machines: machineState?.machines ?? [],
       startingMachineId: machineState?.startingMachineId,
       updatingMachineId: machineState?.updatingMachineId,
       latestBridgeVersion: machineState?.latestBridgeVersion,
       onScanQrCode: _scanQrCode,
-      onConnectFromClipboard: _connectFromClipboard,
       onViewSetupGuide: () {
         final shell = WorkspaceShellScreen.maybeOf(context);
         if (shell != null) {
@@ -2975,6 +2166,7 @@ class _SessionListScreenState extends State<SessionListScreen>
         }
         context.router.push(SetupGuideRoute());
       },
+      onConnectToDiscovered: _connectToDiscovered,
       onConnectToMachine: _connectToMachine,
       onStartMachine: _startMachine,
       onEditMachine: _editMachine,
@@ -2984,6 +2176,99 @@ class _SessionListScreenState extends State<SessionListScreen>
       onStopMachine: _stopMachine,
       onAddMachine: _addMachine,
       onRefreshMachines: () => machineManagerCubit?.refreshAll(),
+    );
+  }
+
+  void _connectToDiscovered(DiscoveredServer server) {
+    if (server.authRequired) {
+      // Open MachineEditSheet pre-filled with discovered server info
+      _addMachineFromDiscovered(server);
+      return;
+    }
+    _connectWithParams(server.wsUrl, null);
+  }
+
+  void _addMachineFromDiscovered(DiscoveredServer server) {
+    final cubit = context.read<MachineManagerCubit>();
+    Machine? savedMachine;
+    final uri = Uri.tryParse(
+      server.wsUrl
+          .replaceFirst('ws://', 'http://')
+          .replaceFirst('wss://', 'https://'),
+    );
+    final host = uri?.host ?? server.name;
+    final port = uri?.port ?? 8765;
+    final useSsl = uri?.scheme == 'https';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      constraints: macOSModalBottomSheetConstraints(context),
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => MachineEditSheet(
+        machine: Machine(
+          id: '',
+          host: host,
+          port: port,
+          name: server.name,
+          useSsl: useSsl,
+          connectionMode: useSsl
+              ? BridgeConnectionMode.secureOnly
+              : BridgeConnectionMode.standardOnly,
+        ),
+        onSave:
+            ({
+              required machine,
+              apiKey,
+              sshPassword,
+              sshPrivateKey,
+              sshJumpPassword,
+              sshJumpPrivateKey,
+            }) async {
+              final newMachine = cubit.createNewMachine(
+                name: machine.name,
+                host: machine.host,
+                port: machine.port,
+                useSsl: machine.useSsl,
+              );
+              await cubit.addMachine(
+                newMachine.copyWith(
+                  useSsl: machine.useSsl,
+                  connectionMode: machine.connectionMode,
+                  sshEnabled: machine.sshEnabled,
+                  sshUsername: machine.sshUsername,
+                  sshPort: machine.sshPort,
+                  sshAuthType: machine.sshAuthType,
+                  sshJumpHost: machine.sshJumpHost,
+                  sshJumpPort: machine.sshJumpPort,
+                  sshJumpUsername: machine.sshJumpUsername,
+                  sshJumpAuthType: machine.sshJumpAuthType,
+                  isFavorite: true,
+                ),
+                apiKey: apiKey,
+                sshPassword: sshPassword,
+                sshPrivateKey: sshPrivateKey,
+                sshJumpPassword: sshJumpPassword,
+                sshJumpPrivateKey: sshJumpPrivateKey,
+              );
+              savedMachine = cubit.findByHostPort(machine.host, machine.port);
+            },
+        onSaveAndConnect: (machine, apiKey) {
+          final saved = savedMachine;
+          if (saved?.sshJumpHost?.trim().isNotEmpty == true) {
+            unawaited(_connectToMachineConfig(saved!));
+          } else if (saved != null) {
+            _connectWithParams(
+              saved.wsUrl,
+              apiKey,
+              requestedConnectionMode: saved.connectionMode,
+            );
+          } else {
+            _connectWithParams(machine.wsUrl, apiKey);
+          }
+        },
+        onTestConnection: cubit.testConnectionWithCredentials,
+      ),
     );
   }
 
@@ -3009,7 +2294,8 @@ class _SessionListScreenState extends State<SessionListScreen>
       );
     } catch (e) {
       if (mounted) {
-        AppToast.of(context).show(e.toString());
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
       return false;
     }
@@ -3076,10 +2362,6 @@ class _SessionListScreenState extends State<SessionListScreen>
         shouldConnect: shouldConnect,
       );
     }
-    if (!mounted) return false;
-    await WorkspaceShellScreen.maybeOf(context)
-        ?.prepareForBridgeConnection(wsUrl);
-    if (!_canContinueConnection(shouldConnect)) return false;
     bridge.connect(wsUrl);
     bridge.savePreferences(machineBeforeConnect.wsUrl);
     if (tunnelService != null) {
@@ -3126,10 +2408,13 @@ class _SessionListScreenState extends State<SessionListScreen>
     final success = await cubit.updateBridge(m.machine.id, password: password);
 
     if (success && mounted) {
-      AppToast.of(context).show(l.bridgeServerUpdated);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.bridgeServerUpdated)));
     } else if (mounted) {
       final error = cubit.state.error;
-      AppToast.of(context).show(error ?? l.failedToUpdateServer);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error ?? l.failedToUpdateServer)));
     }
   }
 
@@ -3150,10 +2435,13 @@ class _SessionListScreenState extends State<SessionListScreen>
     final success = await cubit.startBridge(m.machine.id, password: password);
 
     if (success && mounted) {
-      AppToast.of(context).show(l.bridgeServerStarted);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.bridgeServerStarted)));
     } else if (mounted) {
       final error = cubit.state.error;
-      AppToast.of(context).show(error ?? l.failedToStartServer);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error ?? l.failedToStartServer)));
     }
   }
 
@@ -3174,10 +2462,12 @@ class _SessionListScreenState extends State<SessionListScreen>
     final success = await cubit.stopBridge(m.machine.id, password: password);
 
     if (success && mounted) {
-      AppToast.of(context).show(l.bridgeServerStopped);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.bridgeServerStopped)));
     } else if (mounted) {
       final error = cubit.state.error;
-      AppToast.of(context).show(error ?? l.failedToStopServer);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error ?? l.failedToStopServer)));
     }
   }
 
@@ -3299,58 +2589,7 @@ class _SessionListScreenState extends State<SessionListScreen>
     }
   }
 
-  /// Desktop and web connect to other machines by hand, so adding one starts
-  /// from a single field. Mobile pairs by QR code and keeps the full form.
   void _addMachine() {
-    if (kIsWeb || isDesktopPlatform) {
-      _showQuickConnectSheet();
-    } else {
-      _showAddMachineForm();
-    }
-  }
-
-  void _showQuickConnectSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      constraints: macOSModalBottomSheetConstraints(context),
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => MachineQuickConnectSheet(
-        readClipboard: widget.clipboardReader ?? defaultClipboardTextReader,
-        onCheck: _checkQuickConnectTarget,
-        // Added by hand, like the full form: keep it as a favorite.
-        onConnect: (target, apiKey) =>
-            _connectWithParams(target, apiKey, markFavorite: true),
-        onOpenAdvanced: _showAddMachineForm,
-      ),
-    );
-  }
-
-  /// Asks the Bridge's public health endpoint whether it is there and whether
-  /// it needs an API key. No credentials are sent.
-  Future<QuickConnectCheck> _checkQuickConnectTarget(String target) async {
-    Map<String, dynamic>? health;
-    if (target.startsWith('ws://') || target.startsWith('wss://')) {
-      health = await BridgeService.checkHealth(target);
-    } else {
-      final uri = Uri.tryParse('ws://$target');
-      if (uri == null || uri.host.isEmpty) {
-        return const QuickConnectCheck(reachable: false);
-      }
-      final probe = await BridgeEndpointProbe().probe(
-        host: uri.host,
-        port: uri.hasPort ? uri.port : 8765,
-        mode: BridgeConnectionMode.automatic,
-      );
-      health = probe.health;
-    }
-    return QuickConnectCheck(
-      reachable: health != null,
-      authRequired: health?['auth'] == 'required',
-    );
-  }
-
-  void _showAddMachineForm() {
     final cubit = context.read<MachineManagerCubit>();
     Machine? savedMachine;
 
@@ -3420,21 +2659,19 @@ class _SessionListScreenState extends State<SessionListScreen>
 class _SetupStep extends StatelessWidget {
   final String number;
   final String title;
-  final String? detail;
-  final String? command;
+  final String command;
 
   const _SetupStep({
     required this.number,
     required this.title,
-    this.detail,
-    this.command,
+    required this.command,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3455,45 +2692,26 @@ class _SetupStep extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                Text(title, style: TextStyle(fontSize: 13)),
+                const SizedBox(height: 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    command,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                 ),
-                if (detail != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    detail!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: cs.onSurfaceVariant,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-                if (command != null) ...[
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: SelectableText(
-                      command!,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -3505,14 +2723,14 @@ class _SetupStep extends StatelessWidget {
 
 class _ConnectFormWidget extends StatelessWidget {
   final ProtocolCompatibility? protocolCompatibility;
-  final BridgeAuthRejection? authRejection;
+  final List<DiscoveredServer> discoveredServers;
   final List<MachineWithStatus> machines;
   final String? startingMachineId;
   final String? updatingMachineId;
   final String? latestBridgeVersion;
   final VoidCallback onScanQrCode;
-  final VoidCallback onConnectFromClipboard;
   final VoidCallback onViewSetupGuide;
+  final ValueChanged<DiscoveredServer> onConnectToDiscovered;
   final ValueChanged<MachineWithStatus> onConnectToMachine;
   final ValueChanged<MachineWithStatus> onStartMachine;
   final ValueChanged<MachineWithStatus> onEditMachine;
@@ -3523,21 +2741,16 @@ class _ConnectFormWidget extends StatelessWidget {
   final VoidCallback onAddMachine;
   final VoidCallback? onRefreshMachines;
 
-  final LogoStyle logoStyle;
-  final VoidCallback onLogoTap;
-
   const _ConnectFormWidget({
-    required this.logoStyle,
-    required this.onLogoTap,
     this.protocolCompatibility,
-    this.authRejection,
+    required this.discoveredServers,
     required this.machines,
     this.startingMachineId,
     this.updatingMachineId,
     this.latestBridgeVersion,
     required this.onScanQrCode,
-    required this.onConnectFromClipboard,
     required this.onViewSetupGuide,
+    required this.onConnectToDiscovered,
     required this.onConnectToMachine,
     required this.onStartMachine,
     required this.onEditMachine,
@@ -3552,13 +2765,11 @@ class _ConnectFormWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ConnectForm(
-      logoStyle: logoStyle,
-      onLogoTap: onLogoTap,
       protocolCompatibility: protocolCompatibility,
-      authRejection: authRejection,
+      discoveredServers: discoveredServers,
       onScanQrCode: onScanQrCode,
-      onConnectFromClipboard: onConnectFromClipboard,
       onViewSetupGuide: onViewSetupGuide,
+      onConnectToDiscovered: onConnectToDiscovered,
       // Machine management
       machines: machines,
       startingMachineId: startingMachineId,

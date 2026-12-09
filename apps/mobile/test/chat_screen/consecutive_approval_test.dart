@@ -1,7 +1,7 @@
 import 'package:ccpocket/features/chat_session/widgets/chat_input_with_overlays.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/widgets/approval_bar.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol_finders/patrol_finders.dart';
 
@@ -90,20 +90,21 @@ void main() {
     patrolWidgetTest('K2: Mixed approve and reject in sequence', ($) async {
       await setupMultiApproval($, bridge);
 
-      // Approve the oldest request, then reject the next one.
-      await approveAndEmitResult($, bridge, 'tool-1', 'file1.txt');
+      // Approve tool-2 (currently shown) and emit result
+      await approveAndEmitResult($, bridge, 'tool-2', 'On branch main');
 
+      // tool-1 now shown — reject it
       expect($(ApprovalBar), findsOneWidget);
       await $.tester.tap(find.byKey(const ValueKey('reject_button')));
       await pumpN($.tester);
 
-      // Verify tool-1 was approved and tool-2 was rejected.
+      // Verify one approve (tool-2) and one reject (tool-1)
       final approves = findAllSentMessages(bridge, 'approve');
       final rejects = findAllSentMessages(bridge, 'reject');
       expect(approves, hasLength(1));
-      expect(approves[0]['id'], 'tool-1');
+      expect(approves[0]['id'], 'tool-2');
       expect(rejects, hasLength(1));
-      expect(rejects[0]['id'], 'tool-2');
+      expect(rejects[0]['id'], 'tool-1');
 
       // ApprovalBar should be gone after reject
       expect($(ApprovalBar), findsNothing);
@@ -112,28 +113,28 @@ void main() {
     patrolWidgetTest('K3: Approve Always then normal approve', ($) async {
       await setupMultiApproval($, bridge);
 
-      // "Always" approve the oldest request, tool-1.
+      // "Always" approve tool-2
       await $.tester.tap(find.byKey(const ValueKey('approve_always_button')));
       await pumpN($.tester);
 
-      // Emit tool-1's result so the next pending prompt shows.
+      // Emit result for tool-2 so next pending shows
       await emitAndPump($.tester, bridge, [
-        const ToolResultMessage(toolUseId: 'tool-1', content: 'file1.txt'),
+        const ToolResultMessage(toolUseId: 'tool-2', content: 'On branch main'),
       ]);
       await pumpN($.tester);
 
-      // tool-2 now shown — normal approve
+      // tool-1 now shown — normal approve
       expect($(ApprovalBar), findsOneWidget);
       await $.tester.tap(find.byKey(const ValueKey('approve_button')));
       await pumpN($.tester);
 
-      // Verify tool-1 was approved for the session and tool-2 was approved.
+      // Verify approve_always for tool-2, approve for tool-1
       final always = findAllSentMessages(bridge, 'approve_always');
       final approves = findAllSentMessages(bridge, 'approve');
       expect(always, hasLength(1));
-      expect(always[0]['id'], 'tool-1');
+      expect(always[0]['id'], 'tool-2');
       expect(approves, hasLength(1));
-      expect(approves[0]['id'], 'tool-2');
+      expect(approves[0]['id'], 'tool-1');
     });
 
     patrolWidgetTest('K4: Five rapid approvals in sequence', ($) async {
@@ -169,8 +170,10 @@ void main() {
       await emitAndPump($.tester, bridge, messages);
       await pumpN($.tester);
 
-      // Pending approvals are presented in their original arrival order.
-      final approvalOrder = [1, 2, 3, 4, 5];
+      // The last PermissionRequestMessage processed (tool-5) is displayed first.
+      // After approving it, _emitNextApprovalOrNone picks the earliest
+      // unresolved permission from entries, so the order is: 5, 1, 2, 3, 4.
+      final approvalOrder = [5, 1, 2, 3, 4];
       for (final i in approvalOrder) {
         expect($(ApprovalBar), findsOneWidget);
         await approveAndEmitResult($, bridge, 'tool-$i', 'result $i');
@@ -187,10 +190,10 @@ void main() {
     ) async {
       await setupMultiApproval($, bridge);
 
-      // Button approve tool-1
-      await approveAndEmitResult($, bridge, 'tool-1', 'file1.txt');
+      // Button approve tool-2
+      await approveAndEmitResult($, bridge, 'tool-2', 'On branch main');
 
-      // tool-2 now shown — button approve
+      // tool-1 now shown — button approve
       expect($(ApprovalBar), findsOneWidget);
       await $.tester.tap(find.byKey(const ValueKey('approve_button')));
       await pumpN($.tester);
@@ -209,8 +212,8 @@ void main() {
       expect($(ChatInputWithOverlays), findsNothing);
 
       // Approve both
-      await approveAndEmitResult($, bridge, 'tool-1', 'result');
       await approveAndEmitResult($, bridge, 'tool-2', 'result');
+      await approveAndEmitResult($, bridge, 'tool-1', 'result');
 
       // Emit running then idle
       await emitAndPump($.tester, bridge, [

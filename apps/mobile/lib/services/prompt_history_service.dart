@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:crypto/crypto.dart';
 
 import '../core/logger.dart';
 import '../models/machine.dart';
@@ -13,16 +14,12 @@ import '../models/messages.dart';
 import '../models/protocol_version.dart';
 import '../utils/command_parser.dart';
 import '../utils/network_endpoint.dart';
-import '../utils/uuid_v4.dart';
 import 'bridge_service.dart';
 import 'database_service.dart';
 import 'machine_manager_service.dart';
-import 'ssh_bridge_tunnel_service.dart';
 
 String _maxIso(String left, String right) =>
     left.compareTo(right) >= 0 ? left : right;
-
-final _whitespacePattern = RegExp(r'\s+');
 
 /// Sort order for prompt history queries.
 enum PromptSortOrder {
@@ -58,13 +55,6 @@ class PromptHistoryFilters {
       favoritesOnly ||
       commandsOnly;
 
-  int get activeCount =>
-      (selfOnly ? 1 : 0) +
-      (currentProjectOnly ? 1 : 0) +
-      (currentBridgeOnly ? 1 : 0) +
-      (favoritesOnly ? 1 : 0) +
-      (commandsOnly ? 1 : 0);
-
   PromptHistoryFilters copyWith({
     bool? selfOnly,
     bool? currentProjectOnly,
@@ -80,38 +70,6 @@ class PromptHistoryFilters {
       commandsOnly: commandsOnly ?? this.commandsOnly,
     );
   }
-
-  @override
-  bool operator ==(Object other) {
-    return other is PromptHistoryFilters &&
-        other.selfOnly == selfOnly &&
-        other.currentProjectOnly == currentProjectOnly &&
-        other.currentBridgeOnly == currentBridgeOnly &&
-        other.favoritesOnly == favoritesOnly &&
-        other.commandsOnly == commandsOnly;
-  }
-
-  @override
-  int get hashCode => Object.hash(
-    selfOnly,
-    currentProjectOnly,
-    currentBridgeOnly,
-    favoritesOnly,
-    commandsOnly,
-  );
-}
-
-/// Paginated query result returned by [PromptHistoryService.getPromptsPageSync].
-class PromptHistoryPage {
-  final List<PromptHistoryEntry> entries;
-  final int totalCount;
-  final bool hasMore;
-
-  const PromptHistoryPage({
-    required this.entries,
-    required this.totalCount,
-    required this.hasMore,
-  });
 }
 
 /// Cache row identity that contributed to a displayed prompt history row.
@@ -170,36 +128,6 @@ class PromptHistoryEntry {
   }
 
   bool get isLegacy => id.startsWith('v1_');
-
-  PromptHistoryEntry copyWith({
-    int? useCount,
-    bool? isFavorite,
-    DateTime? lastUsedAt,
-    DateTime? updatedAt,
-    String? projectId,
-    String? workspaceProjectName,
-    Map<String, PromptHistoryClientStat>? clientStats,
-    Map<String, PromptHistorySessionStat>? sessionStats,
-  }) {
-    return PromptHistoryEntry(
-      id: id,
-      text: text,
-      projectPath: projectPath,
-      projectId: projectId ?? this.projectId,
-      workspaceProjectName: workspaceProjectName ?? this.workspaceProjectName,
-      useCount: useCount ?? this.useCount,
-      isFavorite: isFavorite ?? this.isFavorite,
-      createdAt: createdAt,
-      lastUsedAt: lastUsedAt ?? this.lastUsedAt,
-      updatedAt: updatedAt ?? this.updatedAt,
-      commandKind: commandKind,
-      bridgeIds: bridgeIds,
-      bridgeNames: bridgeNames,
-      clientStats: clientStats ?? this.clientStats,
-      sessionStats: sessionStats ?? this.sessionStats,
-      sources: sources,
-    );
-  }
 
   PromptHistoryEntry merge(PromptHistoryEntry other) {
     final clients = Map<String, PromptHistoryClientStat>.from(clientStats);
@@ -295,58 +223,10 @@ class PromptHistorySyncTarget {
   });
 }
 
-class _CachedPromptRow {
-  final String cacheKey;
-  final String bridgeId;
-  final PromptHistoryEntry entry;
-  final String displayKey;
-  final String searchHaystackLower;
-  final bool isDeleted;
-
-  _CachedPromptRow({
-    required this.cacheKey,
-    required this.bridgeId,
-    required this.entry,
-    required this.isDeleted,
-  }) : displayKey = PromptHistoryService._displayMergeKey(entry.text),
-       searchHaystackLower = _buildSearchHaystack(entry.text);
-
-  _CachedPromptRow._({
-    required this.cacheKey,
-    required this.bridgeId,
-    required this.entry,
-    required this.displayKey,
-    required this.searchHaystackLower,
-    required this.isDeleted,
-  });
-
-  static String _buildSearchHaystack(String text) {
-    final formatted = formatCommandText(text);
-    final rawLower = text.toLowerCase();
-    if (identical(formatted, text) || formatted == text) {
-      return rawLower;
-    }
-    return '$rawLower\u0000${formatted.toLowerCase()}';
-  }
-
-  _CachedPromptRow copyWith({PromptHistoryEntry? entry, bool? isDeleted}) {
-    return _CachedPromptRow._(
-      cacheKey: cacheKey,
-      bridgeId: bridgeId,
-      entry: entry ?? this.entry,
-      displayKey: displayKey,
-      searchHaystackLower: searchHaystackLower,
-      isDeleted: isDeleted ?? this.isDeleted,
-    );
-  }
-}
-
 /// Service for managing Prompt History 2.0 cache and Bridge sync.
 ///
-/// The Bridge is the SSoT. The local SQLite database is a persistent cache,
-/// backed by an in-memory cache so opening the history UI, searching,
-/// filtering, sorting, and recalling prompts via ↑/↓ complete synchronously
-/// without showing loading spinners.
+/// The Bridge is the SSoT. The local database is a cache plus a retained 1.0
+/// table for fallback and migration.
 class PromptHistoryService {
   static const _clientDeviceIdKey = 'prompt_history_client_device_id_v2';
   static const _bridgeAliasMapKey = 'prompt_history_bridge_alias_map_v2';
@@ -359,259 +239,35 @@ class PromptHistoryService {
   static const _defaultCommandsOnlyKey =
       'prompt_history_default_commands_only_v2';
   static const _filtersExpandedKey = 'prompt_history_filters_expanded_v2';
-  static const _defaultSortOrderKey = 'prompt_history_default_sort_order_v2';
+  static const _legacyMigrationDismissedKey =
+      'prompt_history_legacy_migration_dismissed_v2';
   static const _syncTimeout = Duration(seconds: 8);
+  static const _uuid = Uuid();
 
   final DatabaseService _dbService;
-  SshBridgeTunnelService? _sshBridgeTunnelService;
-  final _changesController = StreamController<void>.broadcast();
 
-  final Map<String, _CachedPromptRow> _cacheRows = {};
-  final Map<String, _CachedPromptRow> _legacyRows = {};
-  final Map<String, int> _syncedRevisions = {};
-  final Map<String, int> _knownBridgeRevisions = {};
-  final Map<String, Future<String?>> _inFlightSyncs = {};
-
-  bool _cacheLoaded = false;
-  bool _prefsLoaded = false;
-  Future<void>? _warmUpFuture;
-
-  String? _cachedClientDeviceId;
-  PromptHistoryFilters? _cachedDefaultFilters;
-  bool? _cachedFiltersExpanded;
-  PromptSortOrder? _cachedSortOrder;
-  Map<String, String>? _cachedBridgeAliases;
-
-  PromptHistoryService(this._dbService, {this._sshBridgeTunnelService});
-
-  void setSshBridgeTunnelService(SshBridgeTunnelService? service) {
-    _sshBridgeTunnelService = service;
-  }
+  PromptHistoryService(this._dbService);
 
   Future<Database?> get _db => _dbService.database;
 
-  /// Emits whenever the cached prompt history entries change (sync, record,
-  /// favorite toggle, delete, restore).
-  Stream<void> get changes => _changesController.stream;
-
-  /// Whether both SQLite cache and preferences are already loaded in memory
-  /// for zero-latency synchronous rendering.
-  bool get isMemoryCacheReady => _cacheLoaded && _prefsLoaded;
-
-  /// Cached preferences available synchronously once [warmUp] completes.
-  PromptHistoryFilters get cachedDefaultFilters =>
-      _cachedDefaultFilters ?? const PromptHistoryFilters();
-
-  bool get cachedFiltersExpanded => _cachedFiltersExpanded ?? false;
-
-  PromptSortOrder get cachedSortOrder =>
-      _cachedSortOrder ?? PromptSortOrder.frequency;
-
-  void _notifyChanges() {
-    if (!_changesController.isClosed) {
-      _changesController.add(null);
-    }
-  }
-
-  /// Preloads preferences and SQLite cache into memory so the first open of
-  /// the prompt history sheet renders on frame 0 with no loading spinner.
-  Future<void> warmUp() {
-    if (isMemoryCacheReady) return Future.value();
-    return _warmUpFuture ??= _runWarmUp().whenComplete(() {
-      _warmUpFuture = null;
-    });
-  }
-
-  Future<void> _runWarmUp() async {
-    await Future.wait([_loadPrefsIntoMemory(), _loadCacheIntoMemory()]);
-  }
-
-  Future<void> _loadPrefsIntoMemory() async {
-    if (_prefsLoaded) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      var deviceId = prefs.getString(_clientDeviceIdKey);
-      if (deviceId == null || deviceId.isEmpty) {
-        deviceId = generateUuidV4();
-        await prefs.setString(_clientDeviceIdKey, deviceId);
-      }
-      _cachedClientDeviceId = deviceId;
-      _cachedDefaultFilters = PromptHistoryFilters(
-        selfOnly: prefs.getBool(_defaultSelfOnlyKey) ?? false,
-        currentProjectOnly: prefs.getBool(_defaultProjectOnlyKey) ?? false,
-        currentBridgeOnly: prefs.getBool(_defaultBridgeOnlyKey) ?? false,
-        favoritesOnly: prefs.getBool(_defaultFavoritesOnlyKey) ?? false,
-        commandsOnly: prefs.getBool(_defaultCommandsOnlyKey) ?? false,
-      );
-      _cachedFiltersExpanded = prefs.getBool(_filtersExpandedKey) ?? false;
-      _cachedSortOrder = _decodeSortOrder(
-        prefs.getString(_defaultSortOrderKey),
-      );
-      final rawAliases = prefs.getString(_bridgeAliasMapKey);
-      if (rawAliases != null && rawAliases.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(rawAliases) as Map<String, dynamic>;
-          _cachedBridgeAliases = decoded.map(
-            (key, value) => MapEntry(key, value as String),
-          );
-        } catch (e) {
-          logger.warning('[PromptHistory] bridge alias map decode failed', e);
-          _cachedBridgeAliases = const {};
-        }
-      } else {
-        _cachedBridgeAliases = const {};
-      }
-      _prefsLoaded = true;
-    } catch (e) {
-      logger.warning('[PromptHistory] prefs warmUp skipped', e);
-    }
-  }
-
-  Future<void> _loadCacheIntoMemory() async {
-    if (_cacheLoaded) return;
-    final db = await _db;
-    if (db == null) {
-      _cacheLoaded = true;
-      return;
-    }
-    try {
-      final results = await Future.wait([
-        db.query('prompt_history_cache'),
-        db.query('prompt_history_sync_status'),
-        db.query('prompt_history'),
-      ]);
-      final cacheRows = results[0];
-      final statusRows = results[1];
-      final legacyRows = results[2];
-
-      _cacheRows.clear();
-      for (final row in cacheRows) {
-        final cached = _cachedRowFromDbRow(row);
-        _cacheRows[cached.cacheKey] = cached;
-      }
-
-      _syncedRevisions.clear();
-      for (final row in statusRows) {
-        final bridgeId = row['bridge_id'] as String?;
-        final revision = row['revision'] as int?;
-        final error = row['error'] as String?;
-        if (bridgeId != null && revision != null && error == null) {
-          _syncedRevisions[bridgeId] = revision;
-        }
-      }
-
-      _legacyRows.clear();
-      for (final row in legacyRows) {
-        final entry = _legacyEntryFromRow(row);
-        final cached = _CachedPromptRow(
-          cacheKey: 'local\u0000${entry.id}',
-          bridgeId: 'local',
-          entry: entry,
-          isDeleted: false,
-        );
-        _legacyRows[cached.cacheKey] = cached;
-      }
-
-      _cacheLoaded = true;
-    } catch (e) {
-      logger.warning('[PromptHistory] cache warmUp failed', e);
-    }
-  }
-
-  @visibleForTesting
-  void invalidateMemoryCache() {
-    _cacheLoaded = false;
-    _prefsLoaded = false;
-    _cacheRows.clear();
-    _legacyRows.clear();
-    _syncedRevisions.clear();
-    _knownBridgeRevisions.clear();
-    _cachedClientDeviceId = null;
-    _cachedDefaultFilters = null;
-    _cachedFiltersExpanded = null;
-    _cachedSortOrder = null;
-    _cachedBridgeAliases = null;
-  }
-
-  /// Subscribes to live Bridge prompt history status and mutation updates so
-  /// the local cache stays fresh in the background without opening extra
-  /// WebSocket connections. Returns a callback that cancels the subscriptions.
-  VoidCallback attachToBridge(BridgeService bridgeService) {
-    final statusSub = bridgeService.promptHistoryStatus.listen((status) {
-      if (status.bridgeInstanceId.isEmpty) return;
-      _knownBridgeRevisions[status.bridgeInstanceId] = status.revision;
-      final localRev = _syncedRevisions[status.bridgeInstanceId];
-      final hasLocalRows = _hasRowsForBridge(status.bridgeInstanceId);
-      if (localRev == status.revision &&
-          (hasLocalRows || status.entryCount == 0)) {
-        return;
-      }
-      unawaited(syncConnectedBridge(bridgeService));
-    });
-
-    final mutationSub = bridgeService.promptHistoryMutationResults.listen((
-      result,
-    ) {
-      if (!result.success || result.entry == null) return;
-      final bridgeId =
-          result.bridgeInstanceId ??
-          bridgeService.promptHistoryBridgeId ??
-          bridgeIdForUrl(bridgeService.lastUrl);
-      if (bridgeId == null || bridgeId.isEmpty) return;
-      unawaited(
-        _applySingleServerEntry(
-          bridgeId: bridgeId,
-          bridgeUrl: _redactBridgeUrl(bridgeService.lastUrl ?? ''),
-          bridgeName: bridgeId,
-          entry: result.entry!,
-          revision: result.revision,
-        ),
-      );
-    });
-
-    return () {
-      unawaited(statusSub.cancel());
-      unawaited(mutationSub.cancel());
-    };
-  }
-
-  void dispose() {
-    unawaited(_changesController.close());
-  }
-
   Future<String> get clientDeviceId async {
-    if (_cachedClientDeviceId != null && _cachedClientDeviceId!.isNotEmpty) {
-      return _cachedClientDeviceId!;
-    }
     final prefs = await SharedPreferences.getInstance();
     final existing = prefs.getString(_clientDeviceIdKey);
-    if (existing != null && existing.isNotEmpty) {
-      _cachedClientDeviceId = existing;
-      return existing;
-    }
-    final value = generateUuidV4();
+    if (existing != null && existing.isNotEmpty) return existing;
+    final value = _uuid.v4();
     await prefs.setString(_clientDeviceIdKey, value);
-    _cachedClientDeviceId = value;
     return value;
   }
 
   Future<String> get clientName async => 'CC Pocket';
 
   Future<Map<String, String>> getBridgeAliasMap() async {
-    if (_cachedBridgeAliases != null) return _cachedBridgeAliases!;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_bridgeAliasMapKey);
-    if (raw == null || raw.isEmpty) {
-      _cachedBridgeAliases = const {};
-      return const {};
-    }
+    if (raw == null || raw.isEmpty) return const {};
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final mapped = decoded.map(
-        (key, value) => MapEntry(key, value as String),
-      );
-      _cachedBridgeAliases = mapped;
-      return mapped;
+      return decoded.map((key, value) => MapEntry(key, value as String));
     } catch (e) {
       logger.warning('[PromptHistory] bridge alias map decode failed', e);
       return const {};
@@ -623,116 +279,63 @@ class PromptHistoryService {
     required String canonicalBridgeId,
   }) async {
     if (aliasBridgeId.isEmpty || canonicalBridgeId.isEmpty) return;
-    final current = await getBridgeAliasMap();
-    if (current[aliasBridgeId] == canonicalBridgeId &&
-        current[canonicalBridgeId] == canonicalBridgeId) {
-      return;
-    }
-    final aliases = Map<String, String>.from(current);
+    final prefs = await SharedPreferences.getInstance();
+    final aliases = Map<String, String>.from(await getBridgeAliasMap());
     aliases[aliasBridgeId] = canonicalBridgeId;
     aliases[canonicalBridgeId] = canonicalBridgeId;
-    _cachedBridgeAliases = Map.unmodifiable(aliases);
-    final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_bridgeAliasMapKey, jsonEncode(aliases));
   }
 
   Future<PromptHistoryFilters> getDefaultFilters() async {
-    if (_cachedDefaultFilters != null) return _cachedDefaultFilters!;
     final prefs = await SharedPreferences.getInstance();
-    final filters = PromptHistoryFilters(
+    return PromptHistoryFilters(
       selfOnly: prefs.getBool(_defaultSelfOnlyKey) ?? false,
       currentProjectOnly: prefs.getBool(_defaultProjectOnlyKey) ?? false,
       currentBridgeOnly: prefs.getBool(_defaultBridgeOnlyKey) ?? false,
       favoritesOnly: prefs.getBool(_defaultFavoritesOnlyKey) ?? false,
       commandsOnly: prefs.getBool(_defaultCommandsOnlyKey) ?? false,
     );
-    _cachedDefaultFilters = filters;
-    _cachedSortOrder ??= _decodeSortOrder(
-      prefs.getString(_defaultSortOrderKey),
-    );
-    return filters;
   }
 
   Future<void> setDefaultFilters(PromptHistoryFilters filters) async {
-    _cachedDefaultFilters = filters;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await Future.wait([
-        prefs.setBool(_defaultSelfOnlyKey, filters.selfOnly),
-        prefs.setBool(_defaultProjectOnlyKey, filters.currentProjectOnly),
-        prefs.setBool(_defaultBridgeOnlyKey, filters.currentBridgeOnly),
-        prefs.setBool(_defaultFavoritesOnlyKey, filters.favoritesOnly),
-        prefs.setBool(_defaultCommandsOnlyKey, filters.commandsOnly),
-      ]);
-    } catch (e) {
-      logger.warning('[PromptHistory] setDefaultFilters failed', e);
-    }
+    final prefs = await SharedPreferences.getInstance();
+    await Future.wait([
+      prefs.setBool(_defaultSelfOnlyKey, filters.selfOnly),
+      prefs.setBool(_defaultProjectOnlyKey, filters.currentProjectOnly),
+      prefs.setBool(_defaultBridgeOnlyKey, filters.currentBridgeOnly),
+      prefs.setBool(_defaultFavoritesOnlyKey, filters.favoritesOnly),
+      prefs.setBool(_defaultCommandsOnlyKey, filters.commandsOnly),
+    ]);
   }
 
   Future<bool> getFiltersExpanded() async {
-    if (_cachedFiltersExpanded != null) return _cachedFiltersExpanded!;
     final prefs = await SharedPreferences.getInstance();
-    final value = prefs.getBool(_filtersExpandedKey) ?? false;
-    _cachedFiltersExpanded = value;
-    return value;
+    return prefs.getBool(_filtersExpandedKey) ?? false;
   }
 
   Future<void> setFiltersExpanded(bool value) async {
-    _cachedFiltersExpanded = value;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_filtersExpandedKey, value);
-    } catch (e) {
-      logger.warning('[PromptHistory] setFiltersExpanded failed', e);
-    }
-  }
-
-  Future<PromptSortOrder> getDefaultSortOrder() async {
-    if (_cachedSortOrder != null) return _cachedSortOrder!;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = _decodeSortOrder(prefs.getString(_defaultSortOrderKey));
-      _cachedSortOrder = value;
-      return value;
-    } catch (_) {
-      return PromptSortOrder.frequency;
-    }
-  }
-
-  Future<void> setDefaultSortOrder(PromptSortOrder sortOrder) async {
-    _cachedSortOrder = sortOrder;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_defaultSortOrderKey, sortOrder.name);
-    } catch (e) {
-      logger.warning('[PromptHistory] setDefaultSortOrder failed', e);
-    }
-  }
-
-  static PromptSortOrder _decodeSortOrder(String? raw) {
-    return switch (raw) {
-      'recency' => PromptSortOrder.recency,
-      'favoritesFirst' => PromptSortOrder.favoritesFirst,
-      _ => PromptSortOrder.frequency,
-    };
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_filtersExpandedKey, value);
   }
 
   Future<void> setDefaultSelfOnly(bool value) async {
-    final current = _cachedDefaultFilters;
-    if (current != null) {
-      _cachedDefaultFilters = current.copyWith(selfOnly: value);
-    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_defaultSelfOnlyKey, value);
   }
 
   Future<void> setDefaultFavoritesOnly(bool value) async {
-    final current = _cachedDefaultFilters;
-    if (current != null) {
-      _cachedDefaultFilters = current.copyWith(favoritesOnly: value);
-    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_defaultFavoritesOnlyKey, value);
+  }
+
+  Future<bool> isLegacyMigrationDismissed() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_legacyMigrationDismissedKey) ?? false;
+  }
+
+  Future<void> setLegacyMigrationDismissed(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_legacyMigrationDismissedKey, value);
   }
 
   String? bridgeIdForUrl(String? url) {
@@ -807,10 +410,6 @@ class PromptHistoryService {
     MachineManagerService? machineManager,
     BridgeService? bridgeService,
   }) async {
-    await warmUp();
-    if (bridgeService?.isSuspendedForBackground == true) {
-      return getSyncStatuses();
-    }
     final targets = <PromptHistorySyncTarget>[];
     final seen = <String>{};
     void addTarget(PromptHistorySyncTarget target) {
@@ -824,19 +423,7 @@ class PromptHistoryService {
 
     final currentUrl = bridgeService?.lastUrl;
     final currentBridgeId = bridgeIdForUrl(currentUrl);
-    final connectedCanonicalId =
-        bridgeService?.promptHistoryBridgeId ?? currentBridgeId;
-
-    String? connectedStatusId;
-    if (bridgeService != null &&
-        bridgeService.isConnected &&
-        currentUrl != null &&
-        connectedCanonicalId != null) {
-      seen.add(connectedCanonicalId);
-      if (currentBridgeId != null) seen.add(currentBridgeId);
-      connectedStatusId = await syncConnectedBridge(bridgeService);
-      if (connectedStatusId != null) seen.add(connectedStatusId);
-    } else if (currentUrl != null && currentBridgeId != null) {
+    if (currentUrl != null && currentBridgeId != null) {
       addTarget(
         PromptHistorySyncTarget(
           bridgeId: currentBridgeId,
@@ -846,223 +433,34 @@ class PromptHistoryService {
       );
     }
 
-    final tunnelService = _sshBridgeTunnelService;
-    final temporaryTunnelMachineIds = <String>{};
-    try {
-      if (machineManager != null &&
-          tunnelService?.isSuspendedForBackground != true) {
-        final aliases = await getBridgeAliasMap();
-        for (final item in machineManager.machinesWithStatus) {
-          if (item.status != MachineStatus.online) continue;
-          final machineId = item.machine.id;
-          final hadTunnel = tunnelService?.hasTunnel(machineId) ?? false;
-          final String bridgeUrl;
-          try {
-            bridgeUrl = await machineManager.buildWsUrl(machineId);
-          } catch (e) {
-            logger.warning(
-              '[PromptHistory] Failed to resolve URL for $machineId',
-              e,
-            );
-            continue;
-          }
-          if (!hadTunnel && (tunnelService?.hasTunnel(machineId) ?? false)) {
-            temporaryTunnelMachineIds.add(machineId);
-          }
-          final targetBridgeId = bridgeIdForUrl(bridgeUrl) ?? machineId;
-          final canonical = aliases[targetBridgeId] ?? targetBridgeId;
-          if (seen.contains(canonical) || seen.contains(targetBridgeId)) {
-            continue;
-          }
-          addTarget(
-            PromptHistorySyncTarget(
-              bridgeId: targetBridgeId,
-              bridgeUrl: bridgeUrl,
-              bridgeName: item.machine.displayName,
-            ),
-          );
-        }
-      }
-
-      final currentStatusIds = <String>{?connectedStatusId};
-      if (targets.isNotEmpty) {
-        final results = await Future.wait(targets.map(syncBridge));
-        for (final statusId in results) {
-          if (statusId != null) currentStatusIds.add(statusId);
-        }
-      }
-      if (currentStatusIds.isNotEmpty) {
-        await _pruneSyncStatuses(currentStatusIds);
-      }
-      return await getSyncStatuses();
-    } finally {
-      if (tunnelService != null && temporaryTunnelMachineIds.isNotEmpty) {
-        final activeBridgePort = _extractLoopbackPort(bridgeService?.lastUrl);
-        final activeTunnelMachineId = activeBridgePort != null
-            ? tunnelService.machineIdForLocalPort(activeBridgePort)
-            : null;
-        for (final machineId in temporaryTunnelMachineIds) {
-          if (machineId == activeTunnelMachineId) continue;
-          await tunnelService.closeForMachine(machineId);
-        }
+    if (machineManager != null) {
+      for (final item in machineManager.machinesWithStatus) {
+        if (item.status != MachineStatus.online) continue;
+        final bridgeUrl = await machineManager.buildWsUrl(item.machine.id);
+        addTarget(
+          PromptHistorySyncTarget(
+            bridgeId: bridgeIdForUrl(bridgeUrl) ?? item.machine.id,
+            bridgeUrl: bridgeUrl,
+            bridgeName: item.machine.displayName,
+          ),
+        );
       }
     }
+
+    final currentStatusIds = <String>{};
+    for (final target in targets) {
+      final statusId = await syncBridge(target);
+      if (statusId != null) currentStatusIds.add(statusId);
+    }
+    if (currentStatusIds.isNotEmpty) {
+      await _pruneSyncStatuses(currentStatusIds);
+    }
+    return getSyncStatuses();
   }
 
-  static int? _extractLoopbackPort(String? url) {
-    if (url == null || url.isEmpty) return null;
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasPort) return null;
-    if (uri.host != '127.0.0.1' && uri.host != 'localhost') return null;
-    return uri.port;
-  }
-
-  /// Syncs prompt history over the already-open [bridgeService] WebSocket
-  /// connection, avoiding a new TCP/WS handshake.
-  ///
-  /// When the Bridge has already advertised the same revision via
-  /// `prompt_history_status` and [force] is false, this returns immediately
-  /// without sending any network traffic.
-  Future<String?> syncConnectedBridge(
-    BridgeService bridgeService, {
-    bool force = false,
-  }) async {
-    final bridgeUrl = bridgeService.lastUrl;
-    if (!bridgeService.isConnected || bridgeUrl == null) return null;
+  Future<String?> syncBridge(PromptHistorySyncTarget target) async {
     final db = await _db;
     if (db == null) return null;
-
-    await warmUp();
-    final aliasBridgeId = bridgeIdForUrl(bridgeUrl);
-    final aliases = await getBridgeAliasMap();
-    final rawBridgeId = bridgeService.promptHistoryBridgeId ?? aliasBridgeId;
-    if (rawBridgeId == null || rawBridgeId.isEmpty) return null;
-    final canonicalId = aliases[rawBridgeId] ?? rawBridgeId;
-
-    final localRev = _syncedRevisions[canonicalId];
-    final knownRev = _knownBridgeRevisions[canonicalId];
-    if (!force &&
-        localRev != null &&
-        knownRev != null &&
-        localRev == knownRev &&
-        _hasRowsForBridge(canonicalId)) {
-      return canonicalId;
-    }
-
-    final inflight = _inFlightSyncs[canonicalId];
-    if (inflight != null) return inflight;
-
-    final future = _runSyncConnectedBridge(
-      bridgeService: bridgeService,
-      bridgeUrl: bridgeUrl,
-      aliasBridgeId: aliasBridgeId ?? canonicalId,
-      canonicalId: canonicalId,
-      sinceRevision: (!force && _hasRowsForBridge(canonicalId))
-          ? localRev
-          : null,
-    );
-    _inFlightSyncs[canonicalId] = future;
-    try {
-      return await future;
-    } finally {
-      if (identical(_inFlightSyncs[canonicalId], future)) {
-        _inFlightSyncs.remove(canonicalId);
-      }
-    }
-  }
-
-  Future<String?> _runSyncConnectedBridge({
-    required BridgeService bridgeService,
-    required String bridgeUrl,
-    required String aliasBridgeId,
-    required String canonicalId,
-    required int? sinceRevision,
-  }) async {
-    final clientId = await clientDeviceId;
-    final name = await clientName;
-    final completer = Completer<ServerMessage>();
-
-    late final StreamSubscription<PromptHistorySyncResultMessage> resultSub;
-    late final StreamSubscription<ServerMessage> messageSub;
-
-    void finish(ServerMessage message) {
-      if (!completer.isCompleted) completer.complete(message);
-    }
-
-    resultSub = bridgeService.promptHistorySyncResults.listen(finish);
-    messageSub = bridgeService.messages.listen((msg) {
-      if (msg is ErrorMessage &&
-          (msg.errorCode == 'unsupported_message' ||
-              msg.errorCode == 'incompatible_protocol')) {
-        finish(msg);
-      }
-    });
-
-    try {
-      bridgeService.requestPromptHistorySync(
-        clientId: clientId,
-        clientName: name,
-        sinceRevision: sinceRevision,
-        includeDeleted: true,
-      );
-      final result = await completer.future.timeout(_syncTimeout);
-      return await _handleSyncResult(
-        result: result,
-        aliasBridgeId: aliasBridgeId,
-        fallbackBridgeId: canonicalId,
-        bridgeUrl: bridgeUrl,
-        bridgeName: canonicalId,
-      );
-    } catch (e) {
-      await _upsertSyncStatus(
-        bridgeId: canonicalId,
-        bridgeUrl: _redactBridgeUrl(bridgeUrl),
-        bridgeName: canonicalId,
-        error: '$e',
-      );
-      return canonicalId;
-    } finally {
-      unawaited(resultSub.cancel());
-      unawaited(messageSub.cancel());
-    }
-  }
-
-  Future<String?> syncBridge(
-    PromptHistorySyncTarget target, {
-    bool force = false,
-  }) async {
-    final db = await _db;
-    if (db == null) return null;
-    await warmUp();
-    final aliases = await getBridgeAliasMap();
-    final canonicalId = aliases[target.bridgeId] ?? target.bridgeId;
-
-    final inflight = _inFlightSyncs[canonicalId];
-    if (inflight != null) return inflight;
-
-    final localRev = _syncedRevisions[canonicalId];
-    final sinceRevision = (!force && _hasRowsForBridge(canonicalId))
-        ? localRev
-        : null;
-
-    final future = _runSyncBridgeSocket(
-      target: target,
-      sinceRevision: sinceRevision,
-    );
-    _inFlightSyncs[canonicalId] = future;
-    try {
-      return await future;
-    } finally {
-      if (identical(_inFlightSyncs[canonicalId], future)) {
-        _inFlightSyncs.remove(canonicalId);
-      }
-    }
-  }
-
-  Future<String?> _runSyncBridgeSocket({
-    required PromptHistorySyncTarget target,
-    required int? sinceRevision,
-  }) async {
     final clientId = await clientDeviceId;
     final name = await clientName;
     WebSocketChannel? channel;
@@ -1074,18 +472,51 @@ class PromptHistoryService {
         syncRequest: ClientMessage.syncPromptHistory(
           clientId: clientId,
           clientName: name,
-          sinceRevision: sinceRevision,
           includeDeleted: true,
         ),
       ).timeout(_syncTimeout);
 
-      return await _handleSyncResult(
-        result: result,
-        aliasBridgeId: target.bridgeId,
-        fallbackBridgeId: target.bridgeId,
-        bridgeUrl: target.bridgeUrl,
-        bridgeName: target.bridgeName,
-      );
+      if (result is PromptHistorySyncResultMessage && result.success) {
+        final syncedAt =
+            result.syncedAt ?? DateTime.now().toUtc().toIso8601String();
+        final canonicalBridgeId = result.bridgeInstanceId ?? target.bridgeId;
+        await _rememberBridgeAlias(
+          aliasBridgeId: target.bridgeId,
+          canonicalBridgeId: canonicalBridgeId,
+        );
+        await _upsertCacheEntries(
+          bridgeId: canonicalBridgeId,
+          aliasBridgeIds: [target.bridgeId],
+          bridgeUrl: _redactBridgeUrl(target.bridgeUrl),
+          bridgeName: target.bridgeName,
+          revision: result.revision ?? 0,
+          syncedAt: syncedAt,
+          entries: result.entries,
+        );
+        await _upsertSyncStatus(
+          bridgeId: canonicalBridgeId,
+          aliasBridgeIds: [target.bridgeId],
+          bridgeUrl: _redactBridgeUrl(target.bridgeUrl),
+          bridgeName: target.bridgeName,
+          lastSyncAt: syncedAt,
+          revision: result.revision ?? 0,
+          entryCount: result.entries
+              .where((entry) => entry.deletedAt == null)
+              .length,
+        );
+        return canonicalBridgeId;
+      } else {
+        final error = result is ErrorMessage
+            ? result.message
+            : (result as PromptHistorySyncResultMessage).error;
+        await _upsertSyncStatus(
+          bridgeId: target.bridgeId,
+          bridgeUrl: _redactBridgeUrl(target.bridgeUrl),
+          bridgeName: target.bridgeName,
+          error: error ?? 'Sync failed',
+        );
+        return target.bridgeId;
+      }
     } catch (e) {
       await _upsertSyncStatus(
         bridgeId: target.bridgeId,
@@ -1096,68 +527,6 @@ class PromptHistoryService {
       return target.bridgeId;
     } finally {
       unawaited(channel?.sink.close());
-    }
-  }
-
-  Future<String?> _handleSyncResult({
-    required ServerMessage result,
-    required String aliasBridgeId,
-    required String fallbackBridgeId,
-    required String bridgeUrl,
-    required String bridgeName,
-  }) async {
-    final redactedUrl = _redactBridgeUrl(bridgeUrl);
-    if (result is PromptHistorySyncResultMessage && result.success) {
-      final syncedAt =
-          result.syncedAt ?? DateTime.now().toUtc().toIso8601String();
-      final canonicalBridgeId = result.bridgeInstanceId ?? fallbackBridgeId;
-      final revision = result.revision ?? 0;
-      await _rememberBridgeAlias(
-        aliasBridgeId: aliasBridgeId,
-        canonicalBridgeId: canonicalBridgeId,
-      );
-
-      final isNoChange = !result.fullSnapshot && result.entries.isEmpty;
-      if (!isNoChange) {
-        await _upsertCacheEntries(
-          bridgeId: canonicalBridgeId,
-          aliasBridgeIds: [aliasBridgeId],
-          bridgeUrl: redactedUrl,
-          bridgeName: bridgeName,
-          revision: revision,
-          syncedAt: syncedAt,
-          entries: result.entries,
-        );
-      }
-
-      _syncedRevisions[canonicalBridgeId] = revision;
-      _knownBridgeRevisions[canonicalBridgeId] = revision;
-
-      final entryCount = isNoChange
-          ? _activeCountForBridge(canonicalBridgeId)
-          : result.entries.where((entry) => entry.deletedAt == null).length;
-
-      await _upsertSyncStatus(
-        bridgeId: canonicalBridgeId,
-        aliasBridgeIds: [aliasBridgeId],
-        bridgeUrl: redactedUrl,
-        bridgeName: bridgeName,
-        lastSyncAt: syncedAt,
-        revision: revision,
-        entryCount: entryCount,
-      );
-      return canonicalBridgeId;
-    } else {
-      final error = result is ErrorMessage
-          ? result.message
-          : (result as PromptHistorySyncResultMessage).error;
-      await _upsertSyncStatus(
-        bridgeId: fallbackBridgeId,
-        bridgeUrl: redactedUrl,
-        bridgeName: bridgeName,
-        error: error ?? 'Sync failed',
-      );
-      return fallbackBridgeId;
     }
   }
 
@@ -1236,35 +605,6 @@ class PromptHistoryService {
   // Querying
   // ---------------------------------------------------------------------------
 
-  /// Synchronous in-memory query returning entries, total count, and pagination
-  /// state. Returns `null` if the memory cache has not finished warming up yet.
-  PromptHistoryPage? getPromptsPageSync({
-    PromptSortOrder sort = PromptSortOrder.recency,
-    String? projectPath,
-    PromptHistoryFilters filters = const PromptHistoryFilters(),
-    String? currentProjectPath,
-    String? currentProjectId,
-    String? currentBridgeId,
-    String query = '',
-    int limit = 50,
-    int offset = 0,
-  }) {
-    if (!_cacheLoaded) return null;
-    final clientId = _cachedClientDeviceId ?? '';
-    return _queryPageFromMemory(
-      sort: sort,
-      projectPath: projectPath,
-      filters: filters,
-      clientId: clientId,
-      currentProjectPath: currentProjectPath,
-      currentProjectId: currentProjectId,
-      currentBridgeId: currentBridgeId,
-      query: query,
-      limit: limit,
-      offset: offset,
-    );
-  }
-
   Future<List<PromptHistoryEntry>> getPrompts({
     PromptSortOrder sort = PromptSortOrder.recency,
     String? projectPath,
@@ -1273,124 +613,43 @@ class PromptHistoryService {
     String? currentProjectPath,
     String? currentProjectId,
     String? currentBridgeId,
-    String query = '',
     int limit = 30,
     int offset = 0,
   }) async {
     final db = await _db;
     if (db == null) return const [];
 
-    if (!_cacheLoaded) {
-      await _loadCacheIntoMemory();
-    }
-    final clientId = await clientDeviceId;
-    final page = _queryPageFromMemory(
-      sort: sort,
-      projectPath: projectPath,
-      filters: filters,
-      clientId: clientId,
-      currentProjectPath: currentProjectPath,
-      currentProjectId: currentProjectId,
-      currentBridgeId: currentBridgeId,
-      query: query,
-      limit: limit,
-      offset: offset,
-    );
-    return page.entries;
-  }
-
-  PromptHistoryPage _queryPageFromMemory({
-    required PromptSortOrder sort,
-    String? projectPath,
-    required PromptHistoryFilters filters,
-    required String clientId,
-    String? currentProjectPath,
-    String? currentProjectId,
-    String? currentBridgeId,
-    required String query,
-    required int limit,
-    required int offset,
-  }) {
-    final queryTerms = _parseQueryTerms(query);
-    final useLegacy = _cacheRows.isEmpty && _legacyRows.isNotEmpty;
-    final sourceRows = useLegacy ? _legacyRows.values : _cacheRows.values;
-
-    final merged = <String, PromptHistoryEntry>{};
-    for (final row in sourceRows) {
-      if (row.isDeleted) continue;
-      if (queryTerms.isNotEmpty &&
-          !_matchesQueryTerms(row.searchHaystackLower, queryTerms)) {
-        continue;
-      }
-      final entry = row.entry;
-      if (!useLegacy) {
-        if (!matchesFilters(
-          entry,
-          projectPath: projectPath,
-          filters: filters,
-          clientId: clientId,
-          currentProjectPath: currentProjectPath,
-          currentProjectId: currentProjectId,
-          currentBridgeId: currentBridgeId,
-        )) {
-          continue;
-        }
-      } else {
-        if (projectPath != null && entry.projectPath != projectPath) continue;
-        if (filters.favoritesOnly && !entry.isFavorite) continue;
-        if (filters.commandsOnly && entry.commandKind == 'none') continue;
-        if (filters.currentProjectOnly) {
-          if (currentProjectPath == null ||
-              currentProjectPath.trim().isEmpty ||
-              entry.projectPath.trim().isEmpty ||
-              entry.projectPath != currentProjectPath) {
-            continue;
-          }
-        }
-      }
-
-      final current = merged[row.displayKey];
-      if (current == null) {
-        merged[row.displayKey] = entry;
-      } else {
-        merged[row.displayKey] = current.lastUsedAt.isAfter(entry.lastUsedAt)
-            ? current.merge(entry)
-            : entry.merge(current);
-      }
-    }
-
-    final sorted = merged.values.toList()..sort(_sorter(sort));
-    final totalCount = sorted.length;
-    if (offset >= totalCount) {
-      return PromptHistoryPage(
-        entries: const [],
-        totalCount: totalCount,
-        hasMore: false,
+    final rows = await db.query('prompt_history_cache');
+    if (rows.isEmpty) {
+      return _getLegacyPrompts(
+        sort: sort,
+        projectPath: projectPath,
+        limit: limit,
+        offset: offset,
       );
     }
-    final end = (offset + limit) < totalCount ? offset + limit : totalCount;
-    return PromptHistoryPage(
-      entries: sorted.sublist(offset, end),
-      totalCount: totalCount,
-      hasMore: end < totalCount,
-    );
-  }
 
-  static List<String> _parseQueryTerms(String query) {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return const [];
-    return trimmed
-        .toLowerCase()
-        .split(_whitespacePattern)
-        .where((term) => term.isNotEmpty)
-        .toList();
-  }
-
-  static bool _matchesQueryTerms(String haystackLower, List<String> terms) {
-    for (final term in terms) {
-      if (!haystackLower.contains(term)) return false;
+    final clientId = await clientDeviceId;
+    final filtered = <PromptHistoryEntry>[];
+    for (final row in rows) {
+      if (row['deleted_at'] != null) continue;
+      final entry = _entryFromCacheRow(row);
+      if (!matchesFilters(
+        entry,
+        projectPath: projectPath,
+        filters: filters,
+        clientId: clientId,
+        currentProjectPath: currentProjectPath,
+        currentProjectId: currentProjectId,
+        currentBridgeId: currentBridgeId,
+      )) {
+        continue;
+      }
+      filtered.add(entry);
     }
-    return true;
+
+    final entries = mergeEntriesForDisplay(filtered, sort: sort);
+    return entries.skip(offset).take(limit).toList();
   }
 
   static List<PromptHistoryEntry> mergeEntriesForDisplay(
@@ -1410,15 +669,6 @@ class PromptHistoryService {
           : entry.merge(current);
     }
     return merged.values.toList()..sort(_sorter(sort));
-  }
-
-  /// Whether [text] contains every whitespace-separated word of [query],
-  /// ignoring case. An empty query matches everything.
-  static bool matchesQuery(String text, String query) {
-    final terms = _parseQueryTerms(query);
-    if (terms.isEmpty) return true;
-    final haystack = text.toLowerCase();
-    return _matchesQueryTerms(haystack, terms);
   }
 
   static bool matchesFilters(
@@ -1470,6 +720,43 @@ class PromptHistoryService {
     return rows.map((r) => r['project_path'] as String).toList();
   }
 
+  Future<bool> hasLegacyHistory() async {
+    final db = await _db;
+    if (db == null) return false;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS count FROM prompt_history',
+    );
+    return (rows.first['count'] as int? ?? 0) > 0;
+  }
+
+  Future<List<PromptHistoryServerEntry>> legacyEntriesForImport() async {
+    final db = await _db;
+    if (db == null) return const [];
+    final rows = await db.query('prompt_history');
+    return rows.map((row) {
+      final text = row['text'] as String;
+      final projectPath = row['project_path'] as String? ?? '';
+      final createdAt = _millisToIso(row['created_at'] as int?);
+      final lastUsedAt = _millisToIso(row['last_used_at'] as int?);
+      return PromptHistoryServerEntry(
+        id: _stableId(text, projectPath),
+        text: text,
+        projectPath: projectPath,
+        totalUseCount: row['use_count'] as int? ?? 1,
+        isFavorite: (row['is_favorite'] as int? ?? 0) == 1,
+        createdAt: createdAt,
+        lastUsedAt: lastUsedAt,
+        updatedAt: lastUsedAt,
+        favoriteUpdatedAt: (row['is_favorite'] as int? ?? 0) == 1
+            ? lastUsedAt
+            : null,
+        commandKind: _detectCommandKind(text),
+        clientStats: const {},
+        sessionStats: const {},
+      );
+    }).toList();
+  }
+
   // ---------------------------------------------------------------------------
   // Mutations
   // ---------------------------------------------------------------------------
@@ -1484,40 +771,16 @@ class PromptHistoryService {
     }
     final db = await _db;
     if (db == null) return false;
-
-    final nowDt = DateTime.now().toUtc();
-    final now = nowDt.toIso8601String();
-    final matchingKeys = _matchingMemoryKeys(id, sources);
-
-    bool newValue;
-    if (_cacheLoaded && matchingKeys.isNotEmpty) {
-      newValue = !matchingKeys.any(
-        (key) => _cacheRows[key]?.entry.isFavorite == true,
-      );
-      for (final key in matchingKeys) {
-        final existing = _cacheRows[key];
-        if (existing != null) {
-          _cacheRows[key] = existing.copyWith(
-            entry: existing.entry.copyWith(
-              isFavorite: newValue,
-              updatedAt: nowDt,
-            ),
-          );
-        }
-      }
-      _notifyChanges();
-    } else {
-      final sourceWhere = _sourceWhereClause(id, sources);
-      final rows = await db.query(
-        'prompt_history_cache',
-        where: '${sourceWhere.where} AND deleted_at IS NULL',
-        whereArgs: sourceWhere.args,
-      );
-      if (rows.isEmpty) return false;
-      newValue = !rows.any((row) => (row['is_favorite'] as int? ?? 0) == 1);
-    }
-
     final sourceWhere = _sourceWhereClause(id, sources);
+    final rows = await db.query(
+      'prompt_history_cache',
+      where: '${sourceWhere.where} AND deleted_at IS NULL',
+      whereArgs: sourceWhere.args,
+    );
+    if (rows.isEmpty) return false;
+
+    final newValue = !rows.any((row) => (row['is_favorite'] as int? ?? 0) == 1);
+    final now = DateTime.now().toUtc().toIso8601String();
     await db.update(
       'prompt_history_cache',
       {
@@ -1556,24 +819,7 @@ class PromptHistoryService {
     }
     final db = await _db;
     if (db == null) return;
-    final nowDt = DateTime.now().toUtc();
-    final now = nowDt.toIso8601String();
-
-    if (_cacheLoaded) {
-      var changed = false;
-      for (final key in _matchingMemoryKeys(id, sources)) {
-        final existing = _cacheRows[key];
-        if (existing != null && !existing.isDeleted) {
-          _cacheRows[key] = existing.copyWith(
-            isDeleted: true,
-            entry: existing.entry.copyWith(updatedAt: nowDt),
-          );
-          changed = true;
-        }
-      }
-      if (changed) _notifyChanges();
-    }
-
+    final now = DateTime.now().toUtc().toIso8601String();
     final sourceWhere = _sourceWhereClause(id, sources);
     await db.update(
       'prompt_history_cache',
@@ -1596,55 +842,60 @@ class PromptHistoryService {
     }
   }
 
-  /// Restores a previously deleted prompt history entry (used for Undo).
-  Future<void> restore(
-    PromptHistoryEntry entry, {
-    BridgeService? bridgeService,
+  Future<bool> importLegacyToCurrentBridge({
+    required BridgeService bridgeService,
   }) async {
-    if (entry.isLegacy) {
-      await _restoreLegacy(entry);
-      return;
-    }
-    final db = await _db;
-    if (db == null) return;
-    final nowDt = DateTime.now().toUtc();
-    final now = nowDt.toIso8601String();
-
-    if (_cacheLoaded) {
-      var changed = false;
-      for (final key in _matchingMemoryKeys(entry.id, entry.sources)) {
-        final existing = _cacheRows[key];
-        if (existing != null && existing.isDeleted) {
-          _cacheRows[key] = existing.copyWith(
-            isDeleted: false,
-            entry: existing.entry.copyWith(updatedAt: nowDt),
-          );
-          changed = true;
-        }
-      }
-      if (changed) _notifyChanges();
-    }
-
-    final sourceWhere = _sourceWhereClause(entry.id, entry.sources);
-    await db.update(
-      'prompt_history_cache',
-      {'deleted_at': null, 'updated_at': now},
-      where: sourceWhere.where,
-      whereArgs: sourceWhere.args,
+    final entries = await legacyEntriesForImport();
+    if (entries.isEmpty || !bridgeService.isConnected) return false;
+    final bridgeUrl = bridgeService.lastUrl;
+    final bridgeId =
+        bridgeService.promptHistoryBridgeId ?? bridgeIdForUrl(bridgeUrl);
+    final resultFuture = bridgeService.promptHistorySyncResults.first.timeout(
+      _syncTimeout,
     );
-    for (final mutationId in _mutationIdsForConnectedBridge(
-      entry.id,
-      entry.sources,
-      bridgeService,
-    )) {
-      bridgeService?.send(
-        ClientMessage.mutatePromptHistory(
-          id: mutationId,
-          action: 'restore',
-          updatedAt: now,
-        ),
-      );
+    bridgeService.send(
+      ClientMessage.importPromptHistoryV1(
+        clientId: await clientDeviceId,
+        clientName: await clientName,
+        entries: entries,
+      ),
+    );
+    try {
+      final result = await resultFuture;
+      if (result.success && bridgeUrl != null && bridgeId != null) {
+        final syncedAt =
+            result.syncedAt ?? DateTime.now().toUtc().toIso8601String();
+        final canonicalBridgeId = result.bridgeInstanceId ?? bridgeId;
+        await _rememberBridgeAlias(
+          aliasBridgeId: bridgeId,
+          canonicalBridgeId: canonicalBridgeId,
+        );
+        await _upsertCacheEntries(
+          bridgeId: canonicalBridgeId,
+          aliasBridgeIds: [bridgeId],
+          bridgeUrl: _redactBridgeUrl(bridgeUrl),
+          bridgeName: canonicalBridgeId,
+          revision: result.revision ?? 0,
+          syncedAt: syncedAt,
+          entries: result.entries,
+        );
+        await _upsertSyncStatus(
+          bridgeId: canonicalBridgeId,
+          aliasBridgeIds: [bridgeId],
+          bridgeUrl: _redactBridgeUrl(bridgeUrl),
+          bridgeName: canonicalBridgeId,
+          lastSyncAt: syncedAt,
+          revision: result.revision ?? 0,
+          entryCount: result.entries
+              .where((entry) => entry.deletedAt == null)
+              .length,
+        );
+        return true;
+      }
+    } catch (e) {
+      logger.warning('[PromptHistory] import result wait failed', e);
     }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -1653,40 +904,6 @@ class PromptHistoryService {
 
   bool _shouldRecord(String text) =>
       text.isNotEmpty && text.length >= 5 && text.length <= 2000;
-
-  bool _hasRowsForBridge(String bridgeId) =>
-      _cacheRows.values.any((row) => row.bridgeId == bridgeId);
-
-  int _activeCountForBridge(String bridgeId) => _cacheRows.values
-      .where((row) => row.bridgeId == bridgeId && !row.isDeleted)
-      .length;
-
-  List<String> _matchingMemoryKeys(
-    String fallbackId,
-    List<PromptHistorySource> sources,
-  ) {
-    final cacheSources = sources
-        .where((source) => !source.id.startsWith('v1_'))
-        .toList();
-    if (cacheSources.isEmpty) {
-      return [
-        for (final row in _cacheRows.values)
-          if (row.entry.id == fallbackId) row.cacheKey,
-      ];
-    }
-    final keys = <String>[];
-    for (final source in cacheSources) {
-      if (source.bridgeId.isEmpty) {
-        for (final row in _cacheRows.values) {
-          if (row.entry.id == source.id) keys.add(row.cacheKey);
-        }
-      } else {
-        final key = '${source.bridgeId}\u0000${source.id}';
-        if (_cacheRows.containsKey(key)) keys.add(key);
-      }
-    }
-    return keys;
-  }
 
   Future<void> _recordPromptV1(String text, {String projectPath = ''}) async {
     final db = await _db;
@@ -1702,7 +919,7 @@ class PromptHistoryService {
     );
     if (updated == 0) {
       try {
-        final id = await db.insert('prompt_history', {
+        await db.insert('prompt_history', {
           'text': text,
           'project_path': projectPath,
           'use_count': 1,
@@ -1710,25 +927,6 @@ class PromptHistoryService {
           'created_at': now,
           'last_used_at': now,
         });
-        if (_cacheLoaded) {
-          final entry = _legacyEntryFromRow({
-            'id': id,
-            'text': text,
-            'project_path': projectPath,
-            'use_count': 1,
-            'is_favorite': 0,
-            'created_at': now,
-            'last_used_at': now,
-          });
-          final cached = _CachedPromptRow(
-            cacheKey: 'local\u0000${entry.id}',
-            bridgeId: 'local',
-            entry: entry,
-            isDeleted: false,
-          );
-          _legacyRows[cached.cacheKey] = cached;
-          if (_cacheRows.isEmpty) _notifyChanges();
-        }
       } catch (e) {
         logger.warning('[PromptHistory] v1 insert conflict, updating', e);
         await db.rawUpdate(
@@ -1740,95 +938,60 @@ class PromptHistoryService {
           [now, text, projectPath],
         );
       }
-    } else if (_cacheLoaded) {
-      final nowDt = DateTime.fromMillisecondsSinceEpoch(now);
-      for (final entry in _legacyRows.entries.toList()) {
-        if (entry.value.entry.text == text &&
-            entry.value.entry.projectPath == projectPath) {
-          _legacyRows[entry.key] = entry.value.copyWith(
-            entry: entry.value.entry.copyWith(
-              useCount: entry.value.entry.useCount + 1,
-              lastUsedAt: nowDt,
-              updatedAt: nowDt,
-            ),
-          );
-        }
-      }
-      if (_cacheRows.isEmpty) _notifyChanges();
     }
+  }
+
+  Future<List<PromptHistoryEntry>> _getLegacyPrompts({
+    required PromptSortOrder sort,
+    String? projectPath,
+    required int limit,
+    required int offset,
+  }) async {
+    final db = await _db;
+    if (db == null) return const [];
+    final where = <String>[];
+    final args = <dynamic>[];
+    if (projectPath != null) {
+      where.add('project_path = ?');
+      args.add(projectPath);
+    }
+    final whereClause = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
+    final orderBy = switch (sort) {
+      PromptSortOrder.recency => 'last_used_at DESC',
+      PromptSortOrder.frequency => 'use_count DESC, last_used_at DESC',
+      PromptSortOrder.favoritesFirst => 'is_favorite DESC, last_used_at DESC',
+    };
+    final rows = await db.rawQuery(
+      'SELECT * FROM prompt_history $whereClause ORDER BY $orderBy LIMIT ? OFFSET ?',
+      [...args, limit, offset],
+    );
+    return rows.map(_legacyEntryFromRow).toList();
   }
 
   Future<bool> _toggleLegacyFavorite(int id) async {
     final db = await _db;
     if (db == null) return false;
-    final cacheKey = 'local\u0000v1_$id';
-    final cached = _legacyRows[cacheKey];
-    bool newValue;
-    if (_cacheLoaded && cached != null) {
-      newValue = !cached.entry.isFavorite;
-      _legacyRows[cacheKey] = cached.copyWith(
-        entry: cached.entry.copyWith(isFavorite: newValue),
-      );
-      if (_cacheRows.isEmpty) _notifyChanges();
-    } else {
-      final rows = await db.query(
-        'prompt_history',
-        columns: ['is_favorite'],
-        where: 'id = ?',
-        whereArgs: [id],
-      );
-      if (rows.isEmpty) return false;
-      newValue = (rows.first['is_favorite'] as int) != 1;
-    }
-    await db.update(
+    final rows = await db.query(
       'prompt_history',
-      {'is_favorite': newValue ? 1 : 0},
+      columns: ['is_favorite'],
       where: 'id = ?',
       whereArgs: [id],
     );
-    return newValue;
+    if (rows.isEmpty) return false;
+    final current = (rows.first['is_favorite'] as int) == 1;
+    await db.update(
+      'prompt_history',
+      {'is_favorite': current ? 0 : 1},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    return !current;
   }
 
   Future<void> _deleteLegacy(int id) async {
     final db = await _db;
     if (db == null) return;
-    if (_cacheLoaded) {
-      final removed = _legacyRows.remove('local\u0000v1_$id');
-      if (removed != null && _cacheRows.isEmpty) _notifyChanges();
-    }
     await db.delete('prompt_history', where: 'id = ?', whereArgs: [id]);
-  }
-
-  Future<void> _restoreLegacy(PromptHistoryEntry entry) async {
-    final db = await _db;
-    if (db == null) return;
-    final id = await db.insert('prompt_history', {
-      'text': entry.text,
-      'project_path': entry.projectPath,
-      'use_count': entry.useCount,
-      'is_favorite': entry.isFavorite ? 1 : 0,
-      'created_at': entry.createdAt.millisecondsSinceEpoch,
-      'last_used_at': entry.lastUsedAt.millisecondsSinceEpoch,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    if (_cacheLoaded) {
-      final restored = _legacyEntryFromRow({
-        'id': id,
-        'text': entry.text,
-        'project_path': entry.projectPath,
-        'use_count': entry.useCount,
-        'is_favorite': entry.isFavorite ? 1 : 0,
-        'created_at': entry.createdAt.millisecondsSinceEpoch,
-        'last_used_at': entry.lastUsedAt.millisecondsSinceEpoch,
-      });
-      final cached = _CachedPromptRow(
-        cacheKey: 'local\u0000${restored.id}',
-        bridgeId: 'local',
-        entry: restored,
-        isDeleted: false,
-      );
-      _legacyRows[cached.cacheKey] = cached;
-      if (_cacheRows.isEmpty) _notifyChanges();
-    }
   }
 
   Future<void> _recordCacheUse({
@@ -1847,9 +1010,6 @@ class PromptHistoryService {
     final db = await _db;
     if (db == null) return;
     final id = _stableId(text, projectPath, projectId: projectId);
-    final cacheKey = '$bridgeId\u0000$id';
-    final usedAtDt = _parseIso(usedAt);
-
     final rows = await db.query(
       'prompt_history_cache',
       where: 'id = ? AND bridge_id = ?',
@@ -1858,41 +1018,42 @@ class PromptHistoryService {
     );
 
     if (rows.isEmpty) {
-      final serverEntry = PromptHistoryServerEntry(
-        id: id,
-        text: text,
-        projectPath: projectPath,
-        projectId: projectId,
-        projectName: projectName,
-        totalUseCount: 1,
-        isFavorite: false,
-        createdAt: usedAt,
-        lastUsedAt: usedAt,
-        updatedAt: usedAt,
-        commandKind: _detectCommandKind(text),
-        clientStats: {
-          clientId: PromptHistoryClientStat(
-            useCount: 1,
-            lastUsedAt: usedAt,
-            clientName: clientName,
-          ),
-        },
-        sessionStats: sessionId == null
-            ? const {}
-            : {
-                sessionId: PromptHistorySessionStat(
-                  useCount: 1,
-                  lastUsedAt: usedAt,
-                ),
-              },
-      );
-      await _upsertSingleCacheRow(
+      await _upsertCacheEntries(
         bridgeId: bridgeId,
         bridgeUrl: bridgeUrl,
         bridgeName: bridgeName,
-        revision: _syncedRevisions[bridgeId] ?? 0,
+        revision: 0,
         syncedAt: usedAt,
-        entry: serverEntry,
+        entries: [
+          PromptHistoryServerEntry(
+            id: id,
+            text: text,
+            projectPath: projectPath,
+            projectId: projectId,
+            projectName: projectName,
+            totalUseCount: 1,
+            isFavorite: false,
+            createdAt: usedAt,
+            lastUsedAt: usedAt,
+            updatedAt: usedAt,
+            commandKind: _detectCommandKind(text),
+            clientStats: {
+              clientId: PromptHistoryClientStat(
+                useCount: 1,
+                lastUsedAt: usedAt,
+                clientName: clientName,
+              ),
+            },
+            sessionStats: sessionId == null
+                ? const {}
+                : {
+                    sessionId: PromptHistorySessionStat(
+                      useCount: 1,
+                      lastUsedAt: usedAt,
+                    ),
+                  },
+          ),
+        ],
       );
       return;
     }
@@ -1915,61 +1076,17 @@ class PromptHistoryService {
       );
     }
 
-    final newCount = (row['total_use_count'] as int? ?? 0) + 1;
-    final newLastUsed = _maxIso(
-      row['last_used_at'] as String? ?? usedAt,
-      usedAt,
-    );
-    final newUpdated = _maxIso(row['updated_at'] as String? ?? usedAt, usedAt);
-
-    if (_cacheLoaded) {
-      final existing = _cacheRows[cacheKey];
-      if (existing != null) {
-        _cacheRows[cacheKey] = existing.copyWith(
-          isDeleted: false,
-          entry: existing.entry.copyWith(
-            projectId: projectId ?? existing.entry.projectId,
-            workspaceProjectName:
-                projectName ?? existing.entry.workspaceProjectName,
-            useCount: newCount,
-            lastUsedAt: _parseIso(newLastUsed),
-            updatedAt: _parseIso(newUpdated),
-            clientStats: clients,
-            sessionStats: sessions,
-          ),
-        );
-        _notifyChanges();
-      } else {
-        final built = _cachedRowFromDbRow({
-          ...row,
-          'project_id': projectId ?? row['project_id'],
-          'project_name': projectName ?? row['project_name'],
-          'total_use_count': newCount,
-          'last_used_at': newLastUsed,
-          'updated_at': newUpdated,
-          'deleted_at': null,
-          'client_stats_json': jsonEncode(
-            clients.map((key, value) => MapEntry(key, value.toJson())),
-          ),
-          'session_stats_json': jsonEncode(
-            sessions.map((key, value) => MapEntry(key, value.toJson())),
-          ),
-        });
-        _cacheRows[cacheKey] = built.copyWith(
-          entry: built.entry.copyWith(lastUsedAt: usedAtDt),
-        );
-        _notifyChanges();
-      }
-    }
-
     await db.update(
       'prompt_history_cache',
       {
         'project_id': projectId,
         'project_name': projectName,
-        'total_use_count': newCount,
-        'last_used_at': newLastUsed,
-        'updated_at': newUpdated,
+        'total_use_count': (row['total_use_count'] as int? ?? 0) + 1,
+        'last_used_at': _maxIso(
+          row['last_used_at'] as String? ?? usedAt,
+          usedAt,
+        ),
+        'updated_at': _maxIso(row['updated_at'] as String? ?? usedAt, usedAt),
         'deleted_at': null,
         'client_stats_json': jsonEncode(
           clients.map((key, value) => MapEntry(key, value.toJson())),
@@ -1984,84 +1101,6 @@ class PromptHistoryService {
     );
   }
 
-  Future<void> _applySingleServerEntry({
-    required String bridgeId,
-    required String bridgeUrl,
-    required String bridgeName,
-    required PromptHistoryServerEntry entry,
-    int? revision,
-  }) async {
-    final syncedAt = DateTime.now().toUtc().toIso8601String();
-    final effectiveRevision = revision ?? _syncedRevisions[bridgeId] ?? 0;
-    await _upsertSingleCacheRow(
-      bridgeId: bridgeId,
-      bridgeUrl: bridgeUrl,
-      bridgeName: bridgeName,
-      revision: effectiveRevision,
-      syncedAt: syncedAt,
-      entry: entry,
-    );
-    if (revision != null) {
-      _syncedRevisions[bridgeId] = revision;
-      _knownBridgeRevisions[bridgeId] = revision;
-      await _upsertSyncStatus(
-        bridgeId: bridgeId,
-        bridgeUrl: bridgeUrl,
-        bridgeName: bridgeName,
-        lastSyncAt: syncedAt,
-        revision: revision,
-        entryCount: _activeCountForBridge(bridgeId),
-      );
-    }
-  }
-
-  Future<void> _upsertSingleCacheRow({
-    required String bridgeId,
-    required String bridgeUrl,
-    required String bridgeName,
-    required int revision,
-    required String syncedAt,
-    required PromptHistoryServerEntry entry,
-  }) async {
-    final db = await _db;
-    if (db == null) return;
-    if (_cacheLoaded) {
-      final cached = _cachedRowFromServerEntry(
-        bridgeId: bridgeId,
-        bridgeName: bridgeName,
-        entry: entry,
-      );
-      _cacheRows[cached.cacheKey] = cached;
-      _notifyChanges();
-    }
-    await db.insert('prompt_history_cache', {
-      'id': entry.id,
-      'bridge_id': bridgeId,
-      'bridge_url': bridgeUrl,
-      'bridge_name': bridgeName,
-      'text': entry.text,
-      'project_path': entry.projectPath,
-      'project_id': entry.projectId,
-      'project_name': entry.projectName,
-      'total_use_count': entry.totalUseCount,
-      'is_favorite': entry.isFavorite ? 1 : 0,
-      'created_at': entry.createdAt,
-      'last_used_at': entry.lastUsedAt,
-      'updated_at': entry.updatedAt,
-      'favorite_updated_at': entry.favoriteUpdatedAt,
-      'deleted_at': entry.deletedAt,
-      'command_kind': entry.commandKind,
-      'client_stats_json': jsonEncode(
-        entry.clientStats.map((key, value) => MapEntry(key, value.toJson())),
-      ),
-      'session_stats_json': jsonEncode(
-        entry.sessionStats.map((key, value) => MapEntry(key, value.toJson())),
-      ),
-      'synced_revision': revision,
-      'synced_at': syncedAt,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
   Future<void> _upsertCacheEntries({
     required String bridgeId,
     List<String> aliasBridgeIds = const [],
@@ -2073,9 +1112,8 @@ class PromptHistoryService {
   }) async {
     final db = await _db;
     if (db == null) return;
-    final removeBridgeIds = {bridgeId, ...aliasBridgeIds};
     final batch = db.batch();
-    for (final id in removeBridgeIds) {
+    for (final id in {bridgeId, ...aliasBridgeIds}) {
       batch.delete(
         'prompt_history_cache',
         where: 'bridge_id = ?',
@@ -2111,21 +1149,6 @@ class PromptHistoryService {
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
-
-    if (_cacheLoaded) {
-      _cacheRows.removeWhere(
-        (_, row) => removeBridgeIds.contains(row.bridgeId),
-      );
-      for (final entry in entries) {
-        final cached = _cachedRowFromServerEntry(
-          bridgeId: bridgeId,
-          bridgeName: bridgeName,
-          entry: entry,
-        );
-        _cacheRows[cached.cacheKey] = cached;
-      }
-      _notifyChanges();
-    }
   }
 
   Future<void> _upsertSyncStatus({
@@ -2146,7 +1169,6 @@ class PromptHistoryService {
         where: 'bridge_id = ?',
         whereArgs: [id],
       );
-      _syncedRevisions.remove(id);
     }
     await db.insert('prompt_history_sync_status', {
       'bridge_id': bridgeId,
@@ -2167,48 +1189,6 @@ class PromptHistoryService {
       'prompt_history_sync_status',
       where: 'bridge_id NOT IN ($placeholders)',
       whereArgs: keepBridgeIds.toList(),
-    );
-  }
-
-  _CachedPromptRow _cachedRowFromDbRow(Map<String, Object?> row) {
-    final entry = _entryFromCacheRow(row);
-    final bridgeId = row['bridge_id'] as String;
-    return _CachedPromptRow(
-      cacheKey: '$bridgeId\u0000${entry.id}',
-      bridgeId: bridgeId,
-      entry: entry,
-      isDeleted: row['deleted_at'] != null,
-    );
-  }
-
-  _CachedPromptRow _cachedRowFromServerEntry({
-    required String bridgeId,
-    required String bridgeName,
-    required PromptHistoryServerEntry entry,
-  }) {
-    final model = PromptHistoryEntry(
-      id: entry.id,
-      text: entry.text,
-      projectPath: entry.projectPath,
-      projectId: entry.projectId,
-      workspaceProjectName: entry.projectName,
-      useCount: entry.totalUseCount,
-      isFavorite: entry.isFavorite,
-      createdAt: _parseIso(entry.createdAt),
-      lastUsedAt: _parseIso(entry.lastUsedAt),
-      updatedAt: _parseIso(entry.updatedAt),
-      commandKind: entry.commandKind,
-      bridgeIds: [bridgeId],
-      bridgeNames: [if (bridgeName.isNotEmpty) bridgeName],
-      clientStats: entry.clientStats,
-      sessionStats: entry.sessionStats,
-      sources: [PromptHistorySource(id: entry.id, bridgeId: bridgeId)],
-    );
-    return _CachedPromptRow(
-      cacheKey: '$bridgeId\u0000${entry.id}',
-      bridgeId: bridgeId,
-      entry: model,
-      isDeleted: entry.deletedAt != null,
     );
   }
 
@@ -2327,6 +1307,11 @@ class PromptHistoryService {
   static DateTime _parseIso(String? value) =>
       DateTime.tryParse(value ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
 
+  static String _millisToIso(int? millis) =>
+      DateTime.fromMillisecondsSinceEpoch(millis ?? 0)
+          .toUtc()
+          .toIso8601String();
+
   static String _redactBridgeUrl(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null) return url;
@@ -2353,7 +1338,7 @@ class PromptHistoryService {
   }
 
   static String _displayMergeKey(String text) {
-    return formatCommandText(text).trim().replaceAll(_whitespacePattern, ' ');
+    return formatCommandText(text).trim().replaceAll(RegExp(r'\s+'), ' ');
   }
 
   static _SourceWhereClause _sourceWhereClause(

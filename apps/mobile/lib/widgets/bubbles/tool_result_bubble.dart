@@ -1,6 +1,4 @@
-import 'dart:async';
-
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../features/generated_image_preview/generated_image_preview_mapper.dart';
@@ -13,13 +11,9 @@ import 'package:auto_route/auto_route.dart';
 import '../../router/app_router.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/code_text_style.dart';
-import '../../utils/diff_parser.dart';
 import '../../utils/tool_categories.dart';
 import '../google_search_text_selection.dart';
 import 'image_preview.dart';
-import 'inline_edit_diff.dart';
-import '../app_toast.dart';
 
 /// Three-level expansion state for tool result content.
 enum ToolResultExpansion { collapsed, preview, expanded }
@@ -199,8 +193,6 @@ class ToolResultBubbleState extends State<ToolResultBubble> {
   }
 
   String? _extractFilePath() {
-    final parsedPath = _presentationFor(widget.message).diffFile?.filePath;
-    if (parsedPath != null && parsedPath.isNotEmpty) return parsedPath;
     final content = widget.message.content;
     final match = RegExp(r'\+\+\+ b/(.+)').firstMatch(content);
     return match?.group(1);
@@ -224,9 +216,11 @@ class ToolResultBubbleState extends State<ToolResultBubble> {
     final content = widget.message.content;
     if (content.isEmpty) return;
     Clipboard.setData(ClipboardData(text: content));
-    AppToast.of(context).show(
-      AppLocalizations.of(context).copiedToClipboard,
-      duration: const Duration(seconds: 1),
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context).copiedToClipboard),
+        duration: const Duration(seconds: 1),
+      ),
     );
   }
 
@@ -242,6 +236,7 @@ class ToolResultBubbleState extends State<ToolResultBubble> {
 
     final l = AppLocalizations.of(context);
     final presentation = _presentationFor(widget.message);
+    final opensDiff = _isDiffContent;
     final summary = _buildSummary(
       presentation,
       widget.message.content,
@@ -254,6 +249,7 @@ class ToolResultBubbleState extends State<ToolResultBubble> {
         toolName: widget.message.toolName,
         category: _category,
         summary: summary,
+        opensDiff: opensDiff,
         onTap: _onTap,
         onLongPress: () => _copyContent(context),
       );
@@ -265,6 +261,7 @@ class ToolResultBubbleState extends State<ToolResultBubble> {
       summary: summary,
       presentation: presentation,
       expansion: _expansion,
+      opensDiff: opensDiff,
       onTap: _onTap,
       onLongPress: () => _copyContent(context),
     );
@@ -300,6 +297,7 @@ class _CollapsedToolResult extends StatelessWidget {
   final String? toolName;
   final ToolCategory category;
   final String summary;
+  final bool opensDiff;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
@@ -307,14 +305,15 @@ class _CollapsedToolResult extends StatelessWidget {
     required this.toolName,
     required this.category,
     required this.summary,
+    required this.opensDiff,
     required this.onTap,
     required this.onLongPress,
   });
 
   @override
   Widget build(BuildContext context) {
-    final appColors = Theme.of(context).extension<AppColors>()!;
     final l = AppLocalizations.of(context);
+    final colors = Theme.of(context).colorScheme;
 
     return Padding(
       padding: const EdgeInsets.symmetric(
@@ -324,38 +323,24 @@ class _CollapsedToolResult extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Row(
-            children: [
-              // Category icon
-              Icon(
-                getToolCategoryIcon(category),
-                size: 12,
-                color: getToolCategoryColor(category, appColors),
+        borderRadius: BorderRadius.circular(8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Center(
+              child: _ToolResultHeader(
+                name: toolName ?? l.toolResult,
+                category: category,
+                summary: summary,
+                trailingIcon: opensDiff
+                    ? Icons.open_in_new
+                    : Icons.chevron_right,
+                iconSize: 12,
               ),
-              const SizedBox(width: 6),
-              // Tool name
-              Text(
-                toolName ?? l.toolResult,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Summary -- plain text, no badge
-              Expanded(
-                child: Text(
-                  summary,
-                  style: TextStyle(fontSize: 11, color: appColors.subtleText),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // Chevron
-              Icon(Icons.chevron_right, size: 14, color: appColors.subtleText),
-            ],
+            ),
           ),
         ),
       ),
@@ -364,13 +349,14 @@ class _CollapsedToolResult extends StatelessWidget {
 }
 
 /// Preview / Expanded: card with background + content.
-class _ExpandedToolResult extends StatefulWidget {
+class _ExpandedToolResult extends StatelessWidget {
   final ToolResultMessage message;
   final String? httpBaseUrl;
   final ToolCategory category;
   final String summary;
   final _ToolResultPresentation presentation;
   final ToolResultExpansion expansion;
+  final bool opensDiff;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
@@ -383,198 +369,154 @@ class _ExpandedToolResult extends StatefulWidget {
     required this.summary,
     required this.presentation,
     required this.expansion,
+    required this.opensDiff,
     required this.onTap,
     required this.onLongPress,
   });
 
   @override
-  State<_ExpandedToolResult> createState() => _ExpandedToolResultState();
-}
-
-class _ExpandedToolResultState extends State<_ExpandedToolResult> {
-  Timer? _copiedResetTimer;
-  bool _copied = false;
-
-  @override
-  void dispose() {
-    _copiedResetTimer?.cancel();
-    super.dispose();
-  }
-
-  void _handleCopy() {
-    widget.onLongPress();
-    _copiedResetTimer?.cancel();
-    setState(() => _copied = true);
-    _copiedResetTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _copied = false);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final appColors = theme.extension<AppColors>()!;
-    final codeSettings = codeTextSettingsOf(context);
-    final codeFontSize = (codeSettings.fontSize - 1).clamp(
-      minCodeFontSize,
-      maxCodeFontSize,
-    );
+    final appColors = Theme.of(context).extension<AppColors>()!;
     final l = AppLocalizations.of(context);
-    final content = widget.message.content;
-    final toolName = widget.message.toolName;
-    final hasMore =
-        widget.presentation.lineCount > _ExpandedToolResult._previewLines;
+    final content = message.content;
+    final toolName = message.toolName;
+    final hasMore = presentation.lineCount > _previewLines;
 
-    final chevronIcon = widget.expansion == ToolResultExpansion.preview
+    final trailingIcon = opensDiff
+        ? Icons.open_in_new
+        : expansion == ToolResultExpansion.preview
         ? Icons.expand_more
         : Icons.expand_less;
-    final cardBg = isDark ? cs.surfaceContainerLow : cs.surfaceContainerLowest;
-    final borderColor = cs.outlineVariant.withValues(alpha: 0.85);
-    final dividerColor = cs.outlineVariant.withValues(alpha: 0.6);
 
     return Container(
       margin: const EdgeInsets.symmetric(
         vertical: 2,
         horizontal: AppSpacing.bubbleMarginH,
       ),
-      decoration: BoxDecoration(
-        color: cardBg,
-        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-        border: Border.all(color: borderColor),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (widget.message.images.isNotEmpty &&
-              widget.httpBaseUrl != null) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-              child: ImagePreviewWidget(
-                images: widget.message.images,
-                httpBaseUrl: widget.httpBaseUrl!,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(AppSpacing.codeRadius),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: appColors.toolResultBackground,
+            borderRadius: BorderRadius.circular(AppSpacing.codeRadius),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (message.images.isNotEmpty && httpBaseUrl != null) ...[
+                ImagePreviewWidget(
+                  images: message.images,
+                  httpBaseUrl: httpBaseUrl!,
+                ),
+                const SizedBox(height: 8),
+              ],
+              _ToolResultHeader(
+                name: toolName ?? l.toolResult,
+                category: category,
+                summary: summary,
+                trailingIcon: trailingIcon,
+                iconSize: 14,
               ),
-            ),
-            const SizedBox(height: 8),
-          ],
-          // Header row: InkWell is scoped strictly here so selecting body text
-          // never collapses or cycles the card.
-          InkWell(
-            key: const ValueKey('tool_result_header'),
-            onTap: widget.onTap,
-            onLongPress: widget.onLongPress,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 8, 6),
-              child: Row(
-                children: [
-                  Icon(
-                    getToolCategoryIcon(widget.category),
-                    size: 14,
-                    color: getToolCategoryColor(widget.category, appColors),
+              // Content
+              if (expansion == ToolResultExpansion.preview) ...[
+                const SizedBox(height: 6),
+                Text(
+                  presentation.previewText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: appColors.toolResultText,
+                    height: 1.4,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    toolName ?? l.toolResult,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
+                  maxLines: _previewLines,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (hasMore)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
                     child: Text(
-                      widget.summary,
+                      '... ${presentation.lineCount - _previewLines} more lines',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 10,
+                        fontStyle: FontStyle.italic,
                         color: appColors.subtleText,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (content.isNotEmpty)
-                    IconButton(
-                      key: const ValueKey('tool_result_copy_button'),
-                      icon: Icon(
-                        _copied ? Icons.check : Icons.copy_outlined,
-                        size: 14,
-                      ),
-                      color: _copied ? cs.primary : appColors.subtleText,
-                      tooltip: _copied ? l.copied : l.copy,
-                      onPressed: _handleCopy,
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 26,
-                        height: 24,
-                      ),
-                    ),
-                  Icon(chevronIcon, size: 16, color: appColors.subtleText),
-                ],
-              ),
-            ),
-          ),
-          Divider(height: 1, color: dividerColor),
-          // Content
-          if (widget.presentation.diffFile case final diffFile?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: InlineEditDiff(
-                diffFile: diffFile,
-                onTapFullDiff: widget.onTap,
-              ),
-            )
-          else if (widget.expansion == ToolResultExpansion.preview)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GoogleSearchSelectionArea(
-                    child: Text(
-                      widget.presentation.previewText,
-                      style: codeSettings.style(
-                        fontSize: codeFontSize,
-                        color: appColors.toolResultText,
-                        height: 1.4,
-                      ),
-                      maxLines: _ExpandedToolResult._previewLines,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (hasMore)
-                    GestureDetector(
-                      onTap: widget.onTap,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '... ${widget.presentation.lineCount - _ExpandedToolResult._previewLines} more lines',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontStyle: FontStyle.italic,
-                            color: appColors.subtleText,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            )
-          else if (widget.expansion == ToolResultExpansion.expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              child: GoogleSearchSelectionArea(
-                child: Text(
+              ] else if (expansion == ToolResultExpansion.expanded) ...[
+                const SizedBox(height: 6),
+                SelectableText(
                   content,
-                  style: codeSettings.style(
-                    fontSize: codeFontSize,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
                     color: appColors.toolResultTextExpanded,
                     height: 1.4,
                   ),
+                  contextMenuBuilder:
+                      googleSearchSelectableTextContextMenuBuilder,
                 ),
-              ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolResultHeader extends StatelessWidget {
+  const _ToolResultHeader({
+    required this.name,
+    required this.category,
+    required this.summary,
+    required this.trailingIcon,
+    required this.iconSize,
+  });
+
+  final String name;
+  final ToolCategory category;
+  final String summary;
+  final IconData trailingIcon;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final appColors = theme.extension<AppColors>()!;
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Icon(
+            getToolCategoryIcon(category),
+            size: iconSize,
+            color: getToolCategoryColor(category, appColors),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.45),
+            child: Text(
+              name,
+              style: theme.textTheme.labelMedium,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              summary,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: appColors.subtleText,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Icon(trailingIcon, size: 16, color: appColors.subtleText),
         ],
       ),
     );
@@ -586,14 +528,12 @@ class _ToolResultPresentation {
   final int addedLines;
   final int removedLines;
   final String previewText;
-  final DiffFile? diffFile;
 
   const _ToolResultPresentation({
     required this.lineCount,
     required this.addedLines,
     required this.removedLines,
     required this.previewText,
-    this.diffFile,
   });
 
   bool get hasDiffLines => addedLines > 0 || removedLines > 0;
@@ -630,27 +570,6 @@ class _ToolResultPresentation {
       if (type == 0x2d) removedLines++;
     }
 
-    DiffFile? diffFile;
-    if (countDiffLines &&
-        ((content.contains('---') && content.contains('+++')) ||
-            addedLines > 0 ||
-            removedLines > 0)) {
-      final parsed = parseDiff(content);
-      final hunks = <DiffHunk>[
-        for (final file in parsed)
-          for (final hunk in file.hunks)
-            if (hunk.lines.isNotEmpty) hunk,
-      ];
-      if (hunks.isNotEmpty) {
-        final firstPath = parsed
-            .map((f) => f.filePath)
-            .firstWhere((p) => p.isNotEmpty, orElse: () => '');
-        diffFile = parsed.length == 1
-            ? parsed.first
-            : DiffFile(filePath: firstPath, hunks: hunks);
-      }
-    }
-
     return _ToolResultPresentation(
       lineCount: lineCount,
       addedLines: addedLines,
@@ -658,7 +577,6 @@ class _ToolResultPresentation {
       previewText: previewEnd == null
           ? content
           : content.substring(0, previewEnd),
-      diffFile: diffFile,
     );
   }
 

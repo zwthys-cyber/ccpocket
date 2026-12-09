@@ -228,17 +228,15 @@ class ReplayBridgeService extends BridgeService {
   @override
   String? get httpBaseUrl => null;
 
+  // Preview and replay sessions have no live gallery transport.
+  @override
+  Future<GalleryLoadResult> requestGallery({
+    String? projectPath,
+    String? sessionId,
+  }) async => GalleryLoadResult.loaded;
+
   @override
   bool get isConnected => true;
-
-  @override
-  Future<void> queueInput(ClientMessage message) async => send(message);
-
-  @override
-  bool inputDeliveryWasAttempted({
-    required String sessionId,
-    required String clientMessageId,
-  }) => false;
 
   @override
   Stream<BridgeConnectionState> get connectionStatus =>
@@ -265,7 +263,7 @@ class ReplayBridgeService extends BridgeService {
   }
 
   @override
-  void interrupt(String sessionId, {bool retract = false}) {}
+  void interrupt(String sessionId) {}
 
   @override
   void stopSession(String sessionId) {}

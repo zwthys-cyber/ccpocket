@@ -5,7 +5,6 @@ import 'package:ccpocket/services/bridge_endpoint_probe.dart';
 import 'package:ccpocket/services/machine_manager_service.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -128,125 +127,6 @@ void main() {
     },
   );
 
-  test(
-    'markConnected clears a stale health-check error after WS connect',
-    () async {
-      final prefs = await SharedPreferences.getInstance();
-      final probe = _StaticProbe(const BridgeEndpointProbeResult.unreachable());
-      final manager = MachineManagerService(
-        prefs,
-        const FlutterSecureStorage(),
-        endpointProbe: probe,
-      );
-      addTearDown(manager.dispose);
-
-      await manager.addMachine(
-        const Machine(id: 'stale', host: 'bridge.example.com', port: 8765),
-      );
-      final failed = manager.machinesWithStatus.single;
-      expect(failed.status, isNot(MachineStatus.online));
-      expect(failed.lastError, isNotNull);
-
-      manager.markConnected('Bridge.Example.com', 8765);
-
-      final recovered = manager.machinesWithStatus.single;
-      expect(recovered.status, MachineStatus.online);
-      expect(recovered.lastError, isNull);
-    },
-  );
-
-  test('a failing probe that started before markConnected keeps the machine online', () async {
-    final prefs = await SharedPreferences.getInstance();
-    final probe = _ControllableProbe();
-    final manager = MachineManagerService(
-      prefs,
-      const FlutterSecureStorage(),
-      endpointProbe: probe,
-    );
-    addTearDown(manager.dispose);
-
-    await manager.addMachine(
-      const Machine(id: 'late', host: 'bridge.example.com', port: 8765),
-    );
-    probe.result = const BridgeEndpointProbeResult.unreachable();
-    probe.pauseNext();
-    final checking = manager.checkHealth('late');
-    await probe.started.future;
-
-    manager.markConnected('bridge.example.com', 8765);
-    probe.release();
-    await checking;
-
-    final status = manager.machinesWithStatus.single;
-    expect(status.status, MachineStatus.online);
-    expect(status.lastError, isNull);
-
-    // A probe that starts after the connection still reports failures.
-    await manager.checkHealth('late');
-    expect(
-      manager.machinesWithStatus.single.status,
-      isNot(MachineStatus.online),
-    );
-  });
-
-  test('markConnected reads the version of a restarted Bridge again', () async {
-    final prefs = await SharedPreferences.getInstance();
-    var version = '1.0.0';
-    final manager = MachineManagerService(
-      prefs,
-      const FlutterSecureStorage(),
-      endpointProbe: _StaticProbe(
-        const BridgeEndpointProbeResult.unreachable(),
-      ),
-      versionHttpGet: (url) async {
-        expect(url.path, '/version');
-        return http.Response('{"version":"$version"}', 200);
-      },
-    );
-    addTearDown(manager.dispose);
-    await manager.addMachine(
-      const Machine(id: 'm', host: 'bridge.example.com', port: 8765),
-    );
-
-    manager.markConnected('bridge.example.com', 8765);
-    await pumpEventQueue();
-    expect(manager.machinesWithStatus.single.versionInfo?.version, '1.0.0');
-
-    // The Bridge was updated by restarting it; the app reconnects.
-    version = '1.1.0';
-    final updates = <String?>[];
-    final sub = manager.machines.listen(
-      (machines) => updates.add(machines.single.versionInfo?.version),
-    );
-    addTearDown(sub.cancel);
-    manager.markConnected('bridge.example.com', 8765);
-    await pumpEventQueue();
-
-    expect(manager.machinesWithStatus.single.versionInfo?.version, '1.1.0');
-    expect(updates, contains('1.1.0'));
-  });
-
-  test('markConnected ignores endpoints without a saved machine', () async {
-    final prefs = await SharedPreferences.getInstance();
-    final probe = _StaticProbe(const BridgeEndpointProbeResult.unreachable());
-    final manager = MachineManagerService(
-      prefs,
-      const FlutterSecureStorage(),
-      endpointProbe: probe,
-    );
-    addTearDown(manager.dispose);
-
-    await manager.addMachine(
-      const Machine(id: 'other', host: 'bridge.example.com', port: 8765),
-    );
-
-    manager.markConnected('bridge.example.com', 9999);
-
-    final status = manager.machinesWithStatus.single;
-    expect(status.status, isNot(MachineStatus.online));
-    expect(status.lastError, isNotNull);
-  });
-
   test('automatic mode uses WS inside an SSH jump-host tunnel', () async {
     final prefs = await SharedPreferences.getInstance();
     final manager = MachineManagerService(prefs, const FlutterSecureStorage());
@@ -288,10 +168,6 @@ class _StaticProbe extends BridgeEndpointProbe {
 }
 
 class _ControllableProbe extends BridgeEndpointProbe {
-  BridgeEndpointProbeResult result = const BridgeEndpointProbeResult.reachable(
-    BridgeTransport.standard,
-    {'status': 'ok'},
-  );
   Completer<void>? _gate;
   Completer<void> started = Completer<void>();
 
@@ -315,6 +191,8 @@ class _ControllableProbe extends BridgeEndpointProbe {
       await gate.future;
       _gate = null;
     }
-    return result;
+    return const BridgeEndpointProbeResult.reachable(BridgeTransport.standard, {
+      'status': 'ok',
+    });
   }
 }

@@ -2,7 +2,7 @@ import 'package:ccpocket/features/chat_session/widgets/status_line.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/widgets/approval_bar.dart';
 import 'package:ccpocket/widgets/bubbles/ask_user_question_widget.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol_finders/patrol_finders.dart';
 
@@ -71,16 +71,8 @@ void main() {
       final statusLine2 = $.tester.widget<StatusLine>(find.byType(StatusLine));
       expect(statusLine2.inPlanMode, isFalse);
       // Claude sessions show PermissionModeChip (not PlanModeChip),
-      // so after ExitPlanMode approval its icon reverts to Default.
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is Tooltip &&
-              (widget.message ?? widget.richMessage?.toPlainText() ?? '')
-                  .startsWith('Permission: Default'),
-        ),
-        findsOneWidget,
-      );
+      // so after ExitPlanMode approval the chip reverts to "Default".
+      expect(find.text('Default'), findsOneWidget);
     });
 
     patrolWidgetTest('J2: Plan reject with feedback triggers re-plan cycle', (

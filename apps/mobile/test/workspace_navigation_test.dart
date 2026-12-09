@@ -3,7 +3,7 @@ import 'package:ccpocket/features/workspace/state/workspace_navigation_cubit.dar
 import 'package:ccpocket/features/workspace/state/workspace_navigation_state.dart';
 import 'package:ccpocket/features/workspace/widgets/workspace_pane_navigator.dart';
 import 'package:ccpocket/models/messages.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -168,43 +168,6 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-
-  for (final compact in [true, false]) {
-    testWidgets(
-      'empty iOS pane does not tint the pane underneath (compact=$compact)',
-      (tester) async {
-        // The root page is transparent so a stacked sibling pane shows
-        // through; CupertinoPageRoute's barrier must not dim that sibling.
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.iOS),
-            home: Stack(
-              children: [
-                const Positioned.fill(child: ColoredBox(color: Colors.white)),
-                Positioned.fill(
-                  child: WorkspacePaneNavigator(
-                    navigatorKey: GlobalKey<NavigatorState>(),
-                    compact: compact,
-                    active: false,
-                    pages: const [],
-                    onDidRemovePage: (_) {},
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final tinted = find.byWidgetPredicate(
-          (widget) =>
-              widget is ColoredBox &&
-              widget.color.a > 0 &&
-              widget.color != Colors.white,
-        );
-        expect(tinted, findsNothing);
-      },
-    );
-  }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final compact in [true, false]) {

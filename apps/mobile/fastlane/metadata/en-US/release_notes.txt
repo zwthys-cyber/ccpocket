@@ -1,6 +1,2 @@
-• Terminal: added a built-in terminal that runs on the Bridge machine, opened from a session's menu (requires Bridge 1.132.0 or later). It starts in the session's project, keeps its tabs across session switches and reconnects, and adds a mobile key bar (Esc, Tab, Ctrl, Alt, ^C, ^D, arrows, symbols, paste, and Copy when text is selected). On wide screens, it opens as a resizable pane under the chat (⌘J).
-• Session list: session cards now show a terminal icon while a terminal is running in that session's directory (requires Bridge 1.132.0 or later).
-• Settings: added a "Frosted glass effect" toggle under Appearance to turn backdrop blur on floating chat bars on or off.
-• Sketch: remembers the selected drawing tool, color, and stroke width across sessions.
-• Performance: reduced GPU, CPU, and battery usage during chat scrolling, Markdown streaming, and in the background by pausing idle work and connections, while keeping active background media playback working smoothly.
-• Background resume: returning to the app after a short time in the background now keeps the session list and open panels in place instead of briefly flashing the machine picker or full-screen loading skeleton, and avoids flashing reconnect banners when reconnecting quickly.
+• Fixed reasoning-effort options for GPT-6 Astra. Unsupported None and Minimal options are hidden, and saved selections are moved to Light.
+• Requires Bridge 1.81.2 or later.

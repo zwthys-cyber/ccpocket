@@ -1,15 +1,14 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:expandable_page_view/expandable_page_view.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
-import '../../services/question_draft_store.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/request_user_input.dart';
-import '../expandable_page_view.dart';
-import '../google_search_text_selection.dart';
-import 'ask_question_option_button.dart';
+
+const _buttonHeight = 44.0;
 
 class AskUserQuestionWidget extends StatefulWidget {
   final String toolUseId;
@@ -32,17 +31,14 @@ class AskUserQuestionWidget extends StatefulWidget {
 }
 
 class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
-  late QuestionDraft _draft;
+  final Map<int, String> _singleAnswers = {};
+  final Map<int, Set<String>> _multiAnswers = {};
+  final Map<int, TextEditingController> _customControllers = {};
+  final Set<int> _customInputs = {};
 
   late final PageController _pageController;
   int _currentPage = 0;
-
-  Map<int, String> get _singleAnswers => _draft.singleAnswers;
-  Map<int, Set<String>> get _multiAnswers => _draft.multiAnswers;
-  Set<int> get _customInputs => _draft.customInputs;
-  bool get _answered => _draft.answered;
-
-  QuestionDraftStore get _store => QuestionDraftStore.instance;
+  bool _answered = false;
 
   List<Map<String, dynamic>> get _questions =>
       requestUserInputQuestions(widget.input);
@@ -64,63 +60,45 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
   @override
   void initState() {
     super.initState();
-    _attachDraft(widget.toolUseId);
-    _pageController = PageController(initialPage: _currentPage);
+    _pageController = PageController();
   }
 
   @override
   void didUpdateWidget(covariant AskUserQuestionWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.toolUseId == widget.toolUseId) {
-      return;
+    if (oldWidget.toolUseId == widget.toolUseId) return;
+    _resetForQuestionIdentity();
+  }
+
+  void _resetForQuestionIdentity() {
+    _singleAnswers.clear();
+    _multiAnswers.clear();
+    _customInputs.clear();
+    for (final controller in _customControllers.values) {
+      controller.clear();
     }
-    _detachDraft(oldWidget.toolUseId);
-    _attachDraft(widget.toolUseId);
-    _syncPageControllerToDraft();
-  }
-
-  void _attachDraft(String toolUseId) {
-    _draft = _store.acquire(toolUseId);
-    _draft.addListener(_onDraftChanged);
-    _currentPage = _draft.currentPage;
-  }
-
-  void _detachDraft(String toolUseId) {
-    _draft.removeListener(_onDraftChanged);
-    _store.release(toolUseId, _draft);
-  }
-
-  /// Another surface (e.g. the session card) changed the shared draft.
-  void _onDraftChanged() {
-    if (!mounted) return;
-    setState(() {});
-    if (_draft.currentPage != _currentPage) {
-      _currentPage = _draft.currentPage;
-      _syncPageControllerToDraft();
-    }
-  }
-
-  void _syncPageControllerToDraft() {
-    _currentPage = _draft.currentPage;
+    _currentPage = 0;
+    _answered = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageController.hasClients) return;
-      final page = _draft.currentPage;
-      if (_pageController.page?.round() != page) {
-        _pageController.jumpToPage(page);
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(0);
       }
     });
   }
 
   @override
   void dispose() {
-    _detachDraft(widget.toolUseId);
+    for (final c in _customControllers.values) {
+      c.dispose();
+    }
     _pageController.dispose();
     super.dispose();
   }
 
   void _sendAnswer(String answer) {
-    if (!_draft.markAnswered()) return;
+    if (_answered) return;
     HapticFeedback.mediumImpact();
+    setState(() => _answered = true);
     widget.onAnswer(widget.toolUseId, answer);
   }
 
@@ -134,7 +112,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
       final multiSelect = q['multiSelect'] as bool? ?? false;
       if (multiSelect) {
         final selected = _multiAnswers[i] ?? <String>{};
-        final custom = _draft.customText(i);
+        final custom = _customControllers[i]?.text.trim() ?? '';
         final merged = <String>[...selected];
         if (custom.isNotEmpty) merged.add(custom);
         if (merged.isNotEmpty) answers[answerKey] = merged;
@@ -154,7 +132,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
       final multiSelect = q['multiSelect'] as bool? ?? false;
       if (multiSelect) {
         final selected = _multiAnswers[i] ?? <String>{};
-        final custom = _draft.customText(i);
+        final custom = _customControllers[i]?.text.trim() ?? '';
         if (selected.isEmpty && custom.isEmpty) return false;
       } else {
         final value = _singleAnswers[i]?.trim() ?? '';
@@ -165,7 +143,10 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
   }
 
   TextEditingController _getOrCreateController(int questionIndex) {
-    return _draft.controllerFor(questionIndex);
+    return _customControllers.putIfAbsent(
+      questionIndex,
+      () => TextEditingController(),
+    );
   }
 
   void _onAnswerSingle(int questionIndex, String label) {
@@ -173,10 +154,10 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
     final q = _questions[questionIndex];
     final isMulti = q['multiSelect'] as bool? ?? false;
 
-    _draft.update(() {
+    setState(() {
       _singleAnswers[questionIndex] = label;
       if (!isMulti) {
-        _draft.clearCustomText(questionIndex);
+        _customControllers[questionIndex]?.clear();
       }
     });
 
@@ -195,14 +176,14 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
 
   void _toggleMultiSelectLabel(int questionIndex, String label) {
     HapticFeedback.selectionClick();
-    _draft.update(() {
+    setState(() {
       final selected = _multiAnswers.putIfAbsent(questionIndex, () => {});
       if (selected.contains(label)) {
         selected.remove(label);
       } else {
         selected.add(label);
       }
-      final customText = _draft.customText(questionIndex);
+      final customText = _customControllers[questionIndex]?.text.trim() ?? '';
       final parts = <String>[...selected];
       if (customText.isNotEmpty) {
         parts.add(customText);
@@ -213,7 +194,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
 
   void _confirmMultiSelect(int questionIndex) {
     final selected = _multiAnswers[questionIndex] ?? <String>{};
-    final customText = _draft.customText(questionIndex);
+    final customText = _customControllers[questionIndex]?.text.trim() ?? '';
     final parts = <String>[...selected];
     if (customText.isNotEmpty) {
       parts.add(customText);
@@ -221,7 +202,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
     final answer = parts.join(', ');
     if (answer.isEmpty) return;
 
-    _draft.update(() {
+    setState(() {
       _singleAnswers[questionIndex] = answer;
     });
 
@@ -238,7 +219,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
   void _submitCustomText(int questionIndex) {
     final q = _questions[questionIndex];
     final isMulti = q['multiSelect'] as bool? ?? false;
-    final customText = _draft.customText(questionIndex);
+    final customText = _customControllers[questionIndex]?.text.trim() ?? '';
 
     if (isMulti) {
       final selected = _multiAnswers[questionIndex] ?? <String>{};
@@ -247,7 +228,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
         parts.add(customText);
       }
       if (parts.isEmpty) return;
-      _draft.update(() {
+      setState(() {
         _singleAnswers[questionIndex] = parts.join(', ');
       });
       if (_isSingleQuestion) {
@@ -266,7 +247,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
         : (_singleAnswers[questionIndex]?.trim() ?? '');
     if (answer.isEmpty) return;
 
-    _draft.update(() {
+    setState(() {
       _singleAnswers[questionIndex] = answer;
     });
 
@@ -282,7 +263,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
   }
 
   void _onCustomTextChanged(int questionIndex, String text) {
-    _draft.update(() {
+    setState(() {
       final q = _questions[questionIndex];
       final isMulti = q['multiSelect'] as bool? ?? false;
       if (isMulti) {
@@ -300,7 +281,7 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
 
   void _showCustomInput(int questionIndex) {
     if (!_singleQuestionAllowsCustomInput && !_isMultiQuestion) return;
-    _draft.update(() {
+    setState(() {
       _customInputs.add(questionIndex);
     });
   }
@@ -309,7 +290,6 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
     setState(() {
       _currentPage = index;
     });
-    _draft.setPage(index);
   }
 
   void _goToPage(int index) {
@@ -321,27 +301,31 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
   }
 
   void _resetAll() {
-    _currentPage = 0;
-    _draft.reset();
+    setState(() {
+      _singleAnswers.clear();
+      _multiAnswers.clear();
+      _customInputs.clear();
+      for (final controller in _customControllers.values) {
+        controller.clear();
+      }
+      _currentPage = 0;
+    });
     _goToPage(0);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final appColors = theme.extension<AppColors>()!;
+    final appColors = Theme.of(context).extension<AppColors>()!;
     final l = AppLocalizations.of(context);
 
     if (_answered) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(
-          color: cs.surfaceContainerHigh,
+          color: appColors.askBubble.withValues(alpha: 0.5),
           border: Border(
             top: BorderSide(
-              color: cs.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.9),
+              color: appColors.askBubbleBorder.withValues(alpha: 0.5),
               width: 1,
             ),
           ),
@@ -354,12 +338,16 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
               Icon(
                 Icons.check_circle_outline,
                 size: 16,
-                color: cs.onSurfaceVariant,
+                color: appColors.subtleText,
               ),
               const SizedBox(width: 6),
               Text(
                 l.answered,
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5),
+                style: TextStyle(
+                  color: appColors.subtleText,
+                  fontStyle: FontStyle.italic,
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -377,211 +365,169 @@ class _AskUserQuestionWidgetState extends State<AskUserQuestionWidget> {
     final visibleScreenHeight =
         mediaQuery.size.height - mediaQuery.viewInsets.bottom;
     final maxHeight = widget.maxHeight ?? visibleScreenHeight;
-    final accentColor = appColors.permissionIcon;
 
     return Container(
       constraints: BoxConstraints(
         maxHeight: maxHeight.clamp(0, double.infinity),
       ),
-      decoration: ShapeDecoration(
-        color: cs.surfaceContainerHigh,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-          side: BorderSide(
-            color: cs.outlineVariant.withValues(alpha: isDark ? 0.85 : 0.9),
-            width: 1,
-          ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            appColors.askBubble,
+            appColors.askBubble.withValues(alpha: 0.7),
+          ],
         ),
-        shadows: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.08),
-            blurRadius: 18,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        border: Border(
+          top: BorderSide(color: appColors.askBubbleBorder, width: 1.5),
+        ),
       ),
       clipBehavior: Clip.hardEdge,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () => FocusScope.of(context).unfocus(),
-                behavior: HitTestBehavior.opaque,
-                child: Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: accentColor.withValues(
-                          alpha: isDark ? 0.16 : 0.10,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: accentColor.withValues(
-                            alpha: isDark ? 0.28 : 0.22,
-                          ),
-                          width: 1,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.help_outline,
-                        size: 16,
-                        color: accentColor,
-                      ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: () => FocusScope.of(context).unfocus(),
+              behavior: HitTestBehavior.opaque,
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: appColors.askIcon.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    const SizedBox(width: 10),
+                    child: Icon(
+                      Icons.help_outline,
+                      size: 18,
+                      color: appColors.askIcon,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    l.agentIsAsking(widget.agentName),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: appColors.askIcon,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (_isMultiQuestion)
                     Text(
-                      l.agentIsAsking(widget.agentName),
+                      '${_currentPage + 1}/$totalPages',
                       style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        color: cs.onSurface,
-                        letterSpacing: -0.1,
+                        fontSize: 11,
+                        color: appColors.subtleText,
                       ),
                     ),
-                    const Spacer(),
-                    if (_isMultiQuestion)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: cs.onSurface.withValues(
-                            alpha: isDark ? 0.08 : 0.05,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${_currentPage + 1}/$totalPages',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_isMultiQuestion) ...[
+              LinearProgressIndicator(
+                value: (_currentPage + 1) / totalPages,
+                minHeight: 2,
+                backgroundColor: appColors.askIcon.withValues(alpha: 0.1),
+                valueColor: AlwaysStoppedAnimation<Color>(appColors.askIcon),
               ),
               const SizedBox(height: 10),
-              if (_isMultiQuestion) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: (_currentPage + 1) / totalPages,
-                    minHeight: 3,
-                    backgroundColor: cs.outlineVariant.withValues(alpha: 0.5),
-                    valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) =>
-                        ExpandablePageView.builder(
-                          controller: _pageController,
-                          itemCount: totalPages,
-                          onPageChanged: _onPageChanged,
-                          itemBuilder: (context, index) {
-                            final child = index == questions.length
-                                ? _AskSummaryPage(
-                                    questions: questions,
-                                    singleAnswers: _singleAnswers,
-                                    onResetAll: _resetAll,
-                                    onSubmitAll: _sendAllAnswers,
-                                    onGoToPage: _goToPage,
-                                  )
-                                : _AskQuestionLayout(
-                                    question: questions[index],
-                                    questionIndex: index,
-                                    isMultiQuestion: true,
-                                    allowsCustomInput: true,
-                                    singleAnswers: _singleAnswers,
-                                    multiAnswers: _multiAnswers,
-                                    customInputs: _customInputs,
-                                    getOrCreateController:
-                                        _getOrCreateController,
-                                    onAnswerSingle: _onAnswerSingle,
-                                    onToggleMultiSelectLabel:
-                                        _toggleMultiSelectLabel,
-                                    onConfirmMultiSelect: _confirmMultiSelect,
-                                    onSubmitCustomText: _submitCustomText,
-                                    onCustomTextChanged: _onCustomTextChanged,
-                                    onShowCustomInput: _showCustomInput,
-                                  );
-                            return _BoundedQuestionScrollView(
-                              key: ValueKey(
-                                index == questions.length
-                                    ? 'ask_summary_scroll_view'
-                                    : 'ask_question_${index}_scroll_view',
-                              ),
-                              maxHeight: constraints.maxHeight,
-                              child: child,
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, constraints) => ExpandablePageView.builder(
+                    controller: _pageController,
+                    itemCount: totalPages,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (context, index) {
+                      final child = index == questions.length
+                          ? _AskSummaryPage(
+                              questions: questions,
+                              singleAnswers: _singleAnswers,
+                              onResetAll: _resetAll,
+                              onSubmitAll: _sendAllAnswers,
+                              onGoToPage: _goToPage,
+                            )
+                          : _AskQuestionLayout(
+                              question: questions[index],
+                              questionIndex: index,
+                              isMultiQuestion: true,
+                              allowsCustomInput: true,
+                              singleAnswers: _singleAnswers,
+                              multiAnswers: _multiAnswers,
+                              customInputs: _customInputs,
+                              getOrCreateController: _getOrCreateController,
+                              onAnswerSingle: _onAnswerSingle,
+                              onToggleMultiSelectLabel: _toggleMultiSelectLabel,
+                              onConfirmMultiSelect: _confirmMultiSelect,
+                              onSubmitCustomText: _submitCustomText,
+                              onCustomTextChanged: _onCustomTextChanged,
+                              onShowCustomInput: _showCustomInput,
                             );
-                          },
+                      return _BoundedQuestionScrollView(
+                        key: ValueKey(
+                          index == questions.length
+                              ? 'ask_summary_scroll_view'
+                              : 'ask_question_${index}_scroll_view',
                         ),
+                        maxHeight: constraints.maxHeight,
+                        child: child,
+                      );
+                    },
                   ),
                 ),
-              ] else ...[
-                Flexible(
-                  child: SingleChildScrollView(
-                    key: const ValueKey('ask_single_question_scroll_view'),
-                    child: _AskQuestionLayout(
-                      question: questions.first,
-                      questionIndex: 0,
-                      isMultiQuestion: false,
-                      allowsCustomInput: _singleQuestionAllowsCustomInput,
-                      singleAnswers: _singleAnswers,
-                      multiAnswers: _multiAnswers,
-                      customInputs: _customInputs,
-                      getOrCreateController: _getOrCreateController,
-                      onAnswerSingle: _onAnswerSingle,
-                      onToggleMultiSelectLabel: _toggleMultiSelectLabel,
-                      onConfirmMultiSelect: _confirmMultiSelect,
-                      onSubmitCustomText: _submitCustomText,
-                      onCustomTextChanged: _onCustomTextChanged,
-                      onShowCustomInput: _showCustomInput,
-                      alwaysShowTextInput:
-                          !_singleQuestionIsMultiSelect &&
-                          _singleQuestionAllowsCustomInput,
-                    ),
+              ),
+            ] else ...[
+              Flexible(
+                child: SingleChildScrollView(
+                  key: const ValueKey('ask_single_question_scroll_view'),
+                  child: _AskQuestionLayout(
+                    question: questions.first,
+                    questionIndex: 0,
+                    isMultiQuestion: false,
+                    allowsCustomInput: _singleQuestionAllowsCustomInput,
+                    singleAnswers: _singleAnswers,
+                    multiAnswers: _multiAnswers,
+                    customInputs: _customInputs,
+                    getOrCreateController: _getOrCreateController,
+                    onAnswerSingle: _onAnswerSingle,
+                    onToggleMultiSelectLabel: _toggleMultiSelectLabel,
+                    onConfirmMultiSelect: _confirmMultiSelect,
+                    onSubmitCustomText: _submitCustomText,
+                    onCustomTextChanged: _onCustomTextChanged,
+                    onShowCustomInput: _showCustomInput,
+                    alwaysShowTextInput:
+                        !_singleQuestionIsMultiSelect &&
+                        _singleQuestionAllowsCustomInput,
                   ),
                 ),
-              ],
-              if (_singleQuestionIsMultiSelect) ...[
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    key: const ValueKey('ask_submit_multi_single_button'),
-                    onPressed: _allQuestionsAnswered ? _sendAllAnswers : null,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: Text(
-                      _allQuestionsAnswered
-                          ? l.submitWithCount(_multiAnswers[0]?.length ?? 0)
-                          : l.selectOptionsToSubmit,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ],
-          ),
+            if (_singleQuestionIsMultiSelect) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  key: const ValueKey('ask_submit_multi_single_button'),
+                  onPressed: _allQuestionsAnswered ? _sendAllAnswers : null,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  child: Text(
+                    _allQuestionsAnswered
+                        ? l.submitWithCount(_multiAnswers[0]?.length ?? 0)
+                        : l.selectOptionsToSubmit,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -644,68 +590,53 @@ class _AskQuestionLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final appColors = Theme.of(context).extension<AppColors>()!;
     final l = AppLocalizations.of(context);
 
     final header = question['header'] as String?;
     final text = question['question'] as String? ?? '';
     final options = question['options'] as List<dynamic>? ?? const [];
     final isMulti = question['multiSelect'] as bool? ?? false;
-    final isSecret = question['isSecret'] as bool? ?? false;
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (header != null && header.isNotEmpty) ...[
+        if (header != null && header.isNotEmpty)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: cs.onSurface.withValues(alpha: isDark ? 0.08 : 0.05),
+              color: appColors.askIcon.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: cs.outlineVariant.withValues(alpha: 0.65),
-                width: 0.75,
-              ),
             ),
             child: Text(
               header,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
-                color: cs.onSurfaceVariant,
+                color: appColors.askIcon,
               ),
             ),
           ),
-          const SizedBox(height: 6),
-        ],
-        GoogleSearchSelectionArea(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: cs.onSurface,
-              height: 1.35,
-            ),
-          ),
+        if (header != null && header.isNotEmpty) const SizedBox(height: 4),
+        Text(
+          text,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
         if (isMulti) ...[
-          const SizedBox(height: 3),
+          const SizedBox(height: 2),
           Text(
             l.selectAllThatApply,
-            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+            style: TextStyle(fontSize: 11, color: appColors.subtleText),
           ),
         ],
         if (options.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           for (final opt in options)
             if (opt is Map<String, dynamic>)
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: AskQuestionOptionButton(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: _AskOptionButton(
                   optionKey: ValueKey(
                     'ask_option_${questionIndex}_${opt['label'] as String? ?? ''}',
                   ),
@@ -736,40 +667,11 @@ class _AskQuestionLayout extends StatelessWidget {
                 ),
               ),
         ],
-        // The custom answer row brings its own Next button.
-        if (isMulti &&
-            isMultiQuestion &&
-            !customInputs.contains(questionIndex)) ...[
-          const SizedBox(height: 4),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              key: ValueKey('ask_multi_next_button_$questionIndex'),
-              onPressed: (multiAnswers[questionIndex] ?? {}).isNotEmpty
-                  ? () => onConfirmMultiSelect(questionIndex)
-                  : null,
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 11),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: Text(
-                l.next,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ],
         if (alwaysShowTextInput) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           _AskTextInputRow(
             controller: getOrCreateController(questionIndex),
             hintText: l.typeYourAnswer,
-            obscureText: isSecret,
             onChanged: (text) => onCustomTextChanged(questionIndex, text),
             onSubmitted: () => onSubmitCustomText(questionIndex),
             showSendButton: true,
@@ -779,7 +681,6 @@ class _AskQuestionLayout extends StatelessWidget {
           const SizedBox(height: 4),
           _AskOtherAnswerSection(
             questionIndex: questionIndex,
-            isSecret: isSecret,
             isCustomInputShown: customInputs.contains(questionIndex),
             isMultiQuestion: isMultiQuestion,
             controller: getOrCreateController(questionIndex),
@@ -790,12 +691,109 @@ class _AskQuestionLayout extends StatelessWidget {
         ],
       ],
     );
+
+    return content;
+  }
+}
+
+class _AskOptionButton extends StatelessWidget {
+  final Key? optionKey;
+  final String label;
+  final String description;
+  final bool isSelected;
+  final bool isMulti;
+  final VoidCallback onTap;
+
+  const _AskOptionButton({
+    this.optionKey,
+    required this.label,
+    required this.description,
+    required this.isSelected,
+    required this.isMulti,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final appColors = Theme.of(context).extension<AppColors>()!;
+
+    return Material(
+      color: isSelected
+          ? appColors.askIcon.withValues(alpha: 0.1)
+          : Theme.of(context).colorScheme.surface.withValues(alpha: 0.6),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        key: optionKey,
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: _buttonHeight),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected
+                  ? appColors.askIcon.withValues(alpha: 0.45)
+                  : Theme.of(context).colorScheme.outlineVariant
+                        .withValues(alpha: 0.5),
+              width: isSelected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (isMulti) ...[
+                Icon(
+                  isSelected ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 18,
+                  color: isSelected
+                      ? appColors.askIcon
+                      : appColors.subtleText.withValues(alpha: 0.8),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isSelected ? appColors.askIcon : null,
+                      ),
+                    ),
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        description,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (!isMulti) ...[
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: appColors.subtleText.withValues(alpha: 0.8),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
 class _AskOtherAnswerSection extends StatelessWidget {
   final int questionIndex;
-  final bool isSecret;
   final bool isCustomInputShown;
   final bool isMultiQuestion;
   final TextEditingController controller;
@@ -805,7 +803,6 @@ class _AskOtherAnswerSection extends StatelessWidget {
 
   const _AskOtherAnswerSection({
     required this.questionIndex,
-    required this.isSecret,
     required this.isCustomInputShown,
     required this.isMultiQuestion,
     required this.controller,
@@ -817,12 +814,10 @@ class _AskOtherAnswerSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final cs = Theme.of(context).colorScheme;
     if (isCustomInputShown) {
       return _AskTextInputRow(
         controller: controller,
         hintText: isMultiQuestion ? l.orTypeCustomAnswer : l.typeYourAnswer,
-        obscureText: isSecret,
         onChanged: (text) => onCustomTextChanged(questionIndex, text),
         onSubmitted: () => onSubmitCustomText(questionIndex),
         showSendButton: true,
@@ -838,8 +833,7 @@ class _AskOtherAnswerSection extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
           minimumSize: Size.zero,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          foregroundColor: cs.onSurfaceVariant,
-          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+          textStyle: const TextStyle(fontSize: 11),
         ),
         child: Text(l.otherAnswer),
       ),
@@ -853,7 +847,6 @@ class _AskTextInputRow extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback onSubmitted;
   final bool showSendButton;
-  final bool obscureText;
   final String? submitLabel;
 
   const _AskTextInputRow({
@@ -862,16 +855,12 @@ class _AskTextInputRow extends StatelessWidget {
     required this.onSubmitted,
     this.onChanged,
     this.showSendButton = true,
-    this.obscureText = false,
     this.submitLabel,
   });
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final canSubmit = controller.text.trim().isNotEmpty;
 
     return Row(
@@ -881,43 +870,23 @@ class _AskTextInputRow extends StatelessWidget {
             key: const ValueKey('ask_custom_text_input'),
             controller: controller,
             onChanged: onChanged,
-            maxLines: obscureText ? 1 : 3,
+            maxLines: 3,
             minLines: 1,
-            obscureText: obscureText,
-            enableSuggestions: !obscureText,
-            autocorrect: !obscureText,
-            keyboardType: obscureText
-                ? TextInputType.visiblePassword
-                : TextInputType.multiline,
+            keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
               hintText: hintText,
-              hintStyle: TextStyle(
-                fontSize: 13,
-                color: cs.onSurfaceVariant.withValues(alpha: 0.75),
-              ),
               filled: true,
-              fillColor: isDark ? cs.surface : cs.surfaceContainerLow,
+              fillColor: Theme.of(context).colorScheme.surface
+                  .withValues(alpha: 0.8),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(
-                  color: cs.outlineVariant.withValues(alpha: 0.8),
-                ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(
-                  color: cs.outlineVariant.withValues(alpha: 0.8),
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide(color: cs.primary, width: 1.5),
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
               ),
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
-                vertical: 9,
+                vertical: 8,
               ),
             ),
             style: const TextStyle(fontSize: 13),
@@ -933,15 +902,12 @@ class _AskTextInputRow extends StatelessWidget {
                   }
                 : null,
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              minimumSize: const Size(0, 38),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              minimumSize: Size.zero,
             ),
             child: Text(
               submitLabel ?? l.send,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 13),
             ),
           ),
         ],
@@ -968,23 +934,14 @@ class _AskSummaryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final buttonShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
-    );
+    final cs = Theme.of(context).colorScheme;
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           l.submitAllAnswers,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w600,
-            color: cs.onSurface,
-          ),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
         for (var i = 0; i < questions.length; i++) ...[
@@ -996,31 +953,14 @@ class _AskSummaryPage extends StatelessWidget {
           ),
           if (i < questions.length - 1) const SizedBox(height: 6),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
               child: OutlinedButton(
                 key: const ValueKey('ask_reset_button'),
                 onPressed: onResetAll,
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  minimumSize: const Size(0, 40),
-                  foregroundColor: cs.onSurfaceVariant,
-                  side: BorderSide(
-                    color: cs.outlineVariant.withValues(
-                      alpha: isDark ? 0.85 : 1.0,
-                    ),
-                  ),
-                  shape: buttonShape,
-                ),
-                child: Text(
-                  l.cancel,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                child: Text(l.cancel),
               ),
             ),
             const SizedBox(width: 8),
@@ -1029,25 +969,18 @@ class _AskSummaryPage extends StatelessWidget {
                 key: const ValueKey('ask_submit_summary_button'),
                 onPressed: onSubmitAll,
                 style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  minimumSize: const Size(0, 40),
                   backgroundColor: cs.primary,
                   foregroundColor: cs.onPrimary,
-                  shape: buttonShape,
                 ),
-                child: Text(
-                  l.submitAllAnswers,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                child: Text(l.submitAllAnswers),
               ),
             ),
           ],
         ),
       ],
     );
+
+    return content;
   }
 }
 
@@ -1066,34 +999,20 @@ class _AskSummaryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final cs = Theme.of(context).colorScheme;
     final header = question['header'] as String? ?? 'Q${index + 1}';
-    final answerText = answer?.trim();
-    final displayAnswer = answerText == null || answerText.isEmpty
-        ? '-'
-        : question['isSecret'] == true
-        ? l.answerHidden
-        : answer!;
+    final displayAnswer = (answer != null && answer!.trim().isNotEmpty)
+        ? answer!
+        : '-';
 
     return Material(
-      color: isDark
-          ? cs.onSurface.withValues(alpha: 0.045)
-          : cs.surfaceContainerLow,
+      color: cs.surface.withValues(alpha: 0.6),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         onTap: onEdit,
         borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: cs.outlineVariant.withValues(alpha: isDark ? 0.7 : 0.8),
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1110,10 +1029,7 @@ class _AskSummaryRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      displayAnswer,
-                      style: TextStyle(fontSize: 12.5, color: cs.onSurface),
-                    ),
+                    Text(displayAnswer, style: const TextStyle(fontSize: 12)),
                   ],
                 ),
               ),

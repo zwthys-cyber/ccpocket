@@ -50,7 +50,7 @@ void main() {
 
       expect(cubit.state.textScale, SettingsCubit.minTextScale);
 
-      cubit.setTextScale(2.0);
+      cubit.setTextScale(1.2);
       expect(cubit.state.textScale, SettingsCubit.maxTextScale);
 
       cubit.setTextScale(0.5);
@@ -106,22 +106,27 @@ void main() {
       await cubit.close();
     });
 
-    test('persists the Codex auto rename setting', () async {
+    test('persists provider-specific auto rename settings', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final cubit = SettingsCubit(prefs);
 
       expect(cubit.state.autoRenameCodexSessions, isTrue);
+      expect(cubit.state.autoRenameClaudeSessions, isFalse);
 
       cubit.setAutoRenameCodexSessions(false);
+      cubit.setAutoRenameClaudeSessions(true);
 
       expect(cubit.state.autoRenameCodexSessions, isFalse);
+      expect(cubit.state.autoRenameClaudeSessions, isTrue);
       expect(prefs.getBool('autoRenameCodexSessions'), isFalse);
+      expect(prefs.getBool('autoRenameClaudeSessions'), isTrue);
 
       await cubit.close();
 
       final restored = SettingsCubit(prefs);
       expect(restored.state.autoRenameCodexSessions, isFalse);
+      expect(restored.state.autoRenameClaudeSessions, isTrue);
 
       await restored.close();
     });
@@ -151,17 +156,28 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final cubit = SettingsCubit(prefs);
 
-      expect(cubit.state.newSessionTabs, defaultNewSessionTabs);
+      expect(
+        enabledAgentsModeFromTabs(cubit.state.newSessionTabs),
+        EnabledAgentsMode.both,
+      );
 
-      cubit.setAgentEnabled(NewSessionTab.claude, false);
+      cubit.setEnabledAgentsMode(EnabledAgentsMode.codex);
       expect(cubit.state.newSessionTabs, [NewSessionTab.codex]);
+      expect(
+        enabledAgentsModeFromTabs(cubit.state.newSessionTabs),
+        EnabledAgentsMode.codex,
+      );
 
       await cubit.close();
 
       final restored = SettingsCubit(prefs);
       expect(restored.state.newSessionTabs, [NewSessionTab.codex]);
+      expect(
+        enabledAgentsModeFromTabs(restored.state.newSessionTabs),
+        EnabledAgentsMode.codex,
+      );
 
-      restored.setAgentEnabled(NewSessionTab.claude, true);
+      restored.setEnabledAgentsMode(EnabledAgentsMode.both);
       expect(restored.state.newSessionTabs.toSet(), {
         NewSessionTab.codex,
         NewSessionTab.claude,
@@ -170,45 +186,22 @@ void main() {
       await restored.close();
     });
 
-    test('remote git status badge defaults on and persists', () async {
+    test('remote git status badge defaults off and persists', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final cubit = SettingsCubit(prefs);
-
-      expect(cubit.state.showRemoteGitStatusBadge, isTrue);
-
-      cubit.setShowRemoteGitStatusBadge(false);
 
       expect(cubit.state.showRemoteGitStatusBadge, isFalse);
-      expect(prefs.getBool('settings_show_remote_git_status_badge'), isFalse);
+
+      cubit.setShowRemoteGitStatusBadge(true);
+
+      expect(cubit.state.showRemoteGitStatusBadge, isTrue);
+      expect(prefs.getBool('settings_show_remote_git_status_badge'), isTrue);
 
       await cubit.close();
 
       final restored = SettingsCubit(prefs);
-      expect(restored.state.showRemoteGitStatusBadge, isFalse);
-
-      await restored.close();
-    });
-
-    test('pinned running session priority defaults off and persists', () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final cubit = SettingsCubit(prefs);
-
-      expect(cubit.state.prioritizePinnedRunningSessions, isFalse);
-
-      cubit.setPrioritizePinnedRunningSessions(true);
-
-      expect(cubit.state.prioritizePinnedRunningSessions, isTrue);
-      expect(
-        prefs.getBool('settings_prioritize_pinned_running_sessions'),
-        isTrue,
-      );
-
-      await cubit.close();
-
-      final restored = SettingsCubit(prefs);
-      expect(restored.state.prioritizePinnedRunningSessions, isTrue);
+      expect(restored.state.showRemoteGitStatusBadge, isTrue);
 
       await restored.close();
     });

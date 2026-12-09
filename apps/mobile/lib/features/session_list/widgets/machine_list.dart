@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../models/machine.dart';
@@ -126,7 +126,7 @@ class MachineList extends StatelessWidget {
                   child: FilledButton.icon(
                     onPressed: onAddMachine,
                     icon: const Icon(Icons.add, size: 18),
-                    label: Text(l.addMachine),
+                    label: const Text('Add Machine'),
                     style: FilledButton.styleFrom(
                       backgroundColor: colorScheme.primary,
                       foregroundColor: colorScheme.onPrimary,

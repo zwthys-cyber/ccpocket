@@ -2,8 +2,6 @@ import '../core/logger.dart';
 import '../models/messages.dart';
 import '../utils/codex_plan_update.dart';
 import '../utils/request_user_input.dart';
-import '../widgets/bubbles/swarm_post_card.dart';
-import 'session_pending_input_state.dart';
 import '../widgets/slash_command_sheet.dart'
     show
         SlashCommand,
@@ -53,18 +51,6 @@ class ChatStateUpdate {
   final String? codexModel;
   final ReasoningEffort? codexModelReasoningEffort;
   final CodexSpeed? codexSpeed;
-  final String? claudeModel;
-  final ClaudeEffort? claudeEffort;
-  final bool? claudeFastMode;
-  final bool? claudeUltracode;
-
-  /// The Claude settings fields are a full snapshot (null = default), not a
-  /// partial update.
-  final bool replaceClaudeSettings;
-
-  /// Antigravity session settings. Always the whole object (current and
-  /// selectable models / modes), so it replaces the previous one.
-  final AntigravitySettings? antigravitySettings;
   final bool? planMode;
   final List<ChatEntry> entriesToAdd;
   final List<ChatEntry> entriesToPrepend;
@@ -77,7 +63,6 @@ class ChatStateUpdate {
   final List<SlashCommand>? slashCommands;
   final QueuedInputItem? queuedInput;
   final bool clearQueuedInput;
-  final List<BackgroundTaskInfo>? backgroundTasks;
   final bool resetPending;
   final bool resetAsk;
   final bool resetStreaming;
@@ -108,6 +93,7 @@ class ChatStateUpdate {
   final ({
     String text,
     String uuid,
+    String? rawItemId,
     String? clientMessageId,
     int imageCount,
     List<String> imageUrls,
@@ -125,12 +111,6 @@ class ChatStateUpdate {
     this.codexModel,
     this.codexModelReasoningEffort,
     this.codexSpeed,
-    this.claudeModel,
-    this.claudeEffort,
-    this.claudeFastMode,
-    this.claudeUltracode,
-    this.replaceClaudeSettings = false,
-    this.antigravitySettings,
     this.planMode,
     this.entriesToAdd = const [],
     this.entriesToPrepend = const [],
@@ -143,7 +123,6 @@ class ChatStateUpdate {
     this.slashCommands,
     this.queuedInput,
     this.clearQueuedInput = false,
-    this.backgroundTasks,
     this.resetPending = false,
     this.resetAsk = false,
     this.resetStreaming = false,
@@ -177,24 +156,18 @@ const _unsupportedActions = <String, UnsupportedAction>{
   'rewind': UnsupportedAction.showUpdateHint,
   'rewind_dry_run': UnsupportedAction.showUpdateHint,
   'fork': UnsupportedAction.showUpdateHint,
-  'handoff_session': UnsupportedAction.showUpdateHint,
   'take_screenshot': UnsupportedAction.showUpdateHint,
   'archive_session': UnsupportedAction.showUpdateHint,
   'read_file': UnsupportedAction.showUpdateHint,
   'steer_queued_input': UnsupportedAction.showUpdateHint,
-  'discard_session_messages': UnsupportedAction.showUpdateHint,
   'set_codex_model': UnsupportedAction.showUpdateHint,
   'set_codex_speed': UnsupportedAction.showUpdateHint,
-  'set_claude_settings': UnsupportedAction.showUpdateHint,
-  'set_antigravity_model': UnsupportedAction.showUpdateHint,
-  'set_antigravity_settings': UnsupportedAction.showUpdateHint,
-  // The new-session sheet falls back to its fixed choices on its own.
-  'get_antigravity_catalog': UnsupportedAction.suppress,
   'set_goal': UnsupportedAction.showUpdateHint,
   'set_codex_recovery': UnsupportedAction.showUpdateHint,
   'cancel_codex_recovery': UnsupportedAction.showUpdateHint,
   'clear_goal': UnsupportedAction.showUpdateHint,
   'mutate_prompt_history': UnsupportedAction.showUpdateHint,
+  'import_prompt_history_v1': UnsupportedAction.showUpdateHint,
   'install_tool_suggestion': UnsupportedAction.showUpdateHint,
   // Git Operations (Phase 1-3)
   'git_stage': UnsupportedAction.showUpdateHint,
@@ -213,7 +186,6 @@ const _unsupportedActions = <String, UnsupportedAction>{
 /// Pure logic — no Flutter dependencies. Tracks streaming and thinking state
 /// internally so the widget only needs to apply the returned updates.
 class ChatMessageHandler {
-  final pendingInputs = PendingUserInputQueue();
   String currentThinkingText = '';
   StreamingChatEntry? currentStreaming;
 
@@ -221,21 +193,12 @@ class ChatMessageHandler {
   /// Used to suppress duplicate git errors in the chat stream.
   bool _gitTipShown = false;
 
-  /// Last observed process status, used to reset streaming buffers only when
-  /// leaving an active turn rather than during initial `starting -> idle` load.
-  ProcessStatus? _lastStatus;
-
   ChatStateUpdate handle(
     ServerMessage msg, {
     required bool isBackground,
     bool isCodex = false,
     Set<String> ignoredToolUseIds = const {},
   }) {
-    if (msg is HistoryMessage) {
-      pendingInputs.restore(msg.messages, ignoredIds: ignoredToolUseIds);
-    } else if (msg is! PastHistoryMessage) {
-      pendingInputs.apply(msg, ignoredIds: ignoredToolUseIds);
-    }
     switch (msg) {
       case StatusMessage(:final status):
         return _handleStatus(status, isBackground: isBackground);
@@ -251,17 +214,6 @@ class ChatMessageHandler {
           isBackground: isBackground,
           isCodex: isCodex,
         );
-      case ContextCompactionMessage():
-        return ChatStateUpdate(entriesToAdd: [ServerChatEntry(msg)]);
-      case SessionRecapMessage(:final content):
-        if (content.trim().isEmpty) return const ChatStateUpdate();
-        return ChatStateUpdate(entriesToAdd: [ServerChatEntry(msg)]);
-      case AgentActivityMessage():
-        // Handled directly by StreamingStateCubit to avoid full state rebuilds.
-        return const ChatStateUpdate();
-      case SessionTranscriptMessage():
-        // Consumed by the transcript screen; not part of the chat.
-        return const ChatStateUpdate();
       case PastHistoryMessage(:final claudeSessionId, :final messages):
         return _handlePastHistory(messages, claudeSessionId: claudeSessionId);
       case HistoryMessage(:final messages):
@@ -271,8 +223,6 @@ class ChatMessageHandler {
           queuedInput: items.isNotEmpty ? items.first : null,
           clearQueuedInput: items.isEmpty,
         );
-      case BackgroundTasksMessage(:final tasks):
-        return ChatStateUpdate(backgroundTasks: tasks);
       case SystemMessage(
         :final subtype,
         :final slashCommands,
@@ -337,6 +287,7 @@ class ChatMessageHandler {
         :final text,
         :final clientMessageId,
         :final userMessageUuid,
+        :final rawItemId,
         :final isSynthetic,
         :final isMeta,
         :final imageCount,
@@ -353,6 +304,7 @@ class ChatMessageHandler {
             userUuidUpdate: (
               text: text,
               uuid: userMessageUuid,
+              rawItemId: rawItemId,
               clientMessageId: clientMessageId,
               imageCount: imageCount,
               imageUrls: imageUrls,
@@ -366,6 +318,12 @@ class ChatMessageHandler {
             UserChatEntry(
               text,
               clientMessageId: clientMessageId,
+              rawItemId: rawItemId,
+              imageCount: imageCount,
+              imageUrls: imageUrls,
+              bridgeTimestamp: timestamp == null
+                  ? null
+                  : DateTime.tryParse(timestamp)?.toLocal(),
               status: MessageStatus.sent,
             ),
           ],
@@ -394,12 +352,11 @@ class ChatMessageHandler {
         // per-session chat transcript.
         return const ChatStateUpdate();
       case ErrorMessage(:final message, :final errorCode):
-        // Directory probes and listing failures belong to the file browser.
-        if (msg.requestId?.startsWith('browser-directory-') ?? false) {
+        if (_isCodexStartupFeatureWarning(msg)) {
           return const ChatStateUpdate();
         }
-        // Transcript failures are shown by the transcript screen.
-        if (isSessionTranscriptRequestId(msg.requestId)) {
+        // Directory probes and listing failures belong to the file browser.
+        if (msg.requestId?.startsWith('browser-directory-') ?? false) {
           return const ChatStateUpdate();
         }
         if (errorCode == 'goal_get_failed') {
@@ -429,6 +386,17 @@ class ChatMessageHandler {
     }
   }
 
+  static final _codexStartupFeatureWarning = RegExp(
+    r'^Under-development features enabled: default_mode_request_user_input\.'
+    r'\s+Under-development features are incomplete and may behave unpredictably\.'
+    r'(?:\s+To suppress this warning, set `suppress_unstable_features_warning = true`'
+    r'\s+in [^\r\n]*config\.toml\.)?$',
+  );
+
+  static bool _isCodexStartupFeatureWarning(ErrorMessage message) =>
+      message.errorCode == 'codex_warning' &&
+      _codexStartupFeatureWarning.hasMatch(message.message.trim());
+
   /// Decide whether to suppress or show a hint for a message type the Bridge
   /// does not support.
   ChatStateUpdate _handleUnsupportedMessage(String messageType) {
@@ -446,7 +414,7 @@ class ChatMessageHandler {
               ErrorMessage(
                 message:
                     'This feature requires a newer Bridge server.\n'
-                    'Run: npm install -g @ccpocket/bridge@latest (installed as @ccpocket/bridge? npm install -g @ccpocket/bridge@latest)',
+                    'Run: npm update -g @ccpocket/bridge',
                 errorCode: 'bridge_update_required',
               ),
             ),
@@ -459,22 +427,12 @@ class ChatMessageHandler {
     ProcessStatus status, {
     required bool isBackground,
   }) {
-    final previousStatus = _lastStatus;
-    _lastStatus = status;
-    final wasActiveTurn =
-        previousStatus == ProcessStatus.running ||
-        previousStatus == ProcessStatus.compacting ||
-        previousStatus == ProcessStatus.waitingApproval;
-    final hasBufferedStream =
-        currentStreaming != null || currentThinkingText.isNotEmpty;
     final effects = <ChatSideEffect>{};
     final bool resetPending;
-    final bool resetStreaming;
     if (status == ProcessStatus.waitingApproval) {
       effects.add(ChatSideEffect.heavyHaptic);
       if (isBackground) effects.add(ChatSideEffect.notifyApprovalRequired);
       resetPending = false;
-      resetStreaming = false;
     } else if (status == ProcessStatus.idle ||
         status == ProcessStatus.starting) {
       // Only reset pending on terminal states, not on transient 'running'
@@ -482,19 +440,12 @@ class ChatMessageHandler {
       // PermissionRequestMessage arrives before StatusMessage(waitingApproval)
       // and an intervening StatusMessage(running) would clear the pending state.
       resetPending = true;
-      resetStreaming = wasActiveTurn || hasBufferedStream;
-      if (resetStreaming) {
-        currentStreaming = null;
-        currentThinkingText = '';
-      }
     } else {
       resetPending = false;
-      resetStreaming = false;
     }
     return ChatStateUpdate(
       status: status,
       resetPending: resetPending,
-      resetStreaming: resetStreaming,
       sideEffects: effects,
     );
   }
@@ -534,19 +485,11 @@ class ChatMessageHandler {
           );
 
     // Inject accumulated thinking text.
-    final accumulatedThinking = currentThinkingText.trim();
-    if (accumulatedThinking.isNotEmpty) {
+    if (currentThinkingText.trim().isNotEmpty) {
       final hasThinking = displayMessage.content.any(
         (content) => content is ThinkingContent,
       );
-      // Claude narration streams as thinking deltas, but the Bridge delivers
-      // the final block as text; don't show it twice.
-      final streamedNarration = displayMessage.content.any(
-        (content) =>
-            content is TextContent &&
-            content.text.trim() == accumulatedThinking,
-      );
-      if (!hasThinking && !streamedNarration) {
+      if (!hasThinking) {
         displayMessage = AssistantMessage(
           id: displayMessage.id,
           role: displayMessage.role,
@@ -563,7 +506,6 @@ class ChatMessageHandler {
         : AssistantServerMessage(
             message: displayMessage,
             messageUuid: msg.messageUuid,
-            images: msg.images,
           );
     currentThinkingText = '';
 
@@ -605,18 +547,10 @@ class ChatMessageHandler {
       inPlanMode = true;
     }
 
-    final isSwarmPostOnly =
-        message.content.isNotEmpty &&
-        message.content.every(
-          (content) =>
-              content is ToolUseContent && content.name == swarmPostToolName,
-        );
-
     return ChatStateUpdate(
       entriesToAdd: [entry],
-      resetStreaming:
-          replaceStreaming != null || accumulatedThinking.isNotEmpty,
-      markUserMessagesSent: !isSwarmPostOnly,
+      resetStreaming: replaceStreaming != null,
+      markUserMessagesSent: true,
       askToolUseId: askToolUseId,
       askInput: askInput,
       pendingToolUseId: pendingToolUseId,
@@ -635,11 +569,7 @@ class ChatMessageHandler {
       final ts = m.timestamp != null
           ? DateTime.tryParse(m.timestamp!)?.toLocal()
           : null;
-      if (m.compaction case final compaction?) {
-        entries.add(ServerChatEntry(compaction, timestamp: ts));
-      } else if (m.recap case final recap? when recap.content.isNotEmpty) {
-        entries.add(ServerChatEntry(recap, timestamp: ts));
-      } else if (m.role == 'tool_result') {
+      if (m.role == 'tool_result') {
         entries.add(
           ServerChatEntry(
             ToolResultMessage(
@@ -689,7 +619,6 @@ class ChatMessageHandler {
                 model: '',
               ),
               messageUuid: m.uuid,
-              images: m.images,
             ),
             timestamp: ts,
           ),
@@ -711,18 +640,16 @@ class ChatMessageHandler {
     List<SlashCommand>? commands;
     var isCodexSession = false;
 
-    // Restore the first unanswered user action in arrival order.
+    // Track pending permissions using a map to handle multiple concurrent requests.
+    // Key: toolUseId, Value: PermissionRequestMessage
+    final pendingPermissions = <String, PermissionRequestMessage>{};
+    String? lastAskToolUseId;
+    Map<String, dynamic>? lastAskInput;
     String? claudeSessionId;
     String? projectPath;
     String? codexModel;
     ReasoningEffort? codexModelReasoningEffort;
     CodexSpeed? codexSpeed;
-    String? claudeModel;
-    ClaudeEffort? claudeEffort;
-    bool? claudeFastMode;
-    bool? claudeUltracode;
-    var sawClaudeSettings = false;
-    AntigravitySettings? antigravitySettings;
     QueuedInputItem? queuedInput;
     var clearQueuedInput = false;
 
@@ -739,11 +666,11 @@ class ChatMessageHandler {
       } else if (m is ConversationQueueMessage) {
         queuedInput = m.items.isNotEmpty ? m.items.first : null;
         clearQueuedInput = m.items.isEmpty;
-      } else if (m is InputAckMessage ||
-          m is InputRejectedMessage ||
-          m is AgentActivityMessage) {
+      } else if (m is InputAckMessage || m is InputRejectedMessage) {
         // Runtime cache may contain transient acknowledgements. They should
         // not become visible history entries during cache restoration.
+        continue;
+      } else if (m is ErrorMessage && _isCodexStartupFeatureWarning(m)) {
         continue;
       } else if (m is UserInputMessage) {
         // Skip synthetic and meta messages
@@ -759,9 +686,11 @@ class ChatMessageHandler {
             status: MessageStatus.sent,
             clientMessageId: m.clientMessageId,
             messageUuid: m.userMessageUuid,
+            rawItemId: m.rawItemId,
+            fromHistory: true,
             imageCount: m.imageCount,
             imageUrls: m.imageUrls,
-            timestamp: ts,
+            bridgeTimestamp: ts,
           ),
         );
       } else {
@@ -771,11 +700,7 @@ class ChatMessageHandler {
             (m.subtype != 'init' &&
                 m.subtype != 'supported_commands' &&
                 m.subtype != 'session_created' &&
-                m.subtype != 'set_codex_model' &&
-                m.subtype != 'set_codex_speed' &&
-                m.subtype != 'codex_settings' &&
-                m.subtype != 'claude_settings' &&
-                m.subtype != 'antigravity_settings')) {
+                m.subtype != 'codex_settings')) {
           entries.add(ServerChatEntry(m, timestamp: lastKnownTs));
         }
         // Restore slash commands from history (init, supported_commands, or
@@ -802,7 +727,6 @@ class ChatMessageHandler {
               m.appMetadata,
               plugins: m.plugins,
               pluginMetadata: m.pluginMetadata,
-              descriptions: m.slashCommandDescriptions,
               includeDollarEntities: isCodexSession,
             );
           }
@@ -817,18 +741,7 @@ class ChatMessageHandler {
         if (m is SystemMessage && m.projectPath?.trim().isNotEmpty == true) {
           projectPath = m.projectPath;
         }
-        if (m is SystemMessage && m.antigravity != null) {
-          // The whole object is sent each time; the latest one wins.
-          antigravitySettings = m.antigravity;
-        }
-        if (m is SystemMessage && m.subtype == 'claude_settings') {
-          sawClaudeSettings = true;
-          claudeModel = m.model?.trim().isNotEmpty == true ? m.model : null;
-          claudeEffort = claudeEffortByValue(m.effort);
-          claudeFastMode = m.fastMode;
-          claudeUltracode = m.ultracode;
-        } else if (m is SystemMessage &&
-            m.provider != Provider.antigravity.value) {
+        if (m is SystemMessage) {
           if (m.model?.trim().isNotEmpty == true) {
             codexModel = m.model;
           }
@@ -838,53 +751,85 @@ class ChatMessageHandler {
             codexSpeed = codexSpeedFromRaw(m.serviceTier);
           }
         }
+        // Track pending permission request
+        if (m is PermissionRequestMessage) {
+          if (ignoredToolUseIds.contains(m.toolUseId)) continue;
+          if (m.usesAskUserUi) {
+            // Codex may send question-based prompts directly as permission_request.
+            lastAskToolUseId = m.toolUseId;
+            lastAskInput = m.input;
+          } else {
+            pendingPermissions[m.toolUseId] = m;
+          }
+        }
+        // Track pending AskUserQuestion (tool_use in assistant message)
+        if (m is AssistantServerMessage) {
+          for (final content in m.message.content) {
+            if (content is ToolUseContent &&
+                content.name == 'AskUserQuestion' &&
+                !ignoredToolUseIds.contains(content.id)) {
+              if (hasRequestUserInputQuestions(content.input)) {
+                lastAskToolUseId = content.id;
+                lastAskInput = content.input;
+              } else {
+                pendingPermissions[content.id] = PermissionRequestMessage(
+                  toolUseId: content.id,
+                  toolName: content.name,
+                  input: content.input,
+                );
+              }
+            }
+          }
+        }
+        if (m is PermissionResolvedMessage) {
+          pendingPermissions.remove(m.toolUseId);
+          if (lastAskToolUseId != null && m.toolUseId == lastAskToolUseId) {
+            lastAskToolUseId = null;
+            lastAskInput = null;
+          }
+        }
+        // A tool_result means that permission was resolved.
+        if (m is ToolResultMessage) {
+          pendingPermissions.remove(m.toolUseId);
+          if (lastAskToolUseId != null && m.toolUseId == lastAskToolUseId) {
+            lastAskToolUseId = null;
+            lastAskInput = null;
+          }
+        }
+        // A result message means the turn completed
+        if (m is ResultMessage) {
+          pendingPermissions.clear();
+          // Optional Codex questions remain answerable after the turn ends.
+          if (lastAskInput?['isBlocking'] != false) {
+            lastAskToolUseId = null;
+            lastAskInput = null;
+          }
+        }
       }
     }
 
-    final firstAction = pendingInputs.first;
+    // Get the first pending permission (if any)
+    final lastPermission = pendingPermissions.isNotEmpty
+        ? pendingPermissions.values.first
+        : null;
 
-    final previousStatus = _lastStatus;
-    if (lastStatus != null) {
-      _lastStatus = lastStatus;
-    }
-    final wasActiveTurn =
-        previousStatus == ProcessStatus.running ||
-        previousStatus == ProcessStatus.compacting ||
-        previousStatus == ProcessStatus.waitingApproval;
-    final hasBufferedStream =
-        currentStreaming != null || currentThinkingText.isNotEmpty;
-    final resetStreaming =
-        (lastStatus == ProcessStatus.idle ||
-            lastStatus == ProcessStatus.starting) &&
-        (wasActiveTurn || hasBufferedStream);
-    if (resetStreaming) {
-      currentStreaming = null;
-      currentThinkingText = '';
-    }
-
-    final restoreQuestion = firstAction != null && firstAction.usesAskUserUi;
-    final restorePermission = firstAction != null && !firstAction.usesAskUserUi;
+    // Blocking permissions require waiting; optional questions do not.
+    final bool isWaiting = lastStatus == ProcessStatus.waitingApproval;
+    final restoreQuestion = isWaiting || lastAskInput?['isBlocking'] == false;
     return ChatStateUpdate(
       status: lastStatus,
       entriesToAdd: entries,
       replaceEntries: true,
-      resetStreaming: resetStreaming,
       slashCommands: commands,
-      pendingToolUseId: restorePermission ? firstAction.toolUseId : null,
-      pendingPermission: restorePermission ? firstAction : null,
-      askToolUseId: restoreQuestion ? firstAction.toolUseId : null,
-      askInput: restoreQuestion ? firstAction.input : null,
+      pendingToolUseId: isWaiting ? lastPermission?.toolUseId : null,
+      pendingPermission: isWaiting ? lastPermission : null,
+      askToolUseId: restoreQuestion ? lastAskToolUseId : null,
+      askInput: restoreQuestion ? lastAskInput : null,
       claudeSessionId: claudeSessionId,
       projectPath: projectPath,
       codexModel: codexModel,
       codexModelReasoningEffort: codexModelReasoningEffort,
       codexSpeed: codexSpeed,
-      claudeModel: claudeModel,
-      claudeEffort: claudeEffort,
-      claudeFastMode: claudeFastMode,
-      claudeUltracode: claudeUltracode,
-      replaceClaudeSettings: sawClaudeSettings,
-      antigravitySettings: antigravitySettings,
       queuedInput: queuedInput,
       clearQueuedInput: clearQueuedInput,
     );
@@ -936,9 +881,6 @@ class ChatMessageHandler {
         appMetadata,
         plugins: plugins,
         pluginMetadata: pluginMetadata,
-        descriptions: msg is SystemMessage
-            ? msg.slashCommandDescriptions
-            : const {},
         includeDollarEntities: isCodex,
       );
     }
@@ -1009,16 +951,6 @@ class ChatMessageHandler {
         inPlanMode = planMode;
       }
     }
-    String? claudeModel;
-    ClaudeEffort? claudeEffort;
-    bool? claudeFastMode;
-    bool? claudeUltracode;
-    if (msg is SystemMessage && subtype == 'claude_settings') {
-      claudeModel = msg.model?.trim().isNotEmpty == true ? msg.model : null;
-      claudeEffort = claudeEffortByValue(msg.effort);
-      claudeFastMode = msg.fastMode;
-      claudeUltracode = msg.ultracode;
-    }
     if (msg is SystemMessage && msg.provider == Provider.codex.value) {
       codexModel = sanitizeCodexModelName(msg.model);
       codexModelReasoningEffort = reasoningEffortByValue(
@@ -1031,12 +963,7 @@ class ChatMessageHandler {
     // Extract claudeSessionId from session_created or init messages.
     // Prefer the full Claude CLI UUID (claudeSessionId) over the Bridge's
     // internal 8-char ID (sessionId) for JSONL file lookups.
-    // claude_settings and antigravity_settings carry the Bridge session id,
-    // not the provider id.
-    final sessionId =
-        msg is SystemMessage &&
-            subtype != 'claude_settings' &&
-            subtype != 'antigravity_settings'
+    final sessionId = msg is SystemMessage
         ? (msg.claudeSessionId ?? msg.sessionId)
         : null;
     // Track git tip to suppress duplicate git errors later
@@ -1045,10 +972,8 @@ class ChatMessageHandler {
         msg.tipCode == 'git_not_available') {
       _gitTipShown = true;
     }
-    // init is metadata only for every provider. Tips remain visible.
-    final addEntry = subtype == 'tip';
     return ChatStateUpdate(
-      entriesToAdd: addEntry ? [ServerChatEntry(msg)] : [],
+      entriesToAdd: subtype == 'tip' ? [ServerChatEntry(msg)] : [],
       permissionMode: permissionMode,
       executionMode: executionMode,
       codexApprovalPolicy: codexApprovalPolicy,
@@ -1057,12 +982,6 @@ class ChatMessageHandler {
       codexModel: codexModel,
       codexModelReasoningEffort: codexModelReasoningEffort,
       codexSpeed: codexSpeed,
-      claudeModel: claudeModel,
-      claudeEffort: claudeEffort,
-      claudeFastMode: claudeFastMode,
-      claudeUltracode: claudeUltracode,
-      replaceClaudeSettings: subtype == 'claude_settings',
-      antigravitySettings: msg is SystemMessage ? msg.antigravity : null,
       planMode: planMode,
       inPlanMode: inPlanMode,
       slashCommands: commands,
@@ -1090,9 +1009,8 @@ class ChatMessageHandler {
         if (effect != null) effects.add(effect);
       }
     }
-    currentStreaming = null;
-    currentThinkingText = '';
     if (isStopped) {
+      currentStreaming = null;
       effects.add(ChatSideEffect.clearPlanFeedback);
     }
     return ChatStateUpdate(
@@ -1101,7 +1019,7 @@ class ChatMessageHandler {
       costDelta: cost,
       resetPending: isStopped,
       resetAsk: isStopped,
-      resetStreaming: true,
+      resetStreaming: isStopped,
       inPlanMode: isStopped
           ? false
           : (isCodex && subtype == 'success')
@@ -1139,7 +1057,6 @@ class ChatMessageHandler {
     List<CodexAppMetadata> appMetadata, {
     List<String> plugins = const [],
     List<CodexPluginMetadata> pluginMetadata = const [],
-    Map<String, String> descriptions = const {},
     required bool includeDollarEntities,
   }) {
     final skillSet = skills.toSet();
@@ -1166,12 +1083,7 @@ class ChatMessageHandler {
           ? SlashCommandCategory.builtin
           : SlashCommandCategory.project;
       final meta = metaMap[name];
-      return buildSlashCommand(
-        name,
-        category: category,
-        skillMeta: meta,
-        description: descriptions[name],
-      );
+      return buildSlashCommand(name, category: category, skillMeta: meta);
     }).toList();
     final slashCommands = result.map((item) => item.command).toSet();
     if (includeDollarEntities) {

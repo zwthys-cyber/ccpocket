@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../models/local_url_settings.dart';
@@ -8,12 +8,11 @@ import '../../services/bridge_service.dart';
 import '../settings/state/settings_cubit.dart';
 
 import 'package:flutter/services.dart';
-import 'package:markdown_kit/markdown_kit.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../theme/markdown_style.dart';
 import 'file_path_syntax.dart';
-import '../../widgets/app_toast.dart';
 
 enum MarkdownLinkTargetKind { external, file, unsupported }
 
@@ -78,15 +77,15 @@ MarkdownLinkTarget classifyMarkdownLink(
   return MarkdownLinkTarget.unsupported(raw);
 }
 
-MarkdownLinkTapCallback buildChatMarkdownLinkHandler(
+MarkdownTapLinkCallback buildChatMarkdownLinkHandler(
   BuildContext context, {
   required FilePathTapCallback? onFileTap,
   Set<String> knownPathSuffixes = const {},
 }) {
-  return (url, title) {
-    if (url.isEmpty) return;
+  return (text, href, title) {
+    if (href == null) return;
     final target = classifyMarkdownLink(
-      url,
+      href,
       knownPathSuffixes: knownPathSuffixes,
     );
     unawaited(_openMarkdownTarget(context, target, onFileTap));
@@ -175,18 +174,23 @@ void _showLinkError(
       ? l10n.markdownFileUnavailable
       : l10n.markdownLinkOpenFailed;
 
-  AppToast.of(context).show(
-    message,
-    duration: const Duration(seconds: 4),
-    action: destination.isEmpty
-        ? null
-        : AppToastAction(
-            label: l10n.copy,
-            onPressed: () {
-              unawaited(Clipboard.setData(ClipboardData(text: destination)));
-            },
-          ),
-  );
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: destination.isEmpty
+            ? null
+            : SnackBarAction(
+                label: l10n.copy,
+                onPressed: () {
+                  unawaited(
+                    Clipboard.setData(ClipboardData(text: destination)),
+                  );
+                },
+              ),
+      ),
+    );
 }
 
 bool _matchesKnownPath(String path, Set<String> knownPathSuffixes) {

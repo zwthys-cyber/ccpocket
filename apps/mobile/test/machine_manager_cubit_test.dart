@@ -74,7 +74,6 @@ class MockMachineManagerService implements MachineManagerService {
     String? name,
     bool? useSsl,
     BridgeConnectionMode? connectionMode,
-    bool markFavorite = false,
   }) async {
     calls.add('recordConnection:$host:$port');
     return Machine(
@@ -162,7 +161,6 @@ class MockMachineManagerService implements MachineManagerService {
   void configureBridgeTunnelResolvers({
     BridgeWsUrlResolver? wsUrlResolver,
     BridgeHttpBaseUrlResolver? httpBaseUrlResolver,
-    BridgeTunnelMachineIdResolver? machineIdForLocalPort,
   }) {}
 
   @override
@@ -199,15 +197,6 @@ class MockMachineManagerService implements MachineManagerService {
     if (machineStatuses.isNotEmpty) return machineStatuses;
     return _machines.values.map((m) => MachineWithStatus(machine: m)).toList();
   }
-
-  @override
-  void markConnected(String host, int port) {
-    calls.add('markConnected:$host:$port');
-  }
-
-  @override
-  Machine? findByBridgeEndpoint(String host, int port) =>
-      findByHostPort(host, port);
 
   @override
   Machine? findByHostPort(String host, int port) {
@@ -456,19 +445,6 @@ void main() {
       await cubit.refreshAll();
 
       expect(cubit.state.error, contains('checkAllHealth failed'));
-    });
-  });
-
-  group('MachineManagerCubit - markConnected', () {
-    test('delegates to the service', () async {
-      final cubit = createCubit();
-      addTearDown(cubit.close);
-      await Future.microtask(() {});
-
-      mockService.calls.clear();
-      cubit.markConnected('10.0.0.1', 8765);
-
-      expect(mockService.calls, ['markConnected:10.0.0.1:8765']);
     });
   });
 

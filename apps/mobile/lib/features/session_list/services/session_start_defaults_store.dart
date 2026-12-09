@@ -3,15 +3,12 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/messages.dart';
-import '../../../services/shared_state_adapters.dart';
-import '../../../services/shared_state_sync.dart';
 import '../../../widgets/new_session_sheet.dart';
 
 const _legacyKey = 'session_start_defaults_v1';
 const _lastProviderKey = 'session_start_defaults_last_provider_v1';
 const _claudeKey = 'session_start_defaults_claude_v1';
 const _codexKey = 'session_start_defaults_codex_v1';
-const _antigravityKey = 'session_start_defaults_antigravity_v1';
 
 /// Owns persistence and one-time migration of new-session defaults.
 class SessionStartDefaultsStore {
@@ -58,37 +55,11 @@ class SessionStartDefaultsStore {
       preservedLegacy = await _saveScoped(prefs, legacy);
     }
 
-    final savedDefaults = await _saveScoped(
-      prefs,
-      _preserveUnchangedCodexModel(prefs, params),
-      share: true,
-    );
-    final savedSelection = await _saveSelection(
-      prefs,
-      params.provider,
-      share: true,
-    );
+    final savedDefaults = await _saveScoped(prefs, params);
+    final savedSelection = await _saveSelection(prefs, params.provider);
     if (preservedLegacy && savedDefaults && savedSelection) {
       await prefs.remove(_legacyKey);
     }
-  }
-
-  /// Keeps the saved Codex model unless the user picked one in the sheet.
-  ///
-  /// The sheet falls back to the first catalog model when the saved model is
-  /// missing from the catalog it received (for example the Bridge's fallback
-  /// catalog right after a restart). That fallback must not replace the
-  /// user's preference.
-  NewSessionParams _preserveUnchangedCodexModel(
-    SharedPreferences prefs,
-    NewSessionParams params,
-  ) {
-    if (params.provider != Provider.codex || params.codexModelOverridden) {
-      return params;
-    }
-    final savedModel = _loadScoped(prefs, Provider.codex)?.model;
-    if (savedModel == null || savedModel.isEmpty) return params;
-    return params.copyWith(model: savedModel);
   }
 
   NewSessionParams? _loadScoped(SharedPreferences prefs, Provider provider) {
@@ -127,41 +98,21 @@ class SessionStartDefaultsStore {
     }
   }
 
-  /// [share] is false for the one-time move of old local data, which is
-  /// offered to the Bridge by `SessionStartDefaultsAdapter` instead.
-  Future<bool> _saveScoped(
-    SharedPreferences prefs,
-    NewSessionParams params, {
-    bool share = false,
-  }) {
-    final json = sessionStartDefaultsToJson(params);
-    if (share) {
-      SharedStateSync.instance?.set(
-        SharedStateKeys.sessionStartDefaults(params.provider.value),
-        json,
-      );
-    }
-    return prefs.setString(_keyFor(params.provider), jsonEncode(json));
+  Future<bool> _saveScoped(SharedPreferences prefs, NewSessionParams params) {
+    return prefs.setString(
+      _keyFor(params.provider),
+      jsonEncode(sessionStartDefaultsToJson(params)),
+    );
   }
 
-  Future<bool> _saveSelection(
-    SharedPreferences prefs,
-    Provider provider, {
-    bool share = false,
-  }) {
-    if (share) {
-      SharedStateSync.instance?.set(
-        SharedStateKeys.sessionStartLastProvider,
-        provider.value,
-      );
-    }
+  Future<bool> _saveSelection(SharedPreferences prefs, Provider provider) {
     return prefs.setString(_lastProviderKey, provider.value);
   }
 
   Future<void> _removeObsoleteProjectlessDefaults(
     SharedPreferences prefs,
   ) async {
-    for (final key in [_legacyKey, _claudeKey, _codexKey, _antigravityKey]) {
+    for (final key in [_legacyKey, _claudeKey, _codexKey]) {
       final raw = prefs.getString(key);
       if (raw == null || raw.isEmpty) continue;
       try {
@@ -178,8 +129,11 @@ class SessionStartDefaultsStore {
   String _keyFor(Provider provider) => switch (provider) {
     Provider.claude => _claudeKey,
     Provider.codex => _codexKey,
-    Provider.antigravity => _antigravityKey,
   };
 
-  Provider? _providerFromRaw(String? raw) => Provider.fromValue(raw);
+  Provider? _providerFromRaw(String? raw) => switch (raw) {
+    'claude' => Provider.claude,
+    'codex' => Provider.codex,
+    _ => null,
+  };
 }

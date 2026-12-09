@@ -1,12 +1,11 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../../models/messages.dart';
-import 'recent_session_filters.dart';
 
 part 'session_list_state.freezed.dart';
 
 /// Provider filter for recent sessions (toggles: All → Codex → Claude → All).
-enum ProviderFilter { all, claude, codex, antigravity }
+enum ProviderFilter { all, claude, codex }
 
 /// Core state for the session list screen.
 @freezed
@@ -45,10 +44,10 @@ abstract class SessionListState with _$SessionListState {
     /// Per-project number of recent sessions currently visible in the list.
     @Default({}) Map<String, int> projectSessionDisplayLimits,
 
-    /// Stable keys for pinned sessions, shared through the Bridge.
+    /// Stable keys for sessions pinned on this device.
     @Default({}) Set<String> pinnedSessionKeys,
 
-    /// Pinned project paths, shared through the Bridge.
+    /// Project paths pinned on this device.
     @Default({}) Set<String> pinnedProjectPaths,
 
     /// Provider filter (All / Claude / Codex). Applied server-side.
@@ -56,9 +55,5 @@ abstract class SessionListState with _$SessionListState {
 
     /// Named-only filter toggle. Applied server-side.
     @Default(false) bool namedOnly,
-
-    /// Projects (multi-select), period, pinned only and content search.
-    /// Applied server-side; see docs/recent-sessions-filters.md.
-    @Default(RecentSessionFilters()) RecentSessionFilters filters,
   }) = _SessionListState;
 }

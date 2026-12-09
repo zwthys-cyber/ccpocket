@@ -1,14 +1,16 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/logger.dart';
 import '../l10n/app_localizations.dart';
-import '../utils/platform_helper.dart';
 
-bool get _isMacOSNative => isMacOSPlatform;
+bool get _isMacOSNative =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
+bool get googleSearchSelectionMenuEnabled => _isMacOSNative;
 
 Widget googleSearchSelectableTextContextMenuBuilder(
   BuildContext context,
@@ -36,24 +38,10 @@ Widget googleSearchSelectableTextContextMenuBuilder(
   );
 }
 
-/// A [SelectionArea] for read-only message text on every platform.
-///
-/// Wrapping plain (non-selectable) text in one selection area keeps it
-/// selectable and copyable without building an [EditableText] per paragraph,
-/// which is what `MarkdownBody(selectable: true)` does and which made long
-/// messages slow to build and lay out.
-///
-/// On native macOS the context menu also offers a Google search of the
-/// selection; other platforms keep their default selection toolbar.
 class GoogleSearchSelectionArea extends StatefulWidget {
   final Widget child;
-  final ValueChanged<SelectedContent?>? onSelectionChanged;
 
-  const GoogleSearchSelectionArea({
-    super.key,
-    required this.child,
-    this.onSelectionChanged,
-  });
+  const GoogleSearchSelectionArea({super.key, required this.child});
 
   @override
   State<GoogleSearchSelectionArea> createState() =>
@@ -63,22 +51,14 @@ class GoogleSearchSelectionArea extends StatefulWidget {
 class _GoogleSearchSelectionAreaState extends State<GoogleSearchSelectionArea> {
   String? _selectedText;
 
-  void _handleSelectionChanged(SelectedContent? content) {
-    _selectedText = content?.plainText;
-    widget.onSelectionChanged?.call(content);
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!_isMacOSNative) {
-      return SelectionArea(
-        onSelectionChanged: widget.onSelectionChanged,
-        child: widget.child,
-      );
-    }
+    if (!_isMacOSNative) return widget.child;
 
     return SelectionArea(
-      onSelectionChanged: _handleSelectionChanged,
+      onSelectionChanged: (content) {
+        _selectedText = content?.plainText;
+      },
       contextMenuBuilder: (context, selectableRegionState) {
         final items = _withGoogleSearchItem(
           context: context,
@@ -125,11 +105,7 @@ List<ContextMenuButtonItem> _withGoogleSearchItem({
 }
 
 String _searchWithGoogleLabel(BuildContext context) {
-  return Localizations.of<AppLocalizations>(
-        context,
-        AppLocalizations,
-      )?.googleSearchSelectionAction ??
-      'Search with Google';
+  return AppLocalizations.of(context).googleSearchSelectionAction;
 }
 
 Future<void> _openGoogleSearch(String selectedText) async {

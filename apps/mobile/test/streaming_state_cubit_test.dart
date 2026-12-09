@@ -61,33 +61,29 @@ void main() {
 
     group('appendThinking', () {
       blocTest<StreamingStateCubit, StreamingState>(
-        'emits accumulated thinking text with isStreaming true',
+        'emits accumulated thinking text',
         build: () => StreamingStateCubit(),
         act: (cubit) {
           cubit.appendThinking('Thinking...');
           cubit.appendThinking(' more');
         },
         expect: () => [
-          const StreamingState(thinking: 'Thinking...', isStreaming: true),
-          const StreamingState(thinking: 'Thinking... more', isStreaming: true),
+          const StreamingState(thinking: 'Thinking...'),
+          const StreamingState(thinking: 'Thinking... more'),
         ],
       );
 
-      test('sets isStreaming true and reset clears it', () {
+      test('does not set isStreaming', () {
         cubit.appendThinking('thought');
 
         expect(cubit.state.thinking, 'thought');
-        expect(cubit.state.isStreaming, true);
-
-        cubit.reset();
-        expect(cubit.state, const StreamingState());
+        expect(cubit.state.isStreaming, false);
       });
 
       test('appends empty string without error', () {
         cubit.appendThinking('');
 
         expect(cubit.state.thinking, isEmpty);
-        expect(cubit.state.isStreaming, true);
       });
     });
 

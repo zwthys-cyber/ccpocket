@@ -1,9 +1,8 @@
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
 import 'package:ccpocket/models/app_icon.dart';
-import 'package:ccpocket/models/logo_style.dart';
 import 'package:ccpocket/services/app_icon_service.dart';
 import 'package:ccpocket/services/revenuecat_service.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,34 +45,6 @@ Future<void> _flushAsync() async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('logo style is saved and restored', () async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final cubit = SettingsCubit(prefs);
-    expect(cubit.state.logoStyle, LogoStyle.standard);
-
-    cubit.setLogoStyle(LogoStyle.mono);
-    expect(cubit.state.logoStyle, LogoStyle.mono);
-    await cubit.close();
-
-    final restored = SettingsCubit(prefs);
-    expect(restored.state.logoStyle, LogoStyle.mono);
-    await restored.close();
-  });
-
-  test('ids of the former CC icons map to the icons that replaced them', () {
-    expect(appIconVariantFromId('light_outline'), AppIconVariant.lightTheme);
-    expect(
-      appIconVariantFromId('pro_copper_emerald'),
-      AppIconVariant.darkTheme,
-    );
-    for (final variant in AppIconVariant.values) {
-      expect(appIconVariantFromId(variant.id), variant);
-      expect(appIconVariantFromId(variant.platformIconId), variant);
-    }
-    expect(appIconVariantFromId('unknown'), AppIconVariant.defaultIcon);
-  });
-
   group('SettingsCubit app icon sync', () {
     test('does not auto-reset icon when supporter becomes inactive', () async {
       SharedPreferences.setMockInitialValues({
@@ -92,7 +63,7 @@ void main() {
       );
 
       await _flushAsync();
-      expect(cubit.state.selectedAppIcon, AppIconVariant.lightTheme);
+      expect(cubit.state.selectedAppIcon, AppIconVariant.lightOutline);
       expect(appIconGateway.appliedIcons, isEmpty);
 
       revenueCat.setSupporterState(const SupporterState.active());
@@ -150,14 +121,9 @@ void main() {
       );
 
       await _flushAsync();
-      await cubit.setSelectedAppIcon(AppIconVariant.darkMono);
-      expect(appIconGateway.appliedIcons.last, 'dark_mono');
-      expect(prefs.getString('settings_selected_app_icon'), 'dark_mono');
+      await cubit.setSelectedAppIcon(AppIconVariant.proCopperEmerald);
 
-      await cubit.setSelectedAppIcon(AppIconVariant.darkTheme);
-
-      expect(cubit.state.selectedAppIcon, AppIconVariant.darkTheme);
-      expect(prefs.getString('settings_selected_app_icon'), 'dark_theme');
+      expect(cubit.state.selectedAppIcon, AppIconVariant.proCopperEmerald);
       expect(appIconGateway.appliedIcons.last, 'pro_copper_emerald');
 
       await cubit.close();

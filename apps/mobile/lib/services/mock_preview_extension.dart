@@ -6,7 +6,7 @@ import '../screens/mock_preview_screen.dart';
 import 'store_screenshot_extension.dart';
 
 void registerMockPreviewExtensions() {
-  if (kReleaseMode) return;
+  if (!kDebugMode) return;
 
   registerMarionetteExtension(
     name: 'ccpocket.mock.openScenario',
@@ -33,21 +33,20 @@ void registerMockPreviewExtensions() {
         );
       }
 
-      final navigators = StoreScreenshotState.navigators;
-      if (navigators.isEmpty) {
+      final navState = StoreScreenshotState.navigatorKey?.currentState;
+      final context = StoreScreenshotState.navigatorKey?.currentContext;
+      if (navState == null || context == null) {
         return MarionetteExtensionResult.error(2, 'Navigator not available.');
       }
 
-      for (final navState in navigators) {
-        final route = buildMockScenarioRoute(navState.context, scenario);
-        if (route == null) {
-          return MarionetteExtensionResult.error(
-            3,
-            'Scenario cannot be opened through automation: $scenarioName',
-          );
-        }
-        navState.push(route);
+      final route = buildMockScenarioRoute(context, scenario);
+      if (route == null) {
+        return MarionetteExtensionResult.error(
+          3,
+          'Scenario cannot be opened through automation: $scenarioName',
+        );
       }
+      navState.push(route);
       return MarionetteExtensionResult.success({
         'scenario': scenarioName,
         'status': 'navigated',

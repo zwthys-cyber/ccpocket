@@ -1,18 +1,17 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/assistant_bubble.dart';
 import 'package:ccpocket/widgets/bubbles/message_action_bar.dart';
-import 'package:ccpocket/widgets/markdown/ccpocket_markdown.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -75,7 +74,7 @@ void main() {
       expect(find.byIcon(Icons.share), findsOneWidget);
     });
 
-    testWidgets('copy button copies text and shows a toast', (tester) async {
+    testWidgets('copy button copies text and shows snackbar', (tester) async {
       final captured = <String?>[];
       _mockClipboard(tester, captured);
 
@@ -165,7 +164,7 @@ void main() {
       await tester.pumpWidget(_wrap(AssistantBubble(message: message)));
 
       expect(find.text('Thinking'), findsNothing);
-      expect(find.text('Visible response', findRichText: true), findsOneWidget);
+      expect(find.text('Visible response'), findsOneWidget);
     });
 
     testWidgets('shows action bar when message has TextContent', (
@@ -189,44 +188,43 @@ void main() {
       expect(find.byType(MessageActionBar), findsNothing);
     });
 
-    testWidgets('plain text toggle switches to CcpocketSelectableText', (
-      tester,
-    ) async {
+    testWidgets('plain text toggle switches to SelectableText', (tester) async {
       await tester.pumpWidget(
         _wrap(AssistantBubble(message: _textMessage('# Hello'))),
       );
 
-      // Initially shows CcpocketMarkdown (not plain CcpocketSelectableText)
-      expect(find.byType(CcpocketMarkdown), findsOneWidget);
+      // Initially shows MarkdownBody (not plain SelectableText)
+      expect(find.byType(MarkdownBody), findsOneWidget);
 
       // Tap plain text toggle
       await tester.tap(find.byKey(const ValueKey('plain_text_toggle')));
       await tester.pumpAndSettle();
 
-      // CcpocketMarkdown is gone, raw markdown text visible in CcpocketSelectableText
-      expect(find.byType(CcpocketMarkdown), findsNothing);
-      expect(find.byType(CcpocketSelectableText), findsOneWidget);
-      expect(find.text('# Hello', findRichText: true), findsOneWidget);
+      // MarkdownBody is gone, raw markdown text visible in SelectableText
+      expect(find.byType(MarkdownBody), findsNothing);
+      expect(find.widgetWithText(SelectableText, '# Hello'), findsOneWidget);
     });
 
-    testWidgets('plain text toggle switches back to CcpocketMarkdown', (
+    testWidgets('plain text toggle switches back to MarkdownBody', (
       tester,
     ) async {
       await tester.pumpWidget(
         _wrap(AssistantBubble(message: _textMessage('**Bold text**'))),
       );
 
-      // Toggle ON -> CcpocketMarkdown disappears
+      // Toggle ON → MarkdownBody disappears
       await tester.tap(find.byKey(const ValueKey('plain_text_toggle')));
       await tester.pumpAndSettle();
-      expect(find.byType(CcpocketMarkdown), findsNothing);
-      expect(find.byType(CcpocketSelectableText), findsOneWidget);
-      expect(find.text('**Bold text**', findRichText: true), findsOneWidget);
+      expect(find.byType(MarkdownBody), findsNothing);
+      expect(
+        find.widgetWithText(SelectableText, '**Bold text**'),
+        findsOneWidget,
+      );
 
-      // Toggle OFF -> CcpocketMarkdown returns
+      // Toggle OFF → MarkdownBody returns
       await tester.tap(find.byKey(const ValueKey('plain_text_toggle')));
       await tester.pumpAndSettle();
-      expect(find.byType(CcpocketMarkdown), findsOneWidget);
+      expect(find.byType(MarkdownBody), findsOneWidget);
     });
 
     testWidgets('copy button copies all text content', (tester) async {

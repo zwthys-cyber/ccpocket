@@ -3,10 +3,8 @@ import 'package:ccpocket/features/demo/state/demo_cubit.dart';
 import 'package:ccpocket/features/demo/state/demo_state.dart';
 import 'package:ccpocket/features/session_list/widgets/connect_form.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -33,21 +31,19 @@ void main() {
     },
   );
 
-  // The demo entry is offered on iOS only, so the app runs as iOS by default.
-  Widget app({
-    String language = 'en',
-    TargetPlatform platform = TargetPlatform.iOS,
-  }) {
-    debugDefaultTargetPlatformOverride = platform;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    return MaterialApp(
-      theme: AppTheme.darkTheme,
-      locale: Locale(language),
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(body: ConnectForm(onScanQrCode: () {})),
-    );
-  }
+  Widget app({String language = 'en'}) => MaterialApp(
+    theme: AppTheme.darkTheme,
+    locale: Locale(language),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: Scaffold(
+      body: ConnectForm(
+        discoveredServers: const [],
+        onScanQrCode: () {},
+        onConnectToDiscovered: (_) {},
+      ),
+    ),
+  );
 
   Future<void> tap(WidgetTester tester, String key) async {
     final finder = find.byKey(ValueKey(key));
@@ -55,17 +51,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(finder);
     await tester.pumpAndSettle();
-  }
-
-  for (final platform in TargetPlatform.values) {
-    if (platform == TargetPlatform.iOS) continue;
-    testWidgets('connection screen hides the demo entry on ${platform.name}', (
-      tester,
-    ) async {
-      await tester.pumpWidget(app(platform: platform));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('demo_try_button')), findsNothing);
-    });
   }
 
   testWidgets(
@@ -97,11 +82,11 @@ void main() {
       'My sample request',
     );
     await tap(tester, 'demo_send_button');
-    expect(find.text('My sample request', findRichText: true), findsOneWidget);
+    expect(find.text('My sample request'), findsOneWidget);
     await tap(tester, 'demo_reject_button');
     expect(find.byKey(const ValueKey('demo_diff_button')), findsNothing);
     await tap(tester, 'demo_try_again_button');
-    expect(find.text('My sample request', findRichText: true), findsNothing);
+    expect(find.text('My sample request'), findsNothing);
     await tap(tester, 'demo_exit_button');
     expect(find.byType(DemoScreen), findsNothing);
     expect(tester.takeException(), isNull);

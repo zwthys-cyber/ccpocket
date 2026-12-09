@@ -1,8 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';
-import '../../../widgets/app_spinner.dart';
 
 class SessionReconnectBanner extends StatelessWidget {
   const SessionReconnectBanner({super.key});
@@ -16,7 +15,14 @@ class SessionReconnectBanner extends StatelessWidget {
       color: appColors.approvalBar,
       child: Row(
         children: [
-          AppSpinner(size: 14, strokeWidth: 2, color: appColors.statusApproval),
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: appColors.statusApproval,
+            ),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

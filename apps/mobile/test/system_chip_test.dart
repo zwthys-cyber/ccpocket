@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:ccpocket/l10n/app_localizations.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/models/messages.dart';
@@ -7,6 +8,9 @@ import 'package:ccpocket/widgets/bubbles/system_chip.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
     theme: AppTheme.darkTheme,
     home: Scaffold(body: child),
   );
@@ -25,7 +29,6 @@ void main() {
       await tester.pumpWidget(_wrap(const SystemChip(message: message)));
 
       expect(find.text('System: supported_commands'), findsOneWidget);
-      expect(find.byType(Chip), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

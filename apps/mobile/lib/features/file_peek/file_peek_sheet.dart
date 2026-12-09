@@ -1,37 +1,38 @@
+import '../file_browser/open_file_browser.dart';
+import '../../services/photo_library_service.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import '../media_feedback/media_feedback_scope.dart';
-import '../media_feedback/state/media_feedback_state.dart';
-import '../media_feedback/widgets/media_feedback_editor.dart';
-import '../file_browser/open_file_browser.dart';
-import '../file_editor/file_editor_screen.dart';
-import '../../services/photo_library_service.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/messages.dart';
 import '../../services/bridge_service.dart';
 import '../file_transfer/widgets/file_transfer_dialog.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/code_text_style.dart';
-import '../../theme/markdown_style.dart' show highlightToTextSpans;
+import '../../theme/markdown_style.dart'
+    show
+        buildMarkdownStyle,
+        colorCodeInlineSyntaxes,
+        localhostAutolinkInlineSyntaxes,
+        handleMarkdownLink,
+        highlightToTextSpans,
+        markdownBuilders;
 import '../../utils/media_file_types.dart';
 import '../../utils/platform_helper.dart';
 import '../../widgets/file_type_icon.dart';
 import 'html_preview_document.dart';
 import 'widgets/html_file_preview.dart';
-import 'widgets/file_peek_pdf_preview.dart';
 import 'widgets/file_peek_media_preview.dart';
 import 'widgets/file_peek_model_preview.dart';
 import 'glb_preview_data.dart';
 import 'widgets/finder_reveal_button.dart';
-import '../../widgets/google_search_text_selection.dart';
-import '../../widgets/markdown/ccpocket_markdown.dart';
-import '../../widgets/zoomable_image_viewer.dart';
-import '../../widgets/app_toast.dart';
+import '../../widgets/link_hover_underline.dart';
 
 /// Resolves a potentially partial file path against the project's file list,
 /// then shows the file peek sheet.
@@ -404,45 +405,22 @@ class FilePeekContentState extends State<FilePeekContent> {
   void _copyPath() {
     Clipboard.setData(ClipboardData(text: '@${widget.filePath}'));
     HapticFeedback.lightImpact();
-    AppToast.of(context).show(
-      AppLocalizations.of(context).copied,
-      duration: const Duration(seconds: 1),
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context).copied),
+        duration: const Duration(seconds: 1),
+      ),
     );
-  }
-
-  Future<void> _edit() async {
-    final saved = await showFileEditor(
-      context,
-      bridge: widget.bridge,
-      projectPath: widget.projectPath,
-      filePath: widget.filePath,
-      language: _result?.language,
-    );
-    if (saved && mounted) _loadFile();
   }
 
   @override
   Widget build(BuildContext context) {
-    final feedback = MediaFeedbackBinding.maybeOf(context);
-    final feedbackMedia = FeedbackMedia(
-      key: 'file:${widget.projectPath}:${widget.filePath}',
-      label: widget.filePath.split('/').last,
-      path: widget.filePath,
-      projectPath: widget.projectPath,
-      isVideo: _result?.kind == 'video',
-      mimeType: _result?.mimeType ?? 'image/png',
-      modifiedAt: widget.bridge.fileModificationTimesForProject(
-        widget.projectPath,
-      )[widget.filePath],
-    );
-
     final appColors = Theme.of(context).extension<AppColors>()!;
     final fileName = widget.filePath.split('/').lastOrNull ?? widget.filePath;
     final isMarkdown = widget.filePath.endsWith('.md');
     final isHtml = isHtmlPreviewPath(widget.filePath);
     final isImage = _result?.kind == 'image';
     final isModel = isGlbPath(widget.filePath);
-    final isPdf = widget.filePath.toLowerCase().endsWith('.pdf');
     final isMedia = _result?.kind == 'audio' || _result?.kind == 'video';
     final canPreviewHtml = isHtml && supportsEmbeddedHtmlPreview;
 
@@ -483,19 +461,6 @@ class FilePeekContentState extends State<FilePeekContent> {
                   tooltip: _showRaw
                       ? AppLocalizations.of(context).filePreviewShowPreview
                       : AppLocalizations.of(context).filePreviewShowSource,
-                ),
-              if (_result != null &&
-                  !_loading &&
-                  _result?.error == null &&
-                  !isImage &&
-                  !isMedia &&
-                  !isModel &&
-                  !isPdf)
-                IconButton(
-                  key: const ValueKey('file_peek_edit_button'),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  onPressed: _edit,
-                  tooltip: AppLocalizations.of(context).edit,
                 ),
               if (isMacOSPlatform)
                 FinderRevealButton(
@@ -574,7 +539,7 @@ class FilePeekContentState extends State<FilePeekContent> {
               ),
             ),
           ),
-        if (_result != null && (isImage || isMedia || isModel || isPdf))
+        if (_result != null && (isImage || isMedia || isModel))
           Padding(
             padding: const EdgeInsets.only(left: 42, top: 2, bottom: 4),
             child: Align(
@@ -596,14 +561,6 @@ class FilePeekContentState extends State<FilePeekContent> {
               ? const Center(child: CircularProgressIndicator.adaptive())
               : _result?.error != null
               ? FilePeekError(error: _result!.error!, onRetry: _loadFile)
-              : isPdf
-              ? FilePeekPdfPreview(
-                  pdfUrl: resolveFilePeekMediaUrl(
-                    widget.bridge.httpBaseUrl,
-                    _result?.mediaUrl,
-                  ),
-                  onRetry: _loadFile,
-                )
               : _result?.kind == 'image'
               ? FilePeekImage(result: _result!)
               : isModel
@@ -619,8 +576,6 @@ class FilePeekContentState extends State<FilePeekContent> {
                     widget.bridge.httpBaseUrl,
                     _result?.mediaUrl,
                   ),
-                  feedback: feedback,
-                  feedbackMedia: feedbackMedia,
                   isVideo: _result?.kind == 'video',
                   formatLabel: mediaFileExtensionForPath(widget.filePath)
                       ?.toUpperCase(),
@@ -639,15 +594,6 @@ class FilePeekContentState extends State<FilePeekContent> {
                   controller: widget.scrollController,
                 ),
         ),
-        if (!_loading &&
-            _result?.error == null &&
-            _result?.kind == 'image' &&
-            feedback != null)
-          MediaFeedbackEditor(
-            key: ValueKey(feedbackMedia.key),
-            binding: feedback,
-            media: feedbackMedia,
-          ),
       ],
     );
   }
@@ -703,15 +649,19 @@ class FilePeekMarkdown extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    return CcpocketSelectionScope(
-      child: CustomScrollView(
+    return LinkHoverUnderline(
+      child: Markdown(
         controller: controller,
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.all(16),
-            sliver: CcpocketSliverMarkdown(data: content),
-          ),
+        data: content,
+        selectable: true,
+        styleSheet: buildMarkdownStyle(context),
+        onTapLink: handleMarkdownLink,
+        inlineSyntaxes: [
+          ...colorCodeInlineSyntaxes,
+          ...localhostAutolinkInlineSyntaxes,
         ],
+        builders: markdownBuilders,
+        padding: const EdgeInsets.all(16),
       ),
     );
   }
@@ -781,9 +731,7 @@ class FilePeekCode extends StatelessWidget {
     );
 
     // Split highlighted spans into per-line lists.
-    if (highlighted.length == 1 &&
-        highlighted.first.text == content &&
-        highlighted.first.style == baseStyle) {
+    if (highlighted.length == 1 && highlighted.first.text == content) {
       // No highlighting — split plain text by line.
       for (final line in lines) {
         highlightedLines.add([TextSpan(text: line, style: baseStyle)]);
@@ -792,63 +740,38 @@ class FilePeekCode extends StatelessWidget {
       highlightedLines.addAll(_splitSpansByLine(highlighted, lines.length));
     }
 
-    final strutStyle = StrutStyle.fromTextStyle(
-      baseStyle,
-      forceStrutHeight: true,
-    );
-    final gutterText = [
-      for (var i = 0; i < highlightedLines.length; i++)
-        '${' ${i + 1}'.padLeft(gutterWidth + 1)}  ',
-    ].join('\n');
-
     return SingleChildScrollView(
       controller: controller,
       padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SelectionContainer.disabled(
-            child: Text(
-              gutterText,
-              key: const ValueKey('file_peek_code_gutter'),
-              style: gutterStyle,
-              strutStyle: strutStyle,
-              softWrap: false,
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(right: 12),
-              child: GoogleSearchSelectionArea(
-                child: Text.rich(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: 0),
+          child: SelectableText.rich(
+            TextSpan(
+              style: baseStyle,
+              children: [
+                for (var i = 0; i < highlightedLines.length; i++) ...[
                   TextSpan(
-                    style: baseStyle,
-                    children: [
-                      for (var i = 0; i < highlightedLines.length; i++) ...[
-                        TextSpan(
-                          style: initialLine == i + 1
-                              ? TextStyle(
-                                  backgroundColor: Theme.of(context)
-                                      .colorScheme
-                                      .primaryContainer,
-                                )
-                              : null,
-                          children: highlightedLines[i],
-                        ),
-                        if (i < highlightedLines.length - 1)
-                          const TextSpan(text: '\n'),
-                      ],
-                    ],
+                    text: '${' ${i + 1}'.padLeft(gutterWidth + 1)}  ',
+                    style: gutterStyle,
                   ),
-                  key: const ValueKey('file_peek_code_content'),
-                  strutStyle: strutStyle,
-                  softWrap: false,
-                ),
-              ),
+                  TextSpan(
+                    style: initialLine == i + 1
+                        ? TextStyle(
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .primaryContainer,
+                          )
+                        : null,
+                    children: highlightedLines[i],
+                  ),
+                  const TextSpan(text: '\n'),
+                ],
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -906,9 +829,12 @@ class _FilePeekImagePreview extends StatelessWidget {
     return GestureDetector(
       key: const ValueKey('file_peek_image_preview'),
       behavior: HitTestBehavior.opaque,
-      child: ColoredBox(
+      child: Container(
         color: Colors.black,
-        child: ZoomableImageViewer(
+        alignment: Alignment.center,
+        child: InteractiveViewer(
+          minScale: 0.5,
+          maxScale: 4.0,
           child: isSvg
               ? SvgPicture.memory(bytes, fit: BoxFit.contain)
               : Image.memory(

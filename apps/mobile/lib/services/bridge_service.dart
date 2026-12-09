@@ -3,20 +3,32 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/logger.dart';
-import '../models/chat_display_filter.dart';
 import '../models/messages.dart';
 import '../models/offline_pending_action.dart';
 import '../models/protocol_version.dart';
+import '../utils/codex_plan_update.dart';
 import '../utils/network_endpoint.dart';
 import 'bridge_service_base.dart';
-import 'session_pending_input_state.dart';
 import 'session_runtime_store.dart';
-import 'bridge_service_helpers.dart';
+
+enum GalleryLoadResult { loaded, offline, timedOut, failed }
+
+enum GalleryDeleteResult {
+  deleted,
+  alreadyMissing,
+  unauthorized,
+  offline,
+  timedOut,
+  failed;
+
+  bool get removed => this == deleted || this == alreadyMissing;
+}
 
 enum SessionLinkResolveSupport { resolved, unsupported, unavailable }
 
@@ -48,8 +60,6 @@ class BridgeService implements BridgeServiceBase {
       StreamController<(ServerMessage, String?)>.broadcast();
   final _connectionController =
       StreamController<BridgeConnectionState>.broadcast();
-  final _authRejectionController =
-      StreamController<BridgeAuthRejection?>.broadcast();
   final _sessionListController =
       StreamController<List<SessionInfo>>.broadcast();
   final _sessionStoppedController = StreamController<String>.broadcast();
@@ -57,6 +67,7 @@ class BridgeService implements BridgeServiceBase {
       StreamController<List<RecentSession>>.broadcast();
   final _galleryController = StreamController<List<GalleryImage>>.broadcast();
   final Map<String, _GalleryScopeState> _galleryScopeStates = {};
+  final Map<String, Future<GalleryDeleteResult>> _galleryDeletes = {};
   final _fileListController = StreamController<List<String>>.broadcast();
   final _fileListMessageController =
       StreamController<FileListMessage>.broadcast();
@@ -140,30 +151,17 @@ class BridgeService implements BridgeServiceBase {
   final List<ClientMessage> _messageQueue = [];
   final List<ClientMessage> _flushingMessageQueue = [];
   List<SessionInfo> _sessions = [];
-
-  /// Sessions loaded through list pages and project-scoped merges. Pagination
-  /// offsets are based on this list only.
   List<RecentSession> _recentSessions = [];
-
-  /// Pinned sessions returned outside the loaded pages
-  /// (`recent_sessions.pinnedSessions`), kept until the next first page.
-  List<RecentSession> _pinnedRecentExtras = const [];
-
-  /// What subscribers see: loaded sessions plus pinned extras not among them.
-  List<RecentSession> _visibleRecentSessions = const [];
-  List<RecentSessionRef> _pinnedRecentSessionRefs = const [];
   RecentSessionsMessage? _lastRecentSessionsMessage;
   List<GalleryImage> _galleryImages = [];
   List<String> _projectHistory = [];
   ProjectsMessage _projectsState = const ProjectsMessage(projects: []);
   List<String> _allowedDirs = [];
   List<String> _claudeModels = [];
-  List<ClaudeModelOption> _claudeModelOptions = [];
   Map<String, List<String>> _claudeModelEfforts = {};
   List<String> _codexModels = [];
   Map<String, List<String>> _codexModelReasoningEfforts = {};
   Map<String, List<String>> _codexModelServiceTiers = {};
-  Map<String, List<CodexSpeed>> _codexModelServiceTierMetadata = {};
   List<String> _codexProfiles = [];
   String? _defaultCodexProfile;
   bool _codexAutoReviewDisabled = false;
@@ -171,90 +169,17 @@ class BridgeService implements BridgeServiceBase {
   ProtocolCompatibility? _protocolCompatibility;
   Set<String> _protocolCapabilities = const {};
   String? _promptHistoryBridgeId;
-  final Map<String, String> _knownBridgeIdsByTarget = {};
   UsageResultMessage? _lastUsageResult;
   final Set<String> _pendingDeliveryRefreshIds = {};
   int _deliveryRevision = 0;
   int _deliveryHandshakeEpoch = -1;
-  ChatDisplayFilter _appliedPerformanceFilter = ChatDisplayFilter.all;
-  Map<String, ChatDisplayFilter> _appliedSessionPerformanceFilters = const {};
-  ChatDisplayFilter _performanceFilter = ChatDisplayFilter.all;
-  Map<String, ChatDisplayFilter> _sessionPerformanceFilters = const {};
+  bool _appliedPerformanceMode = false;
+  Map<String, bool> _appliedSessionPerformanceModes = const {};
+  bool _performanceMode = false;
+  Map<String, bool> _sessionPerformanceModes = const {};
   final Map<String, int> _historyObservers = {};
   bool get supportsPerformanceMode =>
       _protocolCapabilities.contains('performance_mode_v1');
-  bool get supportsPerformanceModeV2 =>
-      _protocolCapabilities.contains('performance_mode_v2');
-
-  /// Whether the connected Bridge reduces network traffic for [filter] without
-  /// dropping categories the user chose to keep.
-  bool supportsPerformanceDeliveryFor(ChatDisplayFilter filter) {
-    if (!filter.isFiltered) return true;
-    if (supportsPerformanceModeV2) return true;
-    return supportsPerformanceMode && filter.canUseLegacyV1Bridge;
-  }
-
-  /// Multi-project, period, pinned-only and content search filters for
-  /// `list_recent_sessions` (docs/recent-sessions-filters.md).
-  bool get supportsRecentSessionFilters =>
-      _protocolCapabilities.contains('recent_sessions_filters_v1');
-
-  /// Emits when the Bridge announces `recent_sessions_filters_v1` after a
-  /// filtered list request was built without it (reconnects), so the owner
-  /// of the filters can request the list again.
-  Stream<void> get recentSessionFiltersAvailable =>
-      _recentFiltersAvailableController.stream;
-  final _recentFiltersAvailableController = StreamController<void>.broadcast();
-  bool _recentFiltersPendingCapabilities = false;
-
-  /// The Antigravity CLI is installed on the Bridge machine. Without it no
-  /// Antigravity UI is offered.
-  bool get supportsAntigravity =>
-      _protocolCapabilities.contains('antigravity_v1');
-
-  /// The Bridge reports model families, thinking levels, the plan and context
-  /// usage for Antigravity, and serves [requestAntigravityCatalog].
-  bool get supportsAntigravityCatalog =>
-      _protocolCapabilities.contains('antigravity_v2');
-
-  /// The Bridge reads Antigravity's plan quota for [requestUsage]. Bridges
-  /// 1.122.1 to 1.123.1 do not.
-  bool get supportsAntigravityUsage =>
-      _protocolCapabilities.contains('antigravity_usage_v1');
-
-  /// The Bridge can tail-fork Antigravity sessions via ACP `session/fork`.
-  bool get supportsAntigravityFork =>
-      _protocolCapabilities.contains('antigravity_fork_v1');
-
-  /// What a new Antigravity session offers, as last reported by the Bridge.
-  AntigravitySettings? get antigravityCatalog => _antigravityCatalog;
-  AntigravitySettings? _antigravityCatalog;
-  bool _antigravityCatalogRequested = false;
-
-  /// Emits whenever [antigravityCatalog] is answered (also with an error).
-  Stream<AntigravityCatalogMessage> get antigravityCatalogResults =>
-      _antigravityCatalogController.stream;
-  final _antigravityCatalogController =
-      StreamController<AntigravityCatalogMessage>.broadcast();
-
-  /// Asks the Bridge for the Antigravity catalog. It reads it without sending
-  /// a prompt, and answers on [antigravityCatalogResults].
-  void requestAntigravityCatalog() {
-    if (!supportsAntigravityCatalog) return;
-    send(ClientMessage.getAntigravityCatalog());
-  }
-
-  /// Emits [supportsAntigravity] when the Bridge announces a different value
-  /// than before, or than the one the last list request was built with (the
-  /// capability arrives after the first request, and the CLI can be installed
-  /// while connected). Listeners rebuild gated UI and request the list again.
-  Stream<bool> get antigravityAvailabilityChanged =>
-      _antigravityAvailabilityController.stream;
-  final _antigravityAvailabilityController = StreamController<bool>.broadcast();
-  bool _antigravityAnnounced = false;
-
-  /// [supportsAntigravity] when the last first list page was requested.
-  bool? _antigravityAtLastListRequest;
 
   void retainSessionHistory(String sessionId) {
     _historyObservers.update(
@@ -273,108 +198,46 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  static const _legacyV1BridgeFilter = ChatDisplayFilter(
-    tasks: false,
-    thinking: true,
-    subagents: false,
-    codeEdits: false,
-    otherTools: false,
-    toolResults: false,
-  );
-
-  ChatDisplayFilter _effectiveBridgeFilter(
-    ChatDisplayFilter filter, {
-    required bool supportsV1,
-    required bool supportsV2,
-  }) {
-    if (!filter.isFiltered) return ChatDisplayFilter.all;
-    if (supportsV2) return filter;
-    if (supportsV1 && filter.canUseLegacyV1Bridge) {
-      return _legacyV1BridgeFilter;
-    }
-    return ChatDisplayFilter.all;
-  }
-
   ClientMessage _deliveryCapabilities() => ClientMessage.clientCapabilities(
     deliveryRevision: ++_deliveryRevision,
-    // Legacy v1 Bridges ignore `performanceFilter` and drop tasks/subagents/edits
-    // when `performanceMode` is true. Only enable the legacy boolean when v1
-    // won't strip anything the user wants to keep.
-    performanceMode: _performanceFilter.canUseLegacyV1Bridge,
-    sessionPerformanceModes: {
-      for (final entry in _sessionPerformanceFilters.entries)
-        entry.key: entry.value.canUseLegacyV1Bridge,
-    },
-    performanceFilter: _performanceFilter.toJson(),
-    sessionPerformanceFilters: {
-      for (final entry in _sessionPerformanceFilters.entries)
-        entry.key: entry.value.toJson(),
-    },
+    performanceMode: _performanceMode,
+    sessionPerformanceModes: _sessionPerformanceModes,
   );
 
-  void configureDisplayFilters(
-    ChatDisplayFilter defaultFilter,
-    Map<String, ChatDisplayFilter> sessionFilters,
-  ) {
-    if (_performanceFilter == defaultFilter &&
-        mapEquals(_sessionPerformanceFilters, sessionFilters)) {
+  void configurePerformanceMode(bool enabled, Map<String, bool> sessions) {
+    if (_performanceMode == enabled &&
+        mapEquals(_sessionPerformanceModes, sessions)) {
       return;
     }
     _pendingDeliveryRefreshIds.addAll(
       {..._runtimeStore.sessionIds, ..._historyObservers.keys}.where(
         (id) =>
-            (_sessionPerformanceFilters[id] ?? _performanceFilter) !=
-            (sessionFilters[id] ?? defaultFilter),
+            (_sessionPerformanceModes[id] ?? _performanceMode) !=
+            (sessions[id] ?? enabled),
       ),
     );
-    _performanceFilter = defaultFilter;
-    _sessionPerformanceFilters = Map.of(sessionFilters);
+    _performanceMode = enabled;
+    _sessionPerformanceModes = Map.of(sessions);
     if (_connectionState == BridgeConnectionState.connected) {
       send(_deliveryCapabilities());
     }
   }
 
-  void configurePerformanceMode(bool enabled, Map<String, bool> sessions) {
-    configureDisplayFilters(
-      enabled ? ChatDisplayFilter.recommended : ChatDisplayFilter.all,
-      {
-        for (final entry in sessions.entries)
-          entry.key: entry.value
-              ? ChatDisplayFilter.recommended
-              : ChatDisplayFilter.all,
-      },
-    );
-  }
-
   void _applyDeliveryMode({required bool supported}) {
-    final supportsV1 =
-        supported && (supportsPerformanceMode || _protocolCapabilities.isEmpty);
-    final supportsV2 = supported && supportsPerformanceModeV2;
-    final effectiveDefault = _effectiveBridgeFilter(
-      _performanceFilter,
-      supportsV1: supportsV1,
-      supportsV2: supportsV2,
-    );
-    final effectiveSessions = <String, ChatDisplayFilter>{
-      for (final entry in _sessionPerformanceFilters.entries)
-        entry.key: _effectiveBridgeFilter(
-          entry.value,
-          supportsV1: supportsV1,
-          supportsV2: supportsV2,
-        ),
-    };
+    final enabled = supported && _performanceMode;
+    final sessions = supported ? _sessionPerformanceModes : <String, bool>{};
     final affected = {..._runtimeStore.sessionIds, ..._historyObservers.keys}
         .where(
           (id) =>
               (supported && _pendingDeliveryRefreshIds.contains(id)) ||
-              (_appliedSessionPerformanceFilters[id] ??
-                      _appliedPerformanceFilter) !=
-                  (effectiveSessions[id] ?? effectiveDefault),
+              (_appliedSessionPerformanceModes[id] ??
+                      _appliedPerformanceMode) !=
+                  (sessions[id] ?? enabled),
         )
         .toList();
     _pendingDeliveryRefreshIds.clear();
-    _appliedPerformanceFilter = effectiveDefault;
-    _appliedSessionPerformanceFilters = effectiveSessions;
+    _appliedPerformanceMode = enabled;
+    _appliedSessionPerformanceModes = Map.of(sessions);
     for (final id in affected) {
       _runtimeStore.clearHistory(id);
       _pendingHistoryDeltaSinceSeq.remove(id);
@@ -418,54 +281,6 @@ class BridgeService implements BridgeServiceBase {
   bool get supportsSessionContext =>
       _protocolCapabilities.contains('session_context_v1');
 
-  /// Bridge accepts `input.delivery` and keeps a steer/queue slot for every
-  /// provider (not only Codex).
-  bool get supportsInputDelivery =>
-      _protocolCapabilities.contains('input_delivery_v1');
-
-  /// Drop cached history for [sessionId], let its chat clear the view
-  /// ([ConversationRewoundMessage]), then refetch the history. Used after the
-  /// conversation was rewound in place.
-  void reloadSessionHistory(String sessionId) {
-    _runtimeStore.clearHistory(sessionId);
-    _pendingHistoryDeltaSinceSeq.remove(sessionId);
-    _taggedMessageController.add((
-      const ConversationRewoundMessage(),
-      sessionId,
-    ));
-    if (_historyObservers.containsKey(sessionId)) {
-      send(ClientMessage.getHistory(sessionId));
-    }
-  }
-
-  /// Bridge rewinds conversations in place and accepts `edit_message`.
-  bool get supportsMessageEdit =>
-      _protocolCapabilities.contains('message_edit_v1');
-
-  /// Bridge forks Claude sessions from an assistant message UUID.
-  bool get supportsClaudeFork =>
-      _protocolCapabilities.contains('claude_fork_v1');
-
-  /// Bridge hands a session over to another provider (`handoff_session`).
-  bool get supportsSessionHandoff =>
-      _protocolCapabilities.contains('session_handoff_v1');
-
-  /// Whether the Bridge lets its agent sessions message each other, so a
-  /// session can be named in a prompt (docs/session-messaging.md).
-  bool get supportsSessionMessaging =>
-      _protocolCapabilities.contains('session_messaging_v1');
-
-  /// Bridge stores shared state (`get_shared_state` and friends).
-  bool get supportsSharedState =>
-      _protocolCapabilities.contains('shared_state_v1');
-
-  /// Bridge accepts `set_claude_settings` and publishes `claude_settings`.
-  bool get supportsClaudeSessionSettings =>
-      _protocolCapabilities.contains('claude_session_settings_v1');
-
-  /// Bridge understands the remote terminal protocol (`terminal_*`).
-  bool get supportsTerminal => _protocolCapabilities.contains('terminal_v1');
-
   String? projectRequestIdForWire(String requestId) =>
       supportsProjectRequestCorrelation ? requestId : null;
 
@@ -501,10 +316,7 @@ class BridgeService implements BridgeServiceBase {
     final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
     if (!json.containsKey('requestId')) return message;
     json.remove('requestId');
-    return ClientMessage.raw(
-      json,
-      originBridgeInstanceId: message.originBridgeInstanceId,
-    );
+    return ClientMessage.raw(json);
   }
 
   void registerProjectResponseConsumer(String family, String consumerId) {
@@ -549,8 +361,6 @@ class BridgeService implements BridgeServiceBase {
   String? _currentProvider;
   bool? _currentNamedOnly;
   String? _currentSearchQuery;
-  RecentSessionsExtraFilters _currentExtraFilters =
-      RecentSessionsExtraFilters.none;
 
   // Auto-reconnect
   String? _lastUrl;
@@ -558,17 +368,7 @@ class BridgeService implements BridgeServiceBase {
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
   static const _maxReconnectDelay = 30;
-
-  /// How old a handshake must be before [ensureConnected] treats it as stuck
-  /// and replaces it. Younger attempts are left alone so several screens
-  /// reacting to the same resume do not restart each other's attempt.
-  final Duration staleConnectAttemptAge;
-  DateTime? _connectAttemptStartedAt;
   bool _intentionalDisconnect = false;
-  bool _hasConnectedToCurrentBridge = false;
-  bool _suspendedForBackground = false;
-  bool _backgroundReconnectBlocked = false;
-  BridgeAuthRejection? _authRejection;
   bool _disposed = false;
   DateTime? _legacyFileDownloadResponseDeadline;
   DateTime? _legacyFileUploadResponseDeadline;
@@ -578,19 +378,6 @@ class BridgeService implements BridgeServiceBase {
   @override
   Stream<BridgeConnectionState> get connectionStatus =>
       _connectionController.stream;
-
-  /// Non-null while the Bridge rejects this app's API key (close code 4001).
-  /// Automatic reconnects stay paused until a new [connect] call.
-  BridgeAuthRejection? get authRejection => _authRejection;
-  Stream<BridgeAuthRejection?> get authRejectionStream =>
-      _authRejectionController.stream;
-
-  void _setAuthRejection(BridgeAuthRejection? rejection) {
-    if (_authRejection == rejection) return;
-    _authRejection = rejection;
-    _authRejectionController.add(rejection);
-  }
-
   @override
   Stream<List<SessionInfo>> get sessionList => _sessionListController.stream;
   @override
@@ -688,124 +475,8 @@ class BridgeService implements BridgeServiceBase {
   BridgeConnectionState get currentBridgeConnectionState => _connectionState;
   @override
   bool get isConnected => _connectionState == BridgeConnectionState.connected;
-
-  /// Whether the WebSocket is intentionally paused while the app is
-  /// backgrounded. Unlike [disconnect], cached session state, [_lastUrl], and
-  /// queued offline inputs are preserved for [resumeFromBackground].
-  bool get isSuspendedForBackground => _suspendedForBackground;
-
-  /// Whether automatic WebSocket reconnects are blocked while the app is
-  /// backgrounded (either during the grace window or while fully suspended).
-  bool get isBackgroundReconnectBlocked =>
-      _backgroundReconnectBlocked || _suspendedForBackground;
-
-  /// Whether an already-established Bridge connection is temporarily paused
-  /// while the app is backgrounded (suspended or blocked from reconnecting
-  /// during the grace window) and will reconnect automatically on resume.
-  ///
-  /// UI screens use this to keep displaying cached connected content instead of
-  /// flashing the machine picker or clearing workspace overlays across short
-  /// background pauses.
-  bool get isBackgroundConnectionPaused =>
-      _hasConnectedToCurrentBridge &&
-      !_intentionalDisconnect &&
-      _authRejection == null &&
-      _lastUrl != null &&
-      (_suspendedForBackground || _backgroundReconnectBlocked);
   List<SessionInfo> get sessions => _sessions;
-  List<RecentSession> get recentSessions => _visibleRecentSessions;
-
-  /// Whether [session] is only visible because it is pinned (not part of the
-  /// loaded pages), so it must not count toward pagination offsets.
-  bool isPinnedRecentExtra(RecentSession session) {
-    if (_pinnedRecentExtras.isEmpty) return false;
-    final ref = recentSessionRefOf(session);
-    return _pinnedRecentExtras.any((s) => recentSessionRefOf(s) == ref) &&
-        !_recentSessions.any((s) => recentSessionRefOf(s) == ref);
-  }
-
-  final _sharedStateController = StreamController<ServerMessage>.broadcast();
-  final _sharedStateReadyController = StreamController<bool>.broadcast();
-  int _sharedStateReadyEpoch = -1;
-
-  /// `shared_state`, `shared_state_changed` and `shared_state_seeded`.
-  Stream<ServerMessage> get sharedStateMessages =>
-      _sharedStateController.stream;
-
-  /// Fires once per connection when the Bridge announced its capabilities;
-  /// the value tells whether it stores shared state.
-  Stream<bool> get sharedStateReady => _sharedStateReadyController.stream;
-
-  final _pinsController = StreamController<PinsMessage>.broadcast();
-
-  /// Pins stored on the Bridge: the answer to [requestPins] and every later
-  /// change made by any client. Silent on a Bridge without shared pins.
-  Stream<PinsMessage> get pinsStream => _pinsController.stream;
-
-  /// Asks for the Bridge's pins, offering this device's own as the seed.
-  void requestPins({
-    List<PinnedSessionEntry> seedSessions = const [],
-    List<String> seedProjects = const [],
-  }) {
-    send(
-      ClientMessage.getPins(
-        seedSessions: seedSessions,
-        seedProjects: seedProjects,
-      ),
-    );
-  }
-
-  void setSessionPin(PinnedSessionEntry pin, {required bool pinned}) {
-    send(
-      ClientMessage.setSessionPin(
-        provider: pin.provider,
-        sessionId: pin.sessionId,
-        projectPath: pin.projectPath,
-        pinned: pinned,
-      ),
-    );
-  }
-
-  void setProjectPin(String projectPath, {required bool pinned}) {
-    send(ClientMessage.setProjectPin(projectPath: projectPath, pinned: pinned));
-  }
-
-  /// Pinned provider sessions to request with first list pages so they stay
-  /// visible regardless of pagination.
-  ///
-  /// Unpinned extras are dropped on the next publish rather than immediately:
-  /// emitting here would replay the last response through subscribers (e.g.
-  /// resetting expanded project groups) for a purely local change.
-  void setPinnedRecentSessions(Iterable<RecentSessionRef> pins) {
-    final next = pins.toSet().toList()
-      ..sort(
-        (a, b) => a.provider == b.provider
-            ? a.sessionId.compareTo(b.sessionId)
-            : a.provider.compareTo(b.provider),
-      );
-    _pinnedRecentSessionRefs = List.unmodifiable(next);
-  }
-
-  void _publishRecentSessions() {
-    if (_pinnedRecentExtras.isNotEmpty) {
-      final pinned = _pinnedRecentSessionRefs.toSet();
-      _pinnedRecentExtras = _pinnedRecentExtras
-          .where((session) => pinned.contains(recentSessionRefOf(session)))
-          .toList();
-    }
-    if (_pinnedRecentExtras.isEmpty) {
-      _visibleRecentSessions = _recentSessions;
-    } else {
-      final loaded = _recentSessions.map(recentSessionRefOf).toSet();
-      _visibleRecentSessions = [
-        ..._recentSessions,
-        for (final session in _pinnedRecentExtras)
-          if (loaded.add(recentSessionRefOf(session))) session,
-      ];
-    }
-    _recentSessionsController.add(_visibleRecentSessions);
-  }
-
+  List<RecentSession> get recentSessions => _recentSessions;
   bool get recentSessionsHasMore => _recentSessionsHasMore;
   RecentSessionsMessage? get lastRecentSessionsMessage =>
       _lastRecentSessionsMessage;
@@ -816,7 +487,7 @@ class BridgeService implements BridgeServiceBase {
     String? sessionId,
   }) {
     if (projectPath == null && sessionId == null) return _galleryImages;
-    return _galleryScopeStates[galleryScopeKey(
+    return _galleryScopeStates[_galleryScopeKey(
               projectPath: projectPath,
               sessionId: sessionId,
             )]
@@ -828,17 +499,12 @@ class BridgeService implements BridgeServiceBase {
   ProjectsMessage get projectsState => _projectsState;
   List<String> get allowedDirs => _allowedDirs;
   List<String> get claudeModels => _claudeModels;
-  List<ClaudeModelOption> get claudeModelOptions => _claudeModelOptions;
   Map<String, List<String>> get claudeModelEfforts => _claudeModelEfforts;
   List<String> get codexModels => _codexModels;
   Map<String, List<String>> get codexModelReasoningEfforts =>
       _codexModelReasoningEfforts;
   Map<String, List<String>> get codexModelServiceTiers =>
       _codexModelServiceTiers;
-  Map<String, List<CodexSpeed>> get codexModelServiceTierMetadata =>
-      _codexModelServiceTierMetadata;
-  bool get supportsCodexServiceTiers =>
-      _protocolCapabilities.contains('codex_service_tiers_v1');
   List<String> get codexProfiles => _codexProfiles;
   String? get defaultCodexProfile => _defaultCodexProfile;
   bool get codexAutoReviewDisabled => _codexAutoReviewDisabled;
@@ -853,9 +519,7 @@ class BridgeService implements BridgeServiceBase {
     this.recentSessionsRequestTimeout = const Duration(seconds: 10),
     this.galleryRequestTimeout = const Duration(seconds: 10),
     this.legacyWorktreeRemoveRequestTimeout = const Duration(seconds: 10),
-    this.staleConnectAttemptAge = const Duration(seconds: 2),
-    WebSocketChannel Function(Uri uri)? channelFactory,
-  }) : _channelFactory = channelFactory ?? WebSocketChannel.connect {
+  }) {
     unawaited(_ensureOfflineQueueRestored());
   }
 
@@ -863,46 +527,9 @@ class BridgeService implements BridgeServiceBase {
   String? get lastUrl => _lastUrl;
 
   void _rememberPromptHistoryBridgeId(String? value) {
-    if (value == null || value.isEmpty) return;
-    _promptHistoryBridgeId = value;
-    final target = _currentBridgeTarget;
-    if (target != null) _knownBridgeIdsByTarget[target] = value;
-    _bindUnscopedQueuedInputs(value);
-    _flushMessageQueue();
-  }
-
-  String? get _currentBridgeTarget {
-    final url = _lastUrl;
-    return url == null ? null : bridgeTargetKey(Uri.parse(url));
-  }
-
-  // Older Bridges do not announce an instance ID. Restrict their retries to
-  // the same endpoint, and upgrade that scope only when it announces an ID.
-  String? get _inputBridgeIdentity {
-    final target = _currentBridgeTarget;
-    if (target == null) return null;
-    return _promptHistoryBridgeId ??
-        _knownBridgeIdsByTarget[target] ??
-        'legacy-endpoint:$target';
-  }
-
-  void _bindUnscopedQueuedInputs(String bridgeInstanceId) {
-    final legacyIdentity = 'legacy-endpoint:$_currentBridgeTarget';
-    bool needsBinding(ClientMessage message) =>
-        message.originBridgeInstanceId != bridgeInstanceId &&
-        (message.originBridgeInstanceId == null ||
-            message.originBridgeInstanceId == legacyIdentity);
-    for (var index = 0; index < _messageQueue.length; index++) {
-      final message = _messageQueue[index];
-      if (message.type == 'input' && needsBinding(message)) {
-        _messageQueue[index] = message.withOriginBridgeInstanceId(
-          bridgeInstanceId,
-        );
-      }
+    if (value != null && value.isNotEmpty) {
+      _promptHistoryBridgeId = value;
     }
-    // Keep active flush snapshots stable across identity notifications. They
-    // are upgraded by _scopeInputToBridge immediately before the socket write.
-    unawaited(_persistOfflinePendingMessages());
   }
 
   QueuedInputItem? deliveryPendingInputForSession(
@@ -912,26 +539,6 @@ class BridgeService implements BridgeServiceBase {
     final pending = _deliveryPendingInputs[sessionId];
     if (pending == null || (!includeHidden && !pending.visible)) return null;
     return pending.item;
-  }
-
-  Future<List<ClientMessage>> pendingInputMessagesForSession(
-    String sessionId,
-  ) async {
-    await _ensureOfflineQueueRestored();
-    final pendingById = <String, ClientMessage>{};
-    for (final message in [
-      ..._messageQueue,
-      ..._flushingMessageQueue,
-      ..._inFlightInputMessages.values,
-    ]) {
-      if (message.type != 'input') continue;
-      final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
-      if (json['sessionId'] != sessionId) continue;
-      final clientMessageId = json['clientMessageId'] as String?;
-      final key = clientMessageId ?? message.toJson();
-      pendingById[key] = message;
-    }
-    return List.unmodifiable(pendingById.values);
   }
 
   void setDeliveryPendingInput(
@@ -988,85 +595,42 @@ class BridgeService implements BridgeServiceBase {
     );
   }
 
-  /// `Authorization` header carrying the API key of the current connection,
-  /// for Bridge HTTP endpoints that will require it. A header (not a `?token=`
-  /// query) is used because older Bridges match these routes on the raw URL
-  /// and would 404 on an added query; they ignore unknown headers.
-  Map<String, String> get bridgeAuthHeaders {
-    final token = _currentApiToken;
-    return token == null ? const {} : {'Authorization': 'Bearer $token'};
-  }
-
-  String? get _currentApiToken {
-    final url = _lastUrl;
-    if (url == null) return null;
-    final token = Uri.tryParse(url)?.queryParameters['token'];
-    return token == null || token.isEmpty ? null : token;
-  }
-
   static const _prefKeyUrl = 'bridge_url';
   static const _prefKeyApiKey = 'bridge_api_key';
   static const _prefKeyOfflinePendingMessages =
       'bridge_offline_pending_messages_v1';
-  static const _offlineOriginBridgeField = '_ccpocketOriginBridgeInstanceId';
   static const _inFlightPendingVisibilityDelay = Duration(milliseconds: 600);
   final Duration recentSessionsRequestTimeout;
   final Duration galleryRequestTimeout;
   final Duration legacyWorktreeRemoveRequestTimeout;
-
-  /// Opens the Bridge socket. Tests inject an in-memory channel here so the
-  /// real service logic runs against a fixture Bridge.
-  final WebSocketChannel Function(Uri uri) _channelFactory;
 
   Future<void>? _offlineQueueRestore;
   Future<void> _offlinePendingPersistence = Future<void>.value();
   int _offlineQueueGeneration = 0;
 
   void _setBridgeConnectionState(BridgeConnectionState state) {
-    if (state == BridgeConnectionState.connected) {
-      _hasConnectedToCurrentBridge = true;
-    }
     _connectionState = state;
     _connectionController.add(state);
-  }
-
-  bool get _canScheduleReconnect =>
-      !_intentionalDisconnect &&
-      !_suspendedForBackground &&
-      !_backgroundReconnectBlocked &&
-      _lastUrl != null &&
-      _authRejection == null;
-
-  void _transitionAfterTransportLoss() {
-    if (_canScheduleReconnect) {
-      _scheduleReconnect();
-    } else {
-      _setBridgeConnectionState(BridgeConnectionState.disconnected);
-    }
   }
 
   void connect(String url) {
     if (_disposed) return;
     final previousUrl = _lastUrl;
     final isBridgeSwitch =
-        previousUrl != null && !sameBridgeTarget(previousUrl, url);
-    final isReplacingSocket = _channel != null;
+        previousUrl != null && !_sameBridgeTarget(previousUrl, url);
+    final isReplacingConnectedSocket = _channel != null && isConnected;
     _connectionEpoch++;
     _protocolCapabilities = const {};
     _protocolCompatibility = null;
     _legacyWorktreeRemoveFamilyQuarantined = false;
     final epoch = _connectionEpoch;
     _intentionalDisconnect = false;
-    _suspendedForBackground = false;
-    _backgroundReconnectBlocked = false;
-    _setAuthRejection(null);
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    if (isReplacingSocket) {
-      // Requests tied to the old socket cannot complete after its callbacks
-      // become stale.
-      _requeueInFlightInputMessages();
-      _requeueInFlightPendingMessages();
+    if (isReplacingConnectedSocket) {
+      // Requests written to the old socket cannot complete after its
+      // callbacks become stale. Requests still in the offline queue retain
+      // their correlation state and are flushed once the new socket connects.
       _clearTransportScopedRequestState();
     }
     _channelSub?.cancel();
@@ -1074,28 +638,15 @@ class BridgeService implements BridgeServiceBase {
     _channel?.sink.close();
     _channel = null;
     _lastUsageResult = null;
-    _antigravityCatalog = null;
-    _antigravityCatalogRequested = false;
     _promptHistoryBridgeId = null;
     if (isBridgeSwitch) {
-      _hasConnectedToCurrentBridge = false;
-      _clearBridgeScopedState(
-        clearOfflineQueue: true,
-        preserveQueuedInputs: true,
-      );
+      _clearBridgeScopedState(clearOfflineQueue: true);
     }
-    final isReconnectToSameBridge =
-        !isBridgeSwitch && _hasConnectedToCurrentBridge;
     _lastUrl = url;
-    _connectAttemptStartedAt = DateTime.now();
 
-    _setBridgeConnectionState(
-      isReconnectToSameBridge
-          ? BridgeConnectionState.reconnecting
-          : BridgeConnectionState.connecting,
-    );
+    _setBridgeConnectionState(BridgeConnectionState.connecting);
     try {
-      final channel = _channelFactory(Uri.parse(url));
+      final channel = WebSocketChannel.connect(Uri.parse(url));
       _channel = channel;
       _channelSub = channel.stream.listen(
         (data) {
@@ -1143,17 +694,13 @@ class BridgeService implements BridgeServiceBase {
               _handleHistorySnapshot(sessionId, msg);
               return;
             }
-            if (sessionId != null && msg is ConversationRewoundMessage) {
-              reloadSessionHistory(sessionId);
-              return;
-            }
             if (sessionId != null) {
               _cacheAcceptedInFlightInput(msg, sessionId: sessionId);
               _runtimeStore.applyServerMessage(
                 sessionId,
                 msg,
                 historySeq:
-                    readHistorySeq(json['historySeq']) ??
+                    _readHistorySeq(json['historySeq']) ??
                     (msg is InputAckMessage ? msg.acceptedSeq : null),
               );
             }
@@ -1169,78 +716,37 @@ class BridgeService implements BridgeServiceBase {
                 :final sessions,
                 :final allowedDirs,
                 :final claudeModels,
-                :final claudeModelOptions,
                 :final claudeModelEfforts,
                 :final codexModels,
                 :final codexModelReasoningEfforts,
                 :final codexModelServiceTiers,
-                :final codexModelServiceTierMetadata,
                 :final codexProfiles,
                 :final defaultCodexProfile,
                 :final codexAutoReviewDisabled,
                 :final bridgeVersion,
-                :final bridgeInstanceId,
                 :final protocolCapabilities,
               ):
                 final compatibility = announcedCompatibility!;
                 _protocolCompatibility = compatibility;
-                _rememberPromptHistoryBridgeId(bridgeInstanceId);
                 _sessions = _applyLocalDeliveryPendingInputs(sessions);
                 _clearPendingStartActionsForSessions(_sessions);
                 _publishSessionList();
                 _allowedDirs = allowedDirs;
                 _claudeModels = claudeModels;
-                _claudeModelOptions = claudeModelOptions;
                 _claudeModelEfforts = claudeModelEfforts;
                 _codexModels = codexModels;
                 _codexModelReasoningEfforts = codexModelReasoningEfforts;
                 _codexModelServiceTiers = codexModelServiceTiers;
-                _codexModelServiceTierMetadata = codexModelServiceTierMetadata;
                 _codexProfiles = codexProfiles;
                 _defaultCodexProfile = defaultCodexProfile;
                 _codexAutoReviewDisabled = codexAutoReviewDisabled;
                 _codexAutoReviewPolicyController.add(codexAutoReviewDisabled);
                 _bridgeVersion = bridgeVersion;
                 _protocolCapabilities = protocolCapabilities;
-                var recentCapabilitiesChanged = false;
-                if (_recentFiltersPendingCapabilities &&
-                    supportsRecentSessionFilters) {
-                  _recentFiltersPendingCapabilities = false;
-                  recentCapabilitiesChanged = true;
-                  _recentFiltersAvailableController.add(null);
-                }
-                final antigravity = supportsAntigravity;
-                if (antigravity != _antigravityAnnounced ||
-                    (_antigravityAtLastListRequest != null &&
-                        _antigravityAtLastListRequest != antigravity)) {
-                  _antigravityAnnounced = antigravity;
-                  _antigravityAtLastListRequest = null;
-                  recentCapabilitiesChanged = true;
-                  _antigravityAvailabilityController.add(antigravity);
-                }
-                // Ask ahead of the new-session sheet: the Bridge needs a few
-                // seconds to read the catalog the first time.
-                if (_antigravityCatalog == null &&
-                    !_antigravityCatalogRequested &&
-                    supportsAntigravityCatalog) {
-                  _antigravityCatalogRequested = true;
-                  requestAntigravityCatalog();
-                }
                 if (!supportsPerformanceMode) {
                   _applyDeliveryMode(supported: false);
                 }
-                if (recentCapabilitiesChanged) {
-                  // Let capability listeners (e.g. SessionListCubit) issue a
-                  // replacement list_recent_sessions before flushing so stale
-                  // pre-capability queued requests are superseded, not sent.
-                  Future.microtask(_flushMessageQueue);
-                } else {
-                  _flushMessageQueue();
-                }
-                if (_sharedStateReadyEpoch != _connectionEpoch) {
-                  _sharedStateReadyEpoch = _connectionEpoch;
-                  _sharedStateReadyController.add(supportsSharedState);
-                }
+                _flushMessageQueue();
                 _dispatchNextLegacyFileListRequest();
                 _dispatchNextLegacyWorktreeListRequest();
                 _dispatchNextLegacyWorktreeRemoveRequest();
@@ -1269,14 +775,14 @@ class BridgeService implements BridgeServiceBase {
                 _lastRecentSessionsMessage = msg;
                 final isProjectMerge =
                     msg.requestScope == 'project' &&
-                    recentSessionsFilterKey(
+                    _recentSessionsFilterKey(
                           projectPath: msg.projectPath,
                           projectId: msg.projectId,
                           workspaceKind: msg.workspaceKind,
                         ) !=
                         null;
                 if (isProjectMerge) {
-                  _recentSessions = mergeRecentSessions(
+                  _recentSessions = _mergeRecentSessions(
                     _recentSessions,
                     sessions,
                   );
@@ -1286,17 +792,16 @@ class BridgeService implements BridgeServiceBase {
                       ? msg.offset! > 0
                       : _appendMode;
                   if (shouldAppend) {
-                    _recentSessions = mergeRecentSessions(
+                    _recentSessions = _mergeRecentSessions(
                       _recentSessions,
                       sessions,
                     );
                   } else {
                     _recentSessions = sessions;
-                    _pinnedRecentExtras = msg.pinnedSessions ?? const [];
                   }
                   _appendMode = false;
                 }
-                _publishRecentSessions();
+                _recentSessionsController.add(_recentSessions);
               case PastHistoryMessage():
                 _taggedMessageController.add((msg, sessionId));
                 _messageController.add(msg);
@@ -1339,9 +844,6 @@ class BridgeService implements BridgeServiceBase {
               case UsageResultMessage():
                 _lastUsageResult = msg;
                 _usageController.add(msg);
-              case AntigravityCatalogMessage(:final catalog):
-                if (catalog != null) _antigravityCatalog = catalog;
-                _antigravityCatalogController.add(msg);
               case RecordingListMessage():
                 _recordingListController.add(msg);
               case RecordingContentMessage():
@@ -1358,12 +860,6 @@ class BridgeService implements BridgeServiceBase {
               case PromptHistoryMutationResultMessage():
                 _rememberPromptHistoryBridgeId(msg.bridgeInstanceId);
                 _promptHistoryMutationController.add(msg);
-              case PinsMessage():
-                _pinsController.add(msg);
-              case SharedStateMessage() ||
-                  SharedStateChangedMessage() ||
-                  SharedStateSeededMessage():
-                _sharedStateController.add(msg);
               case PromptHistoryStatusMessage():
                 _rememberPromptHistoryBridgeId(msg.bridgeInstanceId);
                 _promptHistoryStatusController.add(msg);
@@ -1399,17 +895,11 @@ class BridgeService implements BridgeServiceBase {
               case ArchiveResultMessage(:final success):
                 if (success) {
                   // Refresh the recent sessions list to reflect the archived session
-                  requestRecentSessions(projectPath: _currentProjectFilter);
+                  requestRecentSessions();
                 }
               case WorktreeRemovedMessage():
                 final accepted = _acceptWorktreeRemovedResponse(msg);
                 if (accepted != null) _messageController.add(accepted);
-              case BackgroundTasksMessage(:final tasks):
-                if (sessionId != null) {
-                  _patchSessionBackgroundTaskCount(sessionId, tasks);
-                }
-                _taggedMessageController.add((msg, sessionId));
-                _messageController.add(msg);
               case ConversationQueueMessage(:final items):
                 if (sessionId != null) {
                   _patchSessionQueuedInput(
@@ -1427,40 +917,13 @@ class BridgeService implements BridgeServiceBase {
                 _messageController.add(msg);
               case PermissionRequestMessage():
                 if (sessionId != null) {
-                  _patchSessionPendingInput(sessionId, msg);
+                  _patchSessionPermission(sessionId, msg);
                 }
                 _taggedMessageController.add((msg, sessionId));
                 _messageController.add(msg);
-              case ToolResultMessage(
-                :final toolUseId,
-                :final permissionOutcome,
-              ):
+              case PermissionResolvedMessage():
                 if (sessionId != null) {
-                  final idx = _sessions.indexWhere((s) => s.id == sessionId);
-                  final pendingInput = idx < 0
-                      ? null
-                      : _sessions[idx].pendingPermission;
-                  final sessionSnapshotFollowsOutcome =
-                      permissionOutcome != null;
-                  if (!sessionSnapshotFollowsOutcome &&
-                      toolResultResolvesPendingInput(
-                        pendingInput: pendingInput,
-                        toolUseId: toolUseId,
-                      )) {
-                    clearSessionPendingInput(sessionId);
-                  }
-                }
-                _taggedMessageController.add((msg, sessionId));
-                _messageController.add(msg);
-              case PermissionResolvedMessage(:final toolUseId):
-                if (sessionId != null) {
-                  final idx = _sessions.indexWhere((s) => s.id == sessionId);
-                  final pendingInput = idx < 0
-                      ? null
-                      : _sessions[idx].pendingPermission;
-                  if (pendingInput?.toolUseId == toolUseId) {
-                    clearSessionPendingInput(sessionId);
-                  }
+                  clearSessionPermission(sessionId);
                 }
                 _taggedMessageController.add((msg, sessionId));
                 _messageController.add(msg);
@@ -1511,8 +974,20 @@ class BridgeService implements BridgeServiceBase {
                 _messageController.add(msg);
               case ErrorMessage(:final message):
                 _routeProjectRequestError(msg);
-                _rememberRequestError(msg);
-                _clearPendingStartRejectedBy(msg);
+                final galleryRequest =
+                    _pendingGalleryRequestsById[msg.requestId];
+                if (galleryRequest != null) {
+                  _finishGalleryRequest(
+                    galleryRequest,
+                    GalleryLoadResult.failed,
+                  );
+                } else if (msg.errorCode == 'unsupported_message' &&
+                    msg.message == 'list_gallery') {
+                  for (final request
+                      in _pendingGalleryRequestsById.values.toList()) {
+                    _finishGalleryRequest(request, GalleryLoadResult.failed);
+                  }
+                }
                 final isDownloadResponse = _isFileDownloadResponseError(msg);
                 final isUploadResponse = _isFileUploadResponseError(msg);
                 if (isDownloadResponse || isUploadResponse) {
@@ -1531,11 +1006,6 @@ class BridgeService implements BridgeServiceBase {
                   if (msg.errorCode == 'unsupported_message' &&
                       message == 'resolve_session_link') {
                     _completePendingSessionLinkResolutionsAsUnsupported();
-                  } else if (msg.errorCode == 'unsupported_message' &&
-                      (_pinMessageTypes.contains(message) ||
-                          _sharedStateMessageTypes.contains(message))) {
-                    // A Bridge without shared pins: the pins stay on this
-                    // device (docs/pin-sync.md).
                   } else {
                     logger.error('Bridge error: $message');
                     if (sessionId != null) {
@@ -1556,18 +1026,6 @@ class BridgeService implements BridgeServiceBase {
                 // route its token through per-session chat streams.
                 _messageController.add(msg);
               case FileRevealResultMessage():
-                _messageController.add(msg);
-              case GitLogResultMessage() || GitCommitDiffResultMessage():
-                // The history screens correlate these by requestId.
-                _messageController.add(msg);
-              case FileEditContentMessage() ||
-                  WriteFileResultMessage() ||
-                  AiSettingsListMessage():
-                // The editor correlates these by requestId.
-                _messageController.add(msg);
-              case GitHubListResultMessage() || GitHubItemResultMessage():
-                // The GitHub screen correlates these by requestId. They are
-                // project-scoped and never belong to a chat transcript.
                 _messageController.add(msg);
               case FileDownloadReadyMessage():
                 // File transfer dialogs consume this correlated global
@@ -1591,42 +1049,25 @@ class BridgeService implements BridgeServiceBase {
           }
         },
         onError: (error, stackTrace) {
-          if (epoch != _connectionEpoch || _suspendedForBackground) return;
+          if (epoch != _connectionEpoch) return;
           logger.error('WS stream error', error, stackTrace);
-          if (identical(_channel, channel)) {
-            _channel = null;
-          }
-          _connectAttemptStartedAt = null;
           _protocolCapabilities = const {};
+          _setBridgeConnectionState(BridgeConnectionState.disconnected);
           _clearTransportScopedRequestState();
           _requeueInFlightInputMessages();
           _requeueInFlightPendingMessages();
-          _transitionAfterTransportLoss();
+          _scheduleReconnect();
         },
         onDone: () {
-          if (epoch != _connectionEpoch || _suspendedForBackground) return;
-          if (identical(_channel, channel)) {
-            _channel = null;
-          }
-          _connectAttemptStartedAt = null;
+          if (epoch != _connectionEpoch) return;
+          _channel = null;
           _protocolCapabilities = const {};
           _clearTransportScopedRequestState();
-          if (!_intentionalDisconnect &&
-              channel.closeCode == bridgeUnauthorizedCloseCode) {
-            // Retrying with the same key cannot succeed. Stop the reconnect
-            // loop and let the UI ask the user to re-pair.
-            logger.info('Bridge rejected the API key (close code 4001)');
-            _hasConnectedToCurrentBridge = false;
-            _reconnectTimer?.cancel();
-            _reconnectTimer = null;
-            _setAuthRejection(BridgeAuthRejection.fromUrl(url));
+          if (!_intentionalDisconnect) {
             _setBridgeConnectionState(BridgeConnectionState.disconnected);
             _requeueInFlightInputMessages();
             _requeueInFlightPendingMessages();
-          } else if (!_intentionalDisconnect) {
-            _requeueInFlightInputMessages();
-            _requeueInFlightPendingMessages();
-            _transitionAfterTransportLoss();
+            _scheduleReconnect();
           } else {
             _setBridgeConnectionState(BridgeConnectionState.disconnected);
           }
@@ -1637,11 +1078,9 @@ class BridgeService implements BridgeServiceBase {
             .then((_) {
               if (epoch != _connectionEpoch ||
                   !identical(_channel, channel) ||
-                  _intentionalDisconnect ||
-                  _suspendedForBackground) {
+                  _intentionalDisconnect) {
                 return;
               }
-              _connectAttemptStartedAt = null;
               _setBridgeConnectionState(BridgeConnectionState.connected);
               _reconnectAttempt = 0;
               if (_deliveryHandshakeEpoch != epoch) {
@@ -1653,26 +1092,18 @@ class BridgeService implements BridgeServiceBase {
               }
             })
             .catchError((Object error, StackTrace stackTrace) {
-              if (epoch != _connectionEpoch ||
-                  _intentionalDisconnect ||
-                  _suspendedForBackground) {
-                return;
-              }
+              if (epoch != _connectionEpoch || _intentionalDisconnect) return;
               logger.error('WS handshake failed', error, stackTrace);
-              if (identical(_channel, channel)) {
-                _channel = null;
-              }
-              _connectAttemptStartedAt = null;
+              _setBridgeConnectionState(BridgeConnectionState.disconnected);
               _requeueInFlightInputMessages();
               _requeueInFlightPendingMessages();
-              _transitionAfterTransportLoss();
+              _scheduleReconnect();
             }),
       );
     } catch (e, st) {
       logger.error('WS connect failed', e, st);
-      _channel = null;
-      _connectAttemptStartedAt = null;
-      _transitionAfterTransportLoss();
+      _setBridgeConnectionState(BridgeConnectionState.disconnected);
+      _scheduleReconnect();
     }
   }
 
@@ -1688,41 +1119,6 @@ class BridgeService implements BridgeServiceBase {
         deadline != null &&
         DateTime.now().isBefore(deadline);
   }
-
-  /// Errors that answer a request by id, kept briefly so a page that starts
-  /// listening after the request was sent (a pending session route) can still
-  /// see an immediate rejection.
-  final Map<String, ErrorMessage> _recentRequestErrors = {};
-
-  void _rememberRequestError(ErrorMessage message) {
-    final requestId = message.requestId;
-    if (requestId == null || requestId.isEmpty) return;
-    _recentRequestErrors.remove(requestId);
-    _recentRequestErrors[requestId] = message;
-    while (_recentRequestErrors.length > 20) {
-      _recentRequestErrors.remove(_recentRequestErrors.keys.first);
-    }
-  }
-
-  /// Settings a new Antigravity session was asked to start with, by the
-  /// request id of its `start`. The chat shows them while the agent starts.
-  final _antigravityStartSettings = <String, AntigravitySettings>{};
-
-  void rememberAntigravityStartSettings(
-    String requestId,
-    AntigravitySettings settings,
-  ) {
-    _antigravityStartSettings
-      ..clear()
-      ..[requestId] = settings;
-  }
-
-  AntigravitySettings? takeAntigravityStartSettings(String requestId) =>
-      _antigravityStartSettings.remove(requestId);
-
-  /// Returns and forgets an error that already answered [requestId].
-  ErrorMessage? takeRequestError(String requestId) =>
-      _recentRequestErrors.remove(requestId);
 
   void _routeProjectRequestError(ErrorMessage message) {
     if (_acceptLegacyWorktreeRemoveError(message)) return;
@@ -1956,18 +1352,6 @@ class BridgeService implements BridgeServiceBase {
     return true;
   }
 
-  static const _sharedStateMessageTypes = {
-    'get_shared_state',
-    'set_shared_state',
-    'seed_shared_state',
-  };
-
-  static const _pinMessageTypes = {
-    'get_pins',
-    'set_session_pin',
-    'set_project_pin',
-  };
-
   bool _isFileUploadResponseError(ErrorMessage message) {
     if (message.errorCode?.startsWith('file_upload_') ?? false) return true;
     if (message.errorCode == 'unsupported_message' &&
@@ -1982,30 +1366,34 @@ class BridgeService implements BridgeServiceBase {
         DateTime.now().isBefore(deadline);
   }
 
-  bool sameBridgeTarget(String left, String right) {
+  bool _sameBridgeTarget(String left, String right) {
     final leftUri = Uri.tryParse(left);
     final rightUri = Uri.tryParse(right);
     if (leftUri == null || rightUri == null) return left == right;
-    return bridgeTargetKey(leftUri) == bridgeTargetKey(rightUri);
+    return _bridgeTargetKey(leftUri) == _bridgeTargetKey(rightUri);
   }
 
-  void _clearBridgeScopedState({
-    required bool clearOfflineQueue,
-    bool preserveQueuedInputs = false,
-  }) {
+  String _bridgeTargetKey(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    final host = canonicalHostIdentity(uri.host);
+    final port = uri.hasPort ? uri.port : (scheme == 'wss' ? 443 : 80);
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    return '${formatUriOrigin(scheme: scheme, host: host, port: port)}$path';
+  }
+
+  void _clearBridgeScopedState({required bool clearOfflineQueue}) {
     _completePendingSessionLinkResolutions(
       const SessionLinkResolveResult.unavailable(),
     );
     _sessions = const [];
     _recentSessions = const [];
-    _pinnedRecentExtras = const [];
     _lastRecentSessionsMessage = null;
     _recentSessionsHasMore = false;
     _appendMode = false;
     _clearRecentSessionsRequestState();
     _clearPendingGalleryRequests();
     _currentProjectFilter = null;
-    _currentExtraFilters = RecentSessionsExtraFilters.none;
+    _galleryDeletes.clear();
     _galleryImages = const [];
     for (final state in _galleryScopeStates.values) {
       state.images = const [];
@@ -2018,12 +1406,10 @@ class BridgeService implements BridgeServiceBase {
     }
     _allowedDirs = const [];
     _claudeModels = const [];
-    _claudeModelOptions = const [];
     _claudeModelEfforts = const {};
     _codexModels = const [];
     _codexModelReasoningEfforts = const {};
     _codexModelServiceTiers = const {};
-    _codexModelServiceTierMetadata = const {};
     _codexProfiles = const [];
     _defaultCodexProfile = null;
     _codexAutoReviewDisabled = false;
@@ -2032,8 +1418,6 @@ class BridgeService implements BridgeServiceBase {
     _protocolCapabilities = const {};
     _promptHistoryBridgeId = null;
     _lastUsageResult = null;
-    _antigravityCatalog = null;
-    _antigravityCatalogRequested = false;
     _pendingHistoryDeltaSinceSeq.clear();
     _inFlightNonReplayableToolActions.clear();
     _respondedToolUseIds.clear();
@@ -2046,7 +1430,7 @@ class BridgeService implements BridgeServiceBase {
     clearDiffImageCache();
 
     _publishSessionList();
-    _publishRecentSessions();
+    _recentSessionsController.add(_recentSessions);
     _galleryController.add(_galleryImages);
     _projectHistoryController.add(_projectHistory);
     _fileListController.add(const []);
@@ -2070,40 +1454,31 @@ class BridgeService implements BridgeServiceBase {
     }
 
     if (clearOfflineQueue) {
-      _clearOfflinePendingState(preserveInputs: preserveQueuedInputs);
+      _clearOfflinePendingState();
     }
   }
 
-  void _clearOfflinePendingState({bool preserveInputs = false}) {
-    final retainedInputs = <String, ClientMessage>{};
-    if (preserveInputs) {
-      for (final message in [..._messageQueue, ..._flushingMessageQueue]) {
-        if (message.type != 'input') continue;
-        final key = offlineMessageDedupeKey(message) ?? message.toJson();
-        if (_inFlightInputMessages.containsKey(key)) continue;
-        retainedInputs[key] = message;
-      }
-    }
-
+  void _clearOfflinePendingState() {
     _offlineQueueGeneration++;
     _messageQueue.clear();
     _flushingMessageQueue.clear();
     _inFlightPendingMessages.clear();
-    if (!preserveInputs) {
-      _inFlightInputMessages.clear();
-    }
+    _inFlightInputMessages.clear();
     for (final timer in _inFlightPendingVisibilityTimers.values) {
       timer.cancel();
     }
     _inFlightPendingVisibilityTimers.clear();
     _visibleInFlightPendingKeys.clear();
-    for (final message in retainedInputs.values) {
-      _addQueuedMessageIfAbsent(message);
-    }
     _offlinePendingActions = const [];
     _offlinePendingActionsController.add(_offlinePendingActions);
     _offlineQueueRestore = Future.value();
     unawaited(_persistOfflinePendingMessages());
+  }
+
+  int? _readHistorySeq(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return null;
   }
 
   void _rejectIncompatibleBridgeProtocol(
@@ -2146,14 +1521,11 @@ class BridgeService implements BridgeServiceBase {
     );
     _taggedMessageController.add((error, null));
     _messageController.add(error);
-    _hasConnectedToCurrentBridge = false;
-    _connectAttemptStartedAt = null;
     _setBridgeConnectionState(BridgeConnectionState.disconnected);
     rejectedChannel?.sink.close(4406, 'Incompatible protocol version');
   }
 
   void _handleHistoryDelta(String sessionId, HistoryDeltaMessage msg) {
-    _clearInputsAcceptedByHistory(sessionId, msg.entries);
     final previousSnapshot = _runtimeStore.snapshot(sessionId);
     final hadCachedTimeline = previousSnapshot.messages.isNotEmpty;
     final previousLatestSeq = previousSnapshot.historySeq;
@@ -2169,7 +1541,6 @@ class BridgeService implements BridgeServiceBase {
     if (shouldReplace) {
       final history = HistoryMessage(
         messages: _runtimeStore.messages(sessionId),
-        olderHistoryAvailable: cachedSessionOlderHistoryAvailable(sessionId),
       );
       _taggedMessageController.add((history, sessionId));
       _messageController.add(history);
@@ -2192,13 +1563,11 @@ class BridgeService implements BridgeServiceBase {
   }
 
   void _handleHistorySnapshot(String sessionId, HistorySnapshotMessage msg) {
-    _clearInputsAcceptedByHistory(sessionId, msg.entries);
     _pendingHistoryDeltaSinceSeq.remove(sessionId);
     _runtimeStore.applyServerMessage(sessionId, msg);
 
     final history = HistoryMessage(
       messages: msg.entries.map((entry) => entry.message).toList(),
-      olderHistoryAvailable: cachedSessionOlderHistoryAvailable(sessionId),
     );
     _taggedMessageController.add((history, sessionId));
     _messageController.add(history);
@@ -2213,19 +1582,6 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  void _clearInputsAcceptedByHistory(
-    String sessionId,
-    Iterable<HistoryEntry> entries,
-  ) {
-    for (final entry in entries) {
-      final message = entry.message;
-      if (message case UserInputMessage(:final clientMessageId)
-          when clientMessageId != null) {
-        _clearInFlightInputMessage('input:$sessionId:$clientMessageId');
-      }
-    }
-  }
-
   void _fallbackPendingHistoryDeltaRequests() {
     if (_pendingHistoryDeltaSinceSeq.isEmpty) return;
     final sessionIds = List<String>.from(_pendingHistoryDeltaSinceSeq.keys);
@@ -2236,13 +1592,7 @@ class BridgeService implements BridgeServiceBase {
   }
 
   void _scheduleReconnect() {
-    if (_intentionalDisconnect ||
-        _suspendedForBackground ||
-        _backgroundReconnectBlocked ||
-        _lastUrl == null) {
-      return;
-    }
-    if (_authRejection != null) return;
+    if (_intentionalDisconnect || _lastUrl == null) return;
     if (_reconnectTimer?.isActive ?? false) {
       _setBridgeConnectionState(BridgeConnectionState.reconnecting);
       return;
@@ -2252,80 +1602,15 @@ class BridgeService implements BridgeServiceBase {
     final delay = min(pow(2, _reconnectAttempt).toInt(), _maxReconnectDelay);
     _setBridgeConnectionState(BridgeConnectionState.reconnecting);
     _reconnectTimer = Timer(Duration(seconds: delay), () {
-      if (_lastUrl != null &&
-          !_intentionalDisconnect &&
-          !_suspendedForBackground &&
-          !_backgroundReconnectBlocked) {
+      if (_lastUrl != null && !_intentionalDisconnect) {
         connect(_lastUrl!);
       }
     });
   }
 
   @override
-  Future<void> queueInput(ClientMessage message) async {
-    if (_disposed) throw StateError('BridgeService is disposed');
-    if (message.type != 'input') {
-      throw ArgumentError.value(message.type, 'message.type', 'Expected input');
-    }
-
-    await _ensureOfflineQueueRestored();
-    final queuedMessage = _scopeInputToBridge(message);
-    final dedupeKey = offlineMessageDedupeKey(queuedMessage);
-    bool isDuplicate(ClientMessage queued) {
-      if (dedupeKey != null) {
-        return offlineMessageDedupeKey(queued) == dedupeKey;
-      }
-      return queued.toJson() == message.toJson();
-    }
-
-    final alreadyPending = [
-      ..._messageQueue,
-      ..._flushingMessageQueue,
-      ..._inFlightInputMessages.values,
-    ].any(isDuplicate);
-    final didAdd = !alreadyPending && _addQueuedMessageIfAbsent(queuedMessage);
-    if (didAdd) _publishOfflinePendingActions();
-
-    try {
-      await _persistOfflinePendingMessages(requireSuccess: true);
-    } catch (_) {
-      if (didAdd) {
-        _messageQueue.removeWhere((queued) => identical(queued, queuedMessage));
-        _publishOfflinePendingActions();
-        unawaited(_persistOfflinePendingMessages());
-      }
-      rethrow;
-    }
-
-    _flushMessageQueue();
-  }
-
-  ClientMessage _scopeInputToBridge(ClientMessage message) {
-    if (message.type != 'input') return message;
-    final origin = message.originBridgeInstanceId;
-    if (origin != null && origin != 'legacy-endpoint:$_currentBridgeTarget') {
-      return message;
-    }
-    return message.withOriginBridgeInstanceId(_inputBridgeIdentity);
-  }
-
-  @override
-  bool inputDeliveryWasAttempted({
-    required String sessionId,
-    required String clientMessageId,
-  }) => _inFlightInputMessages.containsKey('input:$sessionId:$clientMessageId');
-
-  @override
   void send(ClientMessage message) {
     if (_disposed) return;
-    if (!_canSendCodexServiceTier(message)) return;
-    message = _scopeInputToBridge(message);
-    if (message.type == 'input' &&
-        (_inputBridgeIdentity == null ||
-            message.originBridgeInstanceId != _inputBridgeIdentity)) {
-      _queueOfflineMessage(message);
-      return;
-    }
     if (message.type == 'prepare_file_download') {
       _legacyFileDownloadResponseDeadline = DateTime.now().add(
         const Duration(seconds: 20),
@@ -2349,141 +1634,43 @@ class BridgeService implements BridgeServiceBase {
       _trackNonReplayableToolAction(message);
       try {
         _channel!.sink.add(_messageForCurrentProtocol(message).toJson());
+        _markScopedRequestSent(message);
       } catch (error, stackTrace) {
         _clearNonReplayableToolAction(message);
-        logger.warning('WS send failed; reconnecting', error, stackTrace);
-        if (message.type == 'input') {
-          final dedupeKey = offlineMessageDedupeKey(message);
-          if (dedupeKey != null) _inFlightInputMessages.remove(dedupeKey);
-          final didRequeue = _addQueuedMessageIfAbsent(message);
-          if (didRequeue) _publishOfflinePendingActions();
-          unawaited(_persistOfflinePendingMessages());
-        } else {
-          _queueOfflineMessage(message);
-        }
+        logger.warning('WS send failed; queued message', error, stackTrace);
+        _queueOfflineMessage(message);
         _setBridgeConnectionState(BridgeConnectionState.disconnected);
         _scheduleReconnect();
-        return;
       }
-      _markScopedRequestSent(message);
     } else {
       _queueOfflineMessage(message);
     }
   }
 
-  /// Check again at send time, including queued resumes after reconnecting.
-  bool _canSendCodexServiceTier(ClientMessage message) {
-    if (message.type != 'start' &&
-        message.type != 'resume_session' &&
-        message.type != 'set_codex_speed') {
-      return true;
-    }
-    final payload = jsonDecode(message.toJson()) as Map<String, dynamic>;
-    final rawTier = payload['serviceTier'] as String?;
-    if (rawTier == null) return true;
-    final speed = codexSpeedFromRaw(rawTier);
-    if (speed == CodexSpeed.standard || speed == CodexSpeed.fast) return true;
-    // Wait for negotiation before checking the catalog of a queued request.
-    if (!isConnected || !(_protocolCompatibility?.isCompatible ?? false)) {
-      return true;
-    }
-    final sessionId = payload['sessionId'] as String?;
-    final session = _sessions.where((item) => item.id == sessionId).firstOrNull;
-    final model =
-        payload['model'] as String? ??
-        (message.type == 'set_codex_speed' ? session?.codexModel : null);
-    // A start/resume profile can select a model different from the old session.
-    // The Bridge resolves and validates it; active speed changes need a model.
-    if (supportsCodexServiceTiers &&
-        model == null &&
-        message.type != 'set_codex_speed') {
-      return true;
-    }
-    final available = _codexModelServiceTierMetadata[model] ?? const [];
-    if (supportsCodexServiceTiers && available.contains(speed)) return true;
-    if (message.type == 'resume_session') {
-      final failed = SystemMessage(
-        subtype: 'session_resume_failed',
-        sourceSessionId: sessionId,
-        provider: payload['provider'] as String?,
-        projectPath: payload['projectPath'] as String?,
-        resumeRequestId: payload['resumeRequestId'] as String?,
-      );
-      _taggedMessageController.add((failed, sessionId));
-      _messageController.add(failed);
-    }
-    final error = ErrorMessage(
-      message: 'The selected Codex speed is unavailable on this Bridge or model. Choose a supported speed.',
-      errorCode: 'codex_service_tier_unavailable',
-      sessionId: sessionId,
-      requestId:
-          payload['requestId'] as String? ??
-          payload['resumeRequestId'] as String?,
-    );
-    _taggedMessageController.add((error, sessionId));
-    _messageController.add(error);
-    return false;
-  }
-
   void _queueOfflineMessage(ClientMessage message) {
     // Finder actions are immediate local UI commands, never replay after reconnect.
-    if (message.type == 'reveal_file' || message.type == 'reveal_file_local') {
+    if (message.type == 'reveal_file' || message.type == 'reveal_file_local')
       return;
-    }
-    // The GitHub screen fails its pending request on disconnect and requests
-    // again itself, so a replayed read would only answer a forgotten id.
-    if (message.type == 'github_list' || message.type == 'github_item') {
-      return;
-    }
-    // The history screens do the same for their reads.
-    if (message.type == 'git_log' || message.type == 'git_commit_diff') {
-      return;
-    }
-    // The editor fails its pending request on disconnect. A save must never
-    // replay later: the file may have changed, and the text would otherwise
-    // sit in the persisted queue.
-    if (message.type == 'read_file_for_edit' ||
-        message.type == 'write_file' ||
-        message.type == 'list_ai_settings') {
-      return;
-    }
-    // Terminal traffic is live interactive I/O; never replay after a disconnect.
-    if (message.type.startsWith('terminal_')) {
-      return;
-    }
-    // SharedStateSync keeps its own pending writes and sends them again
-    // after each reconnect.
-    if (_sharedStateMessageTypes.contains(message.type)) return;
-    // One pending pin request is enough; the latest carries the latest seed.
-    if (message.type == 'get_pins') {
-      _messageQueue.removeWhere((queued) => queued.type == 'get_pins');
-    }
-    final dedupeKey = offlineMessageDedupeKey(message);
+    final dedupeKey = _offlineMessageDedupeKey(message);
     if (dedupeKey != null) {
       _clearInFlightPendingMessage(dedupeKey);
       _clearInFlightInputMessage(dedupeKey);
     }
     final didAdd = _addQueuedMessageIfAbsent(message);
-    if (didAdd || isPersistableOfflineMessage(message)) {
+    if (didAdd || _isPersistableOfflineMessage(message)) {
       _publishOfflinePendingActions();
     }
-    if (isPersistableOfflineMessage(message)) {
+    if (_isPersistableOfflineMessage(message)) {
       unawaited(_persistOfflinePendingMessages());
     }
   }
 
-  /// Types of the messages waiting to be sent after a reconnect.
-  @visibleForTesting
-  List<String> get debugQueuedMessageTypes => [
-    for (final message in _messageQueue) message.type,
-  ];
-
   bool _addQueuedMessageIfAbsent(ClientMessage message) {
-    final dedupeKey = offlineMessageDedupeKey(message);
+    final dedupeKey = _offlineMessageDedupeKey(message);
     final shouldSkip =
         dedupeKey != null &&
         _messageQueue.any((queued) {
-          return offlineMessageDedupeKey(queued) == dedupeKey;
+          return _offlineMessageDedupeKey(queued) == dedupeKey;
         });
     if (shouldSkip) return false;
     _messageQueue.add(message);
@@ -2491,12 +1678,12 @@ class BridgeService implements BridgeServiceBase {
   }
 
   bool _trackInFlightPendingMessage(ClientMessage message) {
-    final dedupeKey = offlineMessageDedupeKey(message);
+    final dedupeKey = _offlineMessageDedupeKey(message);
     if (dedupeKey == null || _offlinePendingActionFor(message) == null) {
       return true;
     }
     final isQueued = _messageQueue.any((queued) {
-      return offlineMessageDedupeKey(queued) == dedupeKey;
+      return _offlineMessageDedupeKey(queued) == dedupeKey;
     });
     if (isQueued || _inFlightPendingMessages.containsKey(dedupeKey)) {
       _publishOfflinePendingActions();
@@ -2504,7 +1691,7 @@ class BridgeService implements BridgeServiceBase {
     }
     _inFlightPendingMessages[dedupeKey] = message;
     _scheduleInFlightPendingVisibility(dedupeKey);
-    if (isPersistableOfflineMessage(message)) {
+    if (_isPersistableOfflineMessage(message)) {
       unawaited(_persistOfflinePendingMessages());
     }
     return true;
@@ -2527,19 +1714,16 @@ class BridgeService implements BridgeServiceBase {
     final removed = _inFlightPendingMessages.remove(dedupeKey);
     _visibleInFlightPendingKeys.remove(dedupeKey);
     _inFlightPendingVisibilityTimers.remove(dedupeKey)?.cancel();
-    if (removed != null && isPersistableOfflineMessage(removed)) {
+    if (removed != null && _isPersistableOfflineMessage(removed)) {
       unawaited(_persistOfflinePendingMessages());
     }
   }
 
   void _trackInFlightInputMessage(ClientMessage message) {
     if (message.type != 'input') return;
-    final dedupeKey = offlineMessageDedupeKey(message);
+    final dedupeKey = _offlineMessageDedupeKey(message);
     if (dedupeKey == null) return;
     _inFlightInputMessages[dedupeKey] = message;
-    if (isPersistableOfflineMessage(message)) {
-      unawaited(_persistOfflinePendingMessages());
-    }
   }
 
   void _trackNonReplayableToolAction(ClientMessage message) {
@@ -2646,10 +1830,7 @@ class BridgeService implements BridgeServiceBase {
   }
 
   void _clearInFlightInputMessage(String dedupeKey) {
-    final removed = _inFlightInputMessages.remove(dedupeKey);
-    if (removed != null && isPersistableOfflineMessage(removed)) {
-      unawaited(_persistOfflinePendingMessages());
-    }
+    _inFlightInputMessages.remove(dedupeKey);
   }
 
   void _clearDeliveredDeliveryPendingInput(
@@ -2670,14 +1851,7 @@ class BridgeService implements BridgeServiceBase {
           sessionId,
           itemId: 'pending:$clientMessageId',
         );
-      case AssistantServerMessage(:final message):
-        final isSwarmPostOnly =
-            message.content.isNotEmpty &&
-            message.content.every(
-              (content) =>
-                  content is ToolUseContent && content.name == 'SwarmPost',
-            );
-        if (isSwarmPostOnly) return;
+      case AssistantServerMessage():
         clearDeliveryPendingInput(sessionId);
       default:
         return;
@@ -2693,10 +1867,6 @@ class BridgeService implements BridgeServiceBase {
           InputRejectedMessage(:final clientMessageId):
         if (clientMessageId == null) return;
         _clearInFlightInputMessage('input:${sessionId ?? ''}:$clientMessageId');
-      case UserInputMessage(:final clientMessageId)
-          when clientMessageId != null:
-        if (sessionId == null) return;
-        _clearInFlightInputMessage('input:$sessionId:$clientMessageId');
       case AssistantServerMessage():
         if (sessionId == null) return;
         final prefix = 'input:$sessionId:';
@@ -2707,6 +1877,19 @@ class BridgeService implements BridgeServiceBase {
         }
       default:
         return;
+    }
+  }
+
+  void _requeueInFlightInputMessages() {
+    if (_inFlightInputMessages.isEmpty) return;
+    final messages = List<ClientMessage>.from(_inFlightInputMessages.values);
+    _inFlightInputMessages.clear();
+    var didAdd = false;
+    for (final message in messages) {
+      didAdd = _addQueuedMessageIfAbsent(message) || didAdd;
+    }
+    if (didAdd) {
+      unawaited(_persistOfflinePendingMessages());
     }
   }
 
@@ -2728,104 +1911,30 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  void _requeueInFlightInputMessages() {
-    if (_inFlightInputMessages.isEmpty) return;
-    var didRequeue = false;
-    for (final entry in List.of(_inFlightInputMessages.entries)) {
-      _inFlightInputMessages.remove(entry.key);
-      didRequeue = _addQueuedMessageIfAbsent(entry.value) || didRequeue;
-    }
-    if (didRequeue) {
-      _publishOfflinePendingActions();
-      unawaited(_persistOfflinePendingMessages());
-    }
-  }
-
   void _flushMessageQueue() {
     unawaited(_flushMessageQueueAsync());
   }
 
   Future<void> _flushMessageQueueAsync() async {
     await _ensureOfflineQueueRestored();
-    if (_disposed ||
-        _messageQueue.isEmpty ||
-        !isConnected ||
-        !(_protocolCompatibility?.isCompatible ?? false)) {
-      return;
-    }
-    final bridgeInstanceId = _inputBridgeIdentity;
-    if (bridgeInstanceId != null) {
-      _bindUnscopedQueuedInputs(bridgeInstanceId);
-    }
-    final readyToSend = _messageQueue.where((message) {
-      if (message.type != 'input') return true;
-      return bridgeInstanceId != null &&
-          message.originBridgeInstanceId == bridgeInstanceId;
-    }).toList();
-    if (readyToSend.isEmpty) return;
+    if (_messageQueue.isEmpty || !isConnected) return;
     final generation = _offlineQueueGeneration;
-    _messageQueue.removeWhere(
-      (message) =>
-          readyToSend.any((candidate) => identical(candidate, message)),
-    );
-    _flushingMessageQueue.addAll(readyToSend);
+    final queued = List<ClientMessage>.from(_messageQueue);
+    _messageQueue.clear();
+    _flushingMessageQueue.addAll(queued);
     try {
       await _persistOfflinePendingMessages();
       if (generation != _offlineQueueGeneration) return;
       _publishOfflinePendingActions();
-      for (final msg in readyToSend) {
+      for (final msg in queued) {
         if (generation != _offlineQueueGeneration) return;
-        if (msg.type == 'input') {
-          final inputKey = offlineMessageDedupeKey(msg);
-          if (inputKey != null) {
-            _trackInFlightInputMessage(msg);
-            try {
-              await _persistOfflinePendingMessages(requireSuccess: true);
-            } catch (error, stackTrace) {
-              logger.warning(
-                'Could not persist chat input send attempt',
-                error,
-                stackTrace,
-              );
-              _inFlightInputMessages.remove(inputKey);
-              _addQueuedMessageIfAbsent(msg);
-              _flushingMessageQueue.removeWhere(
-                (candidate) => identical(candidate, msg),
-              );
-              unawaited(_persistOfflinePendingMessages());
-              continue;
-            }
-
-            if (!identical(_inFlightInputMessages[inputKey], msg)) {
-              _flushingMessageQueue.removeWhere(
-                (candidate) => identical(candidate, msg),
-              );
-              await _persistOfflinePendingMessages();
-              continue;
-            }
-
-            if (generation != _offlineQueueGeneration ||
-                !isConnected ||
-                _channel == null ||
-                !(_protocolCompatibility?.isCompatible ?? false)) {
-              _inFlightInputMessages.remove(inputKey);
-              _addQueuedMessageIfAbsent(msg);
-              _flushingMessageQueue.removeWhere(
-                (candidate) => identical(candidate, msg),
-              );
-              unawaited(_persistOfflinePendingMessages());
-              if (generation != _offlineQueueGeneration) return;
-              continue;
-            }
-          }
-        }
-        if (!_isSupersededRecentSessionsRequest(msg)) send(msg);
+        send(msg);
         _flushingMessageQueue.removeWhere(
           (candidate) => identical(candidate, msg),
         );
       }
     } finally {
-      final unsent = readyToSend.where((message) {
+      final unsent = queued.where((message) {
         return _flushingMessageQueue.any(
           (candidate) => identical(candidate, message),
         );
@@ -2848,23 +1957,63 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  /// A queued list request that a newer one has replaced since it was queued.
-  ///
-  /// The Bridge answers only the last list request it gets. Sent after the
-  /// newer one, this older request would be the one answered, and its answer
-  /// is dropped here as stale: the list would stay empty until it times out.
-  bool _isSupersededRecentSessionsRequest(ClientMessage message) {
-    if (message.type != 'list_recent_sessions') return false;
-    final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
-    final requestId = json['requestId'];
-    if (requestId is! String) return false;
-    return !_pendingRecentSessionsRequests.values.any(
-      (pending) => pending.requestId == requestId,
-    );
-  }
-
   Future<void> _ensureOfflineQueueRestored() {
     return _offlineQueueRestore ??= _restoreOfflinePendingMessages();
+  }
+
+  bool _isPersistableOfflineMessage(ClientMessage message) {
+    return switch (message.type) {
+      'input' ||
+      'start' ||
+      'resume_session' ||
+      'rename_session' ||
+      'update_queued_input' ||
+      'cancel_queued_input' => true,
+      _ => false,
+    };
+  }
+
+  String? _offlineMessageDedupeKey(ClientMessage message) {
+    final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
+    return switch (message.type) {
+      'input' when json['clientMessageId'] is String =>
+        'input:${json['sessionId'] ?? ''}:${json['clientMessageId']}',
+      'resume_session' =>
+        'resume:${json['provider'] ?? 'claude'}:${json['sessionId']}',
+      'start' => 'start:${_canonicalJson(json)}',
+      _ => null,
+    };
+  }
+
+  String _offlinePendingActionId(ClientMessage message) {
+    final key =
+        _offlineMessageDedupeKey(message) ??
+        _canonicalJson(jsonDecode(message.toJson()) as Map<String, dynamic>);
+    return base64Url.encode(utf8.encode(key)).replaceAll('=', '');
+  }
+
+  String _canonicalJson(Object? value) {
+    if (value is Map) {
+      final normalized = <String, Object?>{};
+      for (final key in value.keys.map((k) => k.toString()).toList()..sort()) {
+        normalized[key] = _canonicalValue(value[key]);
+      }
+      return jsonEncode(normalized);
+    }
+    return jsonEncode(_canonicalValue(value));
+  }
+
+  Object? _canonicalValue(Object? value) {
+    if (value is Map) {
+      return {
+        for (final key in value.keys.map((k) => k.toString()).toList()..sort())
+          key: _canonicalValue(value[key]),
+      };
+    }
+    if (value is List) {
+      return value.map(_canonicalValue).toList();
+    }
+    return value;
   }
 
   OfflinePendingAction? _offlinePendingActionFor(
@@ -2888,7 +2037,7 @@ class BridgeService implements BridgeServiceBase {
         : OfflinePendingActionState.processing;
     return switch (message.type) {
       'start' => OfflinePendingAction(
-        id: offlinePendingActionId(message),
+        id: _offlinePendingActionId(message),
         kind: OfflinePendingActionKind.start,
         projectPath: projectPath,
         projectId: projectId,
@@ -2899,7 +2048,7 @@ class BridgeService implements BridgeServiceBase {
         canCancel: canCancel,
       ),
       'resume_session' => OfflinePendingAction(
-        id: offlinePendingActionId(message),
+        id: _offlinePendingActionId(message),
         kind: OfflinePendingActionKind.resume,
         projectPath: projectPath,
         projectId: projectId,
@@ -2933,6 +2082,30 @@ class BridgeService implements BridgeServiceBase {
     _offlinePendingActionsController.add(_offlinePendingActions);
   }
 
+  bool _samePendingProjectPath(String a, String b) {
+    String normalize(String value) {
+      final trimmed = value.trim();
+      if (trimmed == '/') return trimmed;
+      return trimmed.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    return normalize(a) == normalize(b);
+  }
+
+  bool _compatiblePendingProjectPath(String a, String b) {
+    if (_samePendingProjectPath(a, b)) return true;
+
+    String basename(String value) {
+      final normalized = value.trim().replaceAll(RegExp(r'/+$'), '');
+      final parts = normalized.split('/').where((part) => part.isNotEmpty);
+      return parts.isEmpty ? normalized : parts.last;
+    }
+
+    final left = basename(a);
+    final right = basename(b);
+    return left.isNotEmpty && left == right;
+  }
+
   Future<void> cancelOfflinePendingAction(String actionId) async {
     await _ensureOfflineQueueRestored();
     _messageQueue.removeWhere((message) {
@@ -2961,7 +2134,7 @@ class BridgeService implements BridgeServiceBase {
       if (action == null || action.provider != provider) return false;
       if (action.kind == OfflinePendingActionKind.start) return false;
       if (projectPath != null &&
-          !samePendingProjectPath(action.projectPath, projectPath)) {
+          !_samePendingProjectPath(action.projectPath, projectPath)) {
         return false;
       }
       return action.sessionId == claudeSessionId ||
@@ -3009,35 +2182,6 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  /// A start the Bridge rejected (for example path_not_allowed) never gets a
-  /// session_created, so drop its pending action by request id.
-  void _clearPendingStartRejectedBy(ErrorMessage message) {
-    final requestId = message.requestId;
-    if (requestId == null || requestId.isEmpty) return;
-    bool matches(ClientMessage pending) {
-      final action = _offlinePendingActionFor(pending);
-      if (action == null || action.kind != OfflinePendingActionKind.start) {
-        return false;
-      }
-      final json = jsonDecode(pending.toJson()) as Map<String, dynamic>;
-      return json['requestId'] == requestId;
-    }
-
-    var removed = false;
-    for (final entry in List.of(_inFlightPendingMessages.entries)) {
-      if (!matches(entry.value)) continue;
-      _clearInFlightPendingMessage(entry.key);
-      removed = true;
-    }
-    final before = _messageQueue.length;
-    _messageQueue.removeWhere(matches);
-    if (before != _messageQueue.length) {
-      removed = true;
-      unawaited(_persistOfflinePendingMessages());
-    }
-    if (removed) _publishOfflinePendingActions();
-  }
-
   void _markPendingSessionActionProcessing(SystemMessage message) {
     final sourceSessionId = message.sourceSessionId;
     if (sourceSessionId == null || sourceSessionId.isEmpty) return;
@@ -3053,7 +2197,7 @@ class BridgeService implements BridgeServiceBase {
         continue;
       }
       if (projectPath != null &&
-          !compatiblePendingProjectPath(action.projectPath, projectPath)) {
+          !_compatiblePendingProjectPath(action.projectPath, projectPath)) {
         continue;
       }
 
@@ -3119,7 +2263,7 @@ class BridgeService implements BridgeServiceBase {
     if (projectPath == null || projectPath.isEmpty) {
       return true;
     }
-    if (compatiblePendingProjectPath(action.projectPath, projectPath)) {
+    if (_compatiblePendingProjectPath(action.projectPath, projectPath)) {
       return true;
     }
     return false;
@@ -3149,7 +2293,7 @@ class BridgeService implements BridgeServiceBase {
         if (projectId is String && projectId.isNotEmpty) {
           return session.workspace?.projectId == projectId;
         }
-        return compatiblePendingProjectPath(
+        return _compatiblePendingProjectPath(
           action.projectPath,
           session.projectPath,
         );
@@ -3183,30 +2327,22 @@ class BridgeService implements BridgeServiceBase {
           .map((message) => message.toJson())
           .toSet();
       final existingDedupeKeys = _messageQueue
-          .map(offlineMessageDedupeKey)
+          .map(_offlineMessageDedupeKey)
           .whereType<String>()
           .toSet();
       existingDedupeKeys.addAll(_inFlightPendingMessages.keys);
-      existingDedupeKeys.addAll(_inFlightInputMessages.keys);
       for (final raw in encoded) {
         try {
-          final decoded = jsonDecode(raw);
-          if (decoded is! Map<String, dynamic>) continue;
-          final originBridgeInstanceId =
-              decoded.remove(_offlineOriginBridgeField) as String?;
-          final messageJson = decoded;
+          final json = jsonDecode(raw);
+          if (json is! Map<String, dynamic>) continue;
           final isObsoleteWorkspaceStart =
-              (messageJson['type'] == 'start' ||
-                  messageJson['type'] == 'resume_session') &&
-              messageJson['workspaceKind'] == 'projectless';
+              (json['type'] == 'start' || json['type'] == 'resume_session') &&
+              json['workspaceKind'] == 'projectless';
           if (isObsoleteWorkspaceStart) continue;
           retainedEncoded.add(raw);
-          final message = ClientMessage.raw(
-            messageJson,
-            originBridgeInstanceId: originBridgeInstanceId,
-          );
-          if (!isPersistableOfflineMessage(message)) continue;
-          final dedupeKey = offlineMessageDedupeKey(message);
+          final message = ClientMessage.raw(json);
+          if (!_isPersistableOfflineMessage(message)) continue;
+          final dedupeKey = _offlineMessageDedupeKey(message);
           final isDuplicate = dedupeKey != null
               ? !existingDedupeKeys.add(dedupeKey)
               : !existingJson.add(message.toJson());
@@ -3234,7 +2370,7 @@ class BridgeService implements BridgeServiceBase {
       }
       _publishOfflinePendingActions();
     } catch (error, stackTrace) {
-      if (isSharedPreferencesUnavailable(error)) {
+      if (_isSharedPreferencesUnavailable(error)) {
         return;
       }
       logger.warning(
@@ -3245,70 +2381,45 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  Future<void> _persistOfflinePendingMessages({bool requireSuccess = false}) {
-    final persistence = _offlinePendingPersistence.then<void>(
-      (_) => _writeOfflinePendingMessages(rethrowErrors: requireSuccess),
-      onError: (_, _) =>
-          _writeOfflinePendingMessages(rethrowErrors: requireSuccess),
+  bool _isSharedPreferencesUnavailable(Object error) {
+    if (error is MissingPluginException) return true;
+    final message = error.toString();
+    return message.contains('Binding has not yet been initialized');
+  }
+
+  Future<void> _persistOfflinePendingMessages() {
+    final persistence = _offlinePendingPersistence.then(
+      (_) => _writeOfflinePendingMessages(),
     );
-    _offlinePendingPersistence = persistence.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        logger.warning(
-          'Failed to persist offline pending messages',
-          error,
-          stackTrace,
-        );
-      },
-    );
+    _offlinePendingPersistence = persistence;
     return persistence;
   }
 
-  Future<void> _writeOfflinePendingMessages({
-    bool rethrowErrors = false,
-  }) async {
+  Future<void> _writeOfflinePendingMessages() async {
     try {
       await _ensureOfflineQueueRestored();
       final pendingByKey = <String, String>{};
       for (final message in [
         ..._messageQueue,
-        ..._flushingMessageQueue.where((message) => message.type == 'input'),
-        ..._inFlightInputMessages.values,
         ..._inFlightPendingMessages.values,
-      ].where(isPersistableOfflineMessage)) {
-        final encoded = _encodeOfflinePendingMessage(message);
-        pendingByKey[offlineMessageDedupeKey(message) ?? encoded] = encoded;
+      ].where(_isPersistableOfflineMessage)) {
+        final encoded = message.toJson();
+        pendingByKey[_offlineMessageDedupeKey(message) ?? encoded] = encoded;
       }
       final pending = pendingByKey.values.toList();
       final prefs = await SharedPreferences.getInstance();
       if (pending.isEmpty) {
         await prefs.remove(_prefKeyOfflinePendingMessages);
       } else {
-        final didPersist = await prefs.setStringList(
-          _prefKeyOfflinePendingMessages,
-          pending,
-        );
-        if (!didPersist && rethrowErrors) {
-          throw StateError('SharedPreferences did not save queued input');
-        }
+        await prefs.setStringList(_prefKeyOfflinePendingMessages, pending);
       }
     } catch (error, stackTrace) {
-      if (rethrowErrors) Error.throwWithStackTrace(error, stackTrace);
       logger.warning(
         'Failed to persist offline pending messages',
         error,
         stackTrace,
       );
     }
-  }
-
-  String _encodeOfflinePendingMessage(ClientMessage message) {
-    if (message.type != 'input' || message.originBridgeInstanceId == null) {
-      return message.toJson();
-    }
-    final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
-    json[_offlineOriginBridgeField] = message.originBridgeInstanceId;
-    return jsonEncode(json);
   }
 
   @override
@@ -3352,42 +2463,37 @@ class BridgeService implements BridgeServiceBase {
       ),
     );
     try {
-      // A socket that died while the app was suspended is often only noticed
-      // once it is written to. Stop waiting on it as soon as it is gone.
-      final firstOutcome = await Future.any<Object>([
-        completer.future,
-        _sessionLinkSocketLost(initialEpoch, firstAttemptTimeout),
-      ]);
-      if (firstOutcome is SessionLinkResolveResult) return firstOutcome;
+      try {
+        return await completer.future.timeout(firstAttemptTimeout);
+      } on TimeoutException {
+        // Probe the same WebSocket with an established lightweight request.
+        // If it responds, keep waiting for the original resolution instead of
+        // replacing a healthy socket whose lookup is merely slow.
+      }
 
       final currentUrl = _lastUrl;
       if (_intentionalDisconnect ||
+          _connectionEpoch != initialEpoch ||
           initialUrl == null ||
           currentUrl == null ||
-          !sameBridgeTarget(initialUrl, currentUrl)) {
+          !_sameBridgeTarget(initialUrl, currentUrl)) {
         return const SessionLinkResolveResult.unavailable();
       }
 
-      if (firstOutcome == false) {
-        // Still the same open socket. Probe it with an established
-        // lightweight request: if it responds, keep waiting for the original
-        // resolution instead of replacing a healthy socket whose lookup is
-        // merely slow.
-        final probeOutcome = await Future.any<Object>([
-          completer.future,
-          _probeSessionLinkSocket(deadline),
-        ]);
-        if (probeOutcome is SessionLinkResolveResult) return probeOutcome;
-        if (probeOutcome == true) {
-          remaining = deadline.difference(DateTime.now());
-          if (remaining <= Duration.zero) {
-            return const SessionLinkResolveResult.unavailable();
-          }
-          try {
-            return await completer.future.timeout(remaining);
-          } on TimeoutException {
-            return const SessionLinkResolveResult.unavailable();
-          }
+      final probeOutcome = await Future.any<Object>([
+        completer.future,
+        _probeSessionLinkSocket(deadline),
+      ]);
+      if (probeOutcome is SessionLinkResolveResult) return probeOutcome;
+      if (probeOutcome == true) {
+        remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          return const SessionLinkResolveResult.unavailable();
+        }
+        try {
+          return await completer.future.timeout(remaining);
+        } on TimeoutException {
+          return const SessionLinkResolveResult.unavailable();
         }
       }
     } finally {
@@ -3399,36 +2505,36 @@ class BridgeService implements BridgeServiceBase {
       });
     }
 
+    // A connected WebSocket can remain marked open after the app was
+    // suspended even though it no longer delivers messages. A timed-out
+    // resolution request is safe to retry after replacing that stale socket.
     final reconnectUrl = _lastUrl;
     if (_intentionalDisconnect ||
         reconnectUrl == null ||
-        !sameBridgeTarget(initialUrl, reconnectUrl)) {
+        !_sameBridgeTarget(initialUrl, reconnectUrl)) {
       return const SessionLinkResolveResult.unavailable();
     }
-    if (_connectionEpoch == initialEpoch && isConnected) {
-      // A connected WebSocket can remain marked open after the app was
-      // suspended even though it no longer delivers messages. A timed-out
-      // resolution request is safe to retry after replacing that stale socket.
-      if (_inFlightNonReplayableToolActions.isNotEmpty) {
-        return const SessionLinkResolveResult.unavailable();
-      }
-      _requeueInFlightInputMessages();
-      _requeueInFlightPendingMessages();
-      // Other resolutions waiting on this socket notice the replacement and
-      // repeat their own request on the new one.
-      connect(reconnectUrl);
-    } else if (!_prepareSessionLinkConnection()) {
-      // The socket closed, or is already being replaced: the request went
-      // with it, so it is repeated on the next connection to this Bridge.
+    if (_connectionEpoch != initialEpoch) {
       return const SessionLinkResolveResult.unavailable();
     }
+    if (_inFlightNonReplayableToolActions.isNotEmpty) {
+      return const SessionLinkResolveResult.unavailable();
+    }
+    _requeueInFlightInputMessages();
+    _requeueInFlightPendingMessages();
+    _completePendingSessionLinkResolutions(
+      const SessionLinkResolveResult.unavailable(),
+    );
+    connect(reconnectUrl);
+    final reconnectEpoch = _connectionEpoch;
     if (!await _waitForConnection(deadline)) {
       return const SessionLinkResolveResult.unavailable();
     }
     final connectedUrl = _lastUrl;
     if (_intentionalDisconnect ||
+        _connectionEpoch != reconnectEpoch ||
         connectedUrl == null ||
-        !sameBridgeTarget(reconnectUrl, connectedUrl)) {
+        !_sameBridgeTarget(reconnectUrl, connectedUrl)) {
       return const SessionLinkResolveResult.unavailable();
     }
 
@@ -3447,7 +2553,6 @@ class BridgeService implements BridgeServiceBase {
   bool _prepareSessionLinkConnection() {
     if (_intentionalDisconnect) return false;
     if (_connectionState == BridgeConnectionState.reconnecting &&
-        _channel == null &&
         _lastUrl != null) {
       // A notification tap is an active foreground request, so do not make
       // the user wait for an exponential background reconnect delay.
@@ -3456,21 +2561,6 @@ class BridgeService implements BridgeServiceBase {
     }
     ensureConnected();
     return true;
-  }
-
-  /// Completes with true once the socket of [epoch] is closed or replaced, or
-  /// with false when it is still open after [timeout].
-  Future<bool> _sessionLinkSocketLost(int epoch, Duration timeout) async {
-    bool lost() => !isConnected || _connectionEpoch != epoch;
-    if (lost()) return true;
-    try {
-      await connectionStatus.firstWhere((_) => lost()).timeout(timeout);
-      return true;
-    } on TimeoutException {
-      return false;
-    } on StateError {
-      return lost();
-    }
   }
 
   Future<bool> _probeSessionLinkSocket(DateTime deadline) async {
@@ -3557,10 +2647,15 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
+  String _recentSessionsScopeKey({
+    required String requestScope,
+    String? projectPath,
+  }) => requestScope == 'project' ? 'project:${projectPath ?? ''}' : 'list';
+
   bool _acceptRecentSessionsResponse(RecentSessionsMessage message) {
     return _acceptRecentSessionsResult(
       requestScope: message.requestScope ?? 'list',
-      projectPath: recentSessionsFilterKey(
+      projectPath: _recentSessionsFilterKey(
         projectPath: message.projectPath,
         projectId: message.projectId,
         workspaceKind: message.workspaceKind,
@@ -3573,7 +2668,7 @@ class BridgeService implements BridgeServiceBase {
   bool _acceptRecentSessionsFailure(ErrorMessage message) {
     return _acceptRecentSessionsResult(
       requestScope: message.requestScope ?? 'list',
-      projectPath: recentSessionsFilterKey(
+      projectPath: _recentSessionsFilterKey(
         projectPath: message.path,
         projectId: message.projectId,
         workspaceKind: message.workspaceKind,
@@ -3589,7 +2684,7 @@ class BridgeService implements BridgeServiceBase {
     required int? offset,
     required String? requestId,
   }) {
-    final scopeKey = recentSessionsScopeKey(
+    final scopeKey = _recentSessionsScopeKey(
       requestScope: requestScope,
       projectPath: projectPath,
     );
@@ -3623,64 +2718,20 @@ class BridgeService implements BridgeServiceBase {
     required String? provider,
     required bool? namedOnly,
     required String? searchQuery,
-    RecentSessionsExtraFilters? extraFilters,
   }) {
-    // Old Bridges ignore unknown fields and would return unfiltered results,
-    // so the extra filters are only sent when the capability is advertised.
-    final extra = supportsRecentSessionFilters
-        ? (extraFilters ?? _currentExtraFilters)
-        : RecentSessionsExtraFilters.none;
-    final workspaceFilter = decodeWorkspaceFilter(projectPath);
-    final scopeKey = recentSessionsScopeKey(
+    final workspaceFilter = _decodeWorkspaceFilter(projectPath);
+    final scopeKey = _recentSessionsScopeKey(
       requestScope: requestScope,
       projectPath: projectPath,
     );
-    // Pinned sessions are resolved by the Bridge for first list pages only,
-    // unless they define the result set (pinned only).
-    final pinnedSessions =
-        extra.pinnedOnly || (requestScope != 'project' && (offset ?? 0) == 0)
-        ? _pinnedRecentSessionRefs
-        : const <RecentSessionRef>[];
-    final projectFilters = requestScope != 'project' && projectPath == null
-        ? extra.projectKeys.take(recentProjectFilterLimit).toList()
-        : const <String>[];
-    final pinnedProjects = extra.pinnedOnly
-        ? extra.pinnedProjectKeys.take(recentProjectFilterLimit).toList()
-        : const <String>[];
-    final dateRange = extra.resolveDateRange?.call();
-    final modifiedAfter = dateRange?.after ?? extra.modifiedAfter;
-    final modifiedBefore = dateRange == null
-        ? extra.modifiedBefore
-        : dateRange.before;
-    if (!supportsRecentSessionFilters &&
-        (extraFilters ?? _currentExtraFilters).isActive) {
-      // Sent before the Bridge announced its capabilities (e.g. while
-      // reconnecting): the filters were dropped, so ask again once known.
-      _recentFiltersPendingCapabilities = true;
-    }
-    // Antigravity conversations join the unfiltered listing only when asked
-    // for; the Bridge advertises them when the CLI is installed.
-    final includeAntigravity = provider == null && supportsAntigravity;
-    if (requestScope == 'list' && (offset ?? 0) == 0) {
-      _antigravityAtLastListRequest = supportsAntigravity;
-    }
     final queryKey = jsonEncode([
       limit,
       offset,
       projectPath,
       requestScope,
       provider,
-      includeAntigravity,
       namedOnly,
       searchQuery,
-      [for (final pin in pinnedSessions) '${pin.provider}:${pin.sessionId}'],
-      projectFilters,
-      modifiedAfter,
-      modifiedBefore,
-      extra.dateField,
-      extra.pinnedOnly,
-      pinnedProjects,
-      extra.searchContent,
     ]);
     final existing = _pendingRecentSessionsRequests[scopeKey];
     if (existing?.queryKey == queryKey) return;
@@ -3706,29 +2757,36 @@ class BridgeService implements BridgeServiceBase {
         requestScope: requestScope,
         requestId: requestId,
         provider: provider,
-        includeAntigravity: includeAntigravity,
         namedOnly: namedOnly,
         searchQuery: searchQuery,
-        pinnedSessions: pinnedSessions,
-        projectFilters: projectFilters.length > 1
-            ? [
-                for (final key in projectFilters)
-                  RecentProjectFilter.fromKey(key),
-              ]
-            : null,
-        modifiedAfter: modifiedAfter,
-        modifiedBefore: modifiedBefore,
-        dateField: extra.dateField,
-        pinnedOnly: extra.pinnedOnly ? true : null,
-        pinnedProjects: pinnedProjects.isEmpty
-            ? null
-            : [
-                for (final key in pinnedProjects)
-                  RecentProjectFilter.fromKey(key),
-              ],
-        searchContent: extra.searchContent ? true : null,
       ),
     );
+  }
+
+  ({String? projectPath, String? projectId, String? workspaceKind})
+  _decodeWorkspaceFilter(String? filterKey) {
+    if (filterKey == null) {
+      return (projectPath: null, projectId: null, workspaceKind: null);
+    }
+    const projectPrefix = 'project:';
+    if (filterKey.startsWith(projectPrefix) &&
+        filterKey.length > projectPrefix.length) {
+      return (
+        projectPath: null,
+        projectId: filterKey.substring(projectPrefix.length),
+        workspaceKind: 'project',
+      );
+    }
+    return (projectPath: filterKey, projectId: null, workspaceKind: null);
+  }
+
+  String? _recentSessionsFilterKey({
+    String? projectPath,
+    String? projectId,
+    String? workspaceKind,
+  }) {
+    if (projectId != null && projectId.isNotEmpty) return 'project:$projectId';
+    return projectPath;
   }
 
   void _armRecentSessionsRequestTimeout(
@@ -3862,14 +2920,7 @@ class BridgeService implements BridgeServiceBase {
     final queuedGalleryRequestIds = _queuedRequestIds('list_gallery');
     for (final pending in _pendingGalleryRequestsById.values.toList()) {
       if (queuedGalleryRequestIds.contains(pending.requestId)) continue;
-      pending.timeoutTimer?.cancel();
-      _pendingGalleryRequestsById.remove(pending.requestId);
-      if (identical(
-        _pendingGalleryRequestsByScope[pending.scopeKey],
-        pending,
-      )) {
-        _pendingGalleryRequestsByScope.remove(pending.scopeKey);
-      }
+      _finishGalleryRequest(pending, GalleryLoadResult.offline);
     }
 
     final queuedFileListRequestIds = _queuedRequestIds('list_files');
@@ -3930,18 +2981,6 @@ class BridgeService implements BridgeServiceBase {
     );
   }
 
-  /// Offset of the next list page. Antigravity rows are merged into the
-  /// first unfiltered page only and are not part of the Claude/Codex paging,
-  /// so they must not shift it.
-  int get recentSessionsPagingOffset => _currentProvider == null
-      ? _recentSessions.where((s) => !isMergedAntigravityRecent(s)).length
-      : _recentSessions.length;
-
-  /// Whether [session] is an Antigravity row merged into an unfiltered list.
-  bool isMergedAntigravityRecent(RecentSession session) =>
-      _currentProvider == null &&
-      session.provider == Provider.antigravity.value;
-
   /// Load the next page of recent sessions (append mode).
   void loadMoreRecentSessions({
     int pageSize = 20,
@@ -3953,7 +2992,7 @@ class BridgeService implements BridgeServiceBase {
     if (requestScope != 'project') _appendMode = true;
     _sendRecentSessionsRequest(
       limit: pageSize,
-      offset: offset ?? recentSessionsPagingOffset,
+      offset: offset ?? _recentSessions.length,
       projectPath: requestedProjectPath,
       requestScope: requestScope,
       provider: _currentProvider,
@@ -3962,22 +3001,11 @@ class BridgeService implements BridgeServiceBase {
     );
   }
 
-  void _clearProjectScopedRecentSessionsRequests() {
-    for (final entry in _pendingRecentSessionsRequests.entries.toList()) {
-      if (entry.value.requestScope != 'project') continue;
-      entry.value.timeoutTimer?.cancel();
-      _pendingRecentSessionsRequests.remove(entry.key);
-      _latestRecentSessionsRequestIds[entry.key] =
-          'superseded-${++_nextRecentSessionsRequestId}';
-    }
-  }
-
   /// Switch project filter: fetches from offset 0 for the new project.
   /// Old sessions remain visible until the server response arrives.
   void switchProjectFilter(String? projectPath, {int pageSize = 20}) {
     _currentProjectFilter = projectPath;
     _appendMode = false;
-    _clearProjectScopedRecentSessionsRequests();
     _sendRecentSessionsRequest(
       limit: pageSize,
       offset: 0,
@@ -3990,25 +3018,18 @@ class BridgeService implements BridgeServiceBase {
   }
 
   /// Switch all filters at once and re-fetch from offset 0.
-  ///
-  /// [extraFilters] carries the filters gated by
-  /// [supportsRecentSessionFilters]; they persist for later pages and
-  /// project-scoped requests until the next switch.
   void switchFilter({
     String? projectPath,
     String? provider,
     bool? namedOnly,
     String? searchQuery,
     int pageSize = 20,
-    RecentSessionsExtraFilters extraFilters = RecentSessionsExtraFilters.none,
   }) {
     _currentProjectFilter = projectPath;
     _currentProvider = provider;
     _currentNamedOnly = namedOnly;
     _currentSearchQuery = searchQuery;
-    _currentExtraFilters = extraFilters;
     _appendMode = false;
-    _clearProjectScopedRecentSessionsRequests();
     _sendRecentSessionsRequest(
       limit: pageSize,
       offset: 0,
@@ -4070,8 +3091,6 @@ class BridgeService implements BridgeServiceBase {
     String? codexPermissionsMode,
     bool? planMode,
     String? effort,
-    bool? claudeFastMode,
-    bool? claudeUltracode,
     int? maxTurns,
     double? maxBudgetUsd,
     String? fallbackModel,
@@ -4102,8 +3121,6 @@ class BridgeService implements BridgeServiceBase {
         codexPermissionsMode: codexPermissionsMode,
         planMode: planMode,
         effort: effort,
-        claudeFastMode: claudeFastMode,
-        claudeUltracode: claudeUltracode,
         maxTurns: maxTurns,
         maxBudgetUsd: maxBudgetUsd,
         fallbackModel: fallbackModel,
@@ -4156,10 +3173,7 @@ class BridgeService implements BridgeServiceBase {
       } else {
         json.remove('mentions');
       }
-      _messageQueue[i] = ClientMessage.raw(
-        json,
-        originBridgeInstanceId: _messageQueue[i].originBridgeInstanceId,
-      );
+      _messageQueue[i] = ClientMessage.raw(json);
       updated = true;
       break;
     }
@@ -4174,17 +3188,14 @@ class BridgeService implements BridgeServiceBase {
     required String clientMessageId,
   }) async {
     await _ensureOfflineQueueRestored();
-    final removedMessages = <ClientMessage>[];
+    final before = _messageQueue.length;
     _messageQueue.removeWhere((message) {
       final json = jsonDecode(message.toJson()) as Map<String, dynamic>;
-      final shouldRemove =
-          json['type'] == 'input' &&
+      return json['type'] == 'input' &&
           json['sessionId'] == sessionId &&
           json['clientMessageId'] == clientMessageId;
-      if (shouldRemove) removedMessages.add(message);
-      return shouldRemove;
     });
-    if (removedMessages.isEmpty) return false;
+    if (before == _messageQueue.length) return false;
     _publishOfflinePendingActions();
     await _persistOfflinePendingMessages();
     return true;
@@ -4204,11 +3215,6 @@ class BridgeService implements BridgeServiceBase {
 
   List<ServerMessage> cachedSessionMessages(String sessionId) {
     return _runtimeStore.messages(sessionId);
-  }
-
-  /// Whether the cached window lacks older messages (Bridge or app trim).
-  bool cachedSessionOlderHistoryAvailable(String sessionId) {
-    return _runtimeStore.snapshot(sessionId).olderHistoryAvailable;
   }
 
   String? cachedSessionProjectPath(String sessionId) {
@@ -4262,12 +3268,6 @@ class BridgeService implements BridgeServiceBase {
 
   void migrateExplorerHistory(String fromSessionId, String toSessionId) {
     _runtimeStore.migrateSession(fromSessionId, toSessionId);
-  }
-
-  /// For forks: keep the source session's cache and only carry over the
-  /// explorer state.
-  void copyExplorerHistory(String fromSessionId, String toSessionId) {
-    _runtimeStore.copyExplorerHistory(fromSessionId, toSessionId);
   }
 
   void clearExplorerHistory(String sessionId) {
@@ -4353,177 +3353,26 @@ class BridgeService implements BridgeServiceBase {
     );
   }
 
-  void requestUsage({bool refreshAntigravity = false}) {
-    send(ClientMessage.getUsage(refreshAntigravity: refreshAntigravity));
+  void requestUsage() {
+    send(ClientMessage.getUsage());
   }
 
   void requestPromptHistorySync({
     required String clientId,
     String? clientName,
     int? sinceRevision,
-    bool includeDeleted = true,
   }) {
     send(
       ClientMessage.syncPromptHistory(
         clientId: clientId,
         clientName: clientName,
         sinceRevision: sinceRevision,
-        includeDeleted: includeDeleted,
       ),
     );
   }
 
   void removeProjectHistory(String path) {
     send(ClientMessage.removeProjectHistory(path));
-  }
-
-  /// Requests the open pull requests or issues of [projectPath]'s GitHub
-  /// repository and returns the request id to match the result against.
-  ///
-  /// The answer arrives on [messages] as a [GitHubListResultMessage], or as an
-  /// `unsupported_message` [ErrorMessage] from a Bridge that predates it.
-  String requestGitHubList({
-    required String projectPath,
-    required GitHubItemKind kind,
-  }) {
-    final requestId = createProjectRequestId('github-list');
-    send(
-      ClientMessage.githubList(
-        projectPath: projectPath,
-        kind: kind,
-        requestId: requestId,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Requests one page of the project's commit history.
-  ///
-  /// The answer arrives on [messages] as a [GitLogResultMessage], or as an
-  /// `unsupported_message` [ErrorMessage] from a Bridge that predates it.
-  String requestGitLog({required String projectPath, int? limit, int? skip}) {
-    final requestId = createProjectRequestId('git-history-log');
-    send(
-      ClientMessage.gitLog(
-        projectPath: projectPath,
-        limit: limit,
-        skip: skip,
-        requestId: requestId,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Requests the diff of one commit; answered by a
-  /// [GitCommitDiffResultMessage] on [messages].
-  String requestGitCommitDiff({
-    required String projectPath,
-    required String commit,
-  }) {
-    // Not 'git-commit-diff': its ids would match the 'git-commit' family in
-    // _routeProjectRequestError and surface as a failed commit.
-    final requestId = createProjectRequestId('git-history-diff');
-    send(
-      ClientMessage.gitCommitDiff(
-        projectPath: projectPath,
-        commit: commit,
-        requestId: requestId,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Lists the global AI settings files; answered by an
-  /// [AiSettingsListMessage] on [messages].
-  String requestAiSettingsList() {
-    final requestId = createProjectRequestId('ai-settings');
-    send(ClientMessage.listAiSettings(requestId: requestId));
-    return requestId;
-  }
-
-  /// Loads a file for editing; answered by a [FileEditContentMessage] on
-  /// [messages], or by an `unsupported_message` [ErrorMessage] from a Bridge
-  /// that predates the editor.
-  ///
-  /// With [aiSettings], [projectPath] is an AI settings folder from
-  /// [AiSettingsRoot.path] instead of a project.
-  String requestFileForEdit({
-    required String projectPath,
-    required String filePath,
-    bool aiSettings = false,
-  }) {
-    final requestId = createProjectRequestId('edit-read');
-    send(
-      ClientMessage.readFileForEdit(
-        projectPath: projectPath,
-        filePath: filePath,
-        requestId: requestId,
-        aiSettings: aiSettings,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Saves a file from the editor; answered by a [WriteFileResultMessage].
-  String requestWriteFile({
-    required String projectPath,
-    required String filePath,
-    required String content,
-    required String baseSha256,
-    bool aiSettings = false,
-  }) {
-    final requestId = createProjectRequestId('edit-write');
-    send(
-      ClientMessage.writeFile(
-        projectPath: projectPath,
-        filePath: filePath,
-        content: content,
-        baseSha256: baseSha256,
-        requestId: requestId,
-        aiSettings: aiSettings,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Requests the body and latest comments of one pull request or issue.
-  String requestGitHubItem({
-    required String projectPath,
-    required GitHubItemKind kind,
-    required int number,
-  }) {
-    final requestId = createProjectRequestId('github-item');
-    send(
-      ClientMessage.githubItem(
-        projectPath: projectPath,
-        kind: kind,
-        number: number,
-        requestId: requestId,
-      ),
-    );
-    return requestId;
-  }
-
-  /// Requests recent GitHub Actions workflow runs of [projectPath].
-  String requestGitHubRuns({required String projectPath}) {
-    final requestId = createProjectRequestId('github-runs');
-    send(
-      ClientMessage.githubRuns(projectPath: projectPath, requestId: requestId),
-    );
-    return requestId;
-  }
-
-  /// Requests jobs and steps of one GitHub Actions workflow run.
-  String requestGitHubRun({required String projectPath, required int runId}) {
-    final requestId = createProjectRequestId('github-run');
-    send(
-      ClientMessage.githubRun(
-        projectPath: projectPath,
-        runId: runId,
-        requestId: requestId,
-      ),
-    );
-    return requestId;
   }
 
   void requestWorktreeList(String projectPath) {
@@ -4661,7 +3510,7 @@ class BridgeService implements BridgeServiceBase {
   WorktreeListMessage? _acceptWorktreeListResponse(
     WorktreeListMessage response,
   ) {
-    final resolved = resolvePendingProjectResponse(
+    final resolved = _resolvePendingProjectResponse(
       responseProjectPath: response.projectPath,
       responseRequestId: response.requestId,
       pendingProjectsByRequestId: _pendingWorktreeListProjectsByRequestId,
@@ -4727,11 +3576,19 @@ class BridgeService implements BridgeServiceBase {
     return accepted;
   }
 
+  static String _galleryScopeKey({
+    required String? projectPath,
+    required String? sessionId,
+  }) => jsonEncode([projectPath, sessionId]);
+
   _GalleryScopeState _galleryScopeState({
     required String? projectPath,
     required String? sessionId,
   }) {
-    final key = galleryScopeKey(projectPath: projectPath, sessionId: sessionId);
+    final key = _galleryScopeKey(
+      projectPath: projectPath,
+      sessionId: sessionId,
+    );
     return _galleryScopeStates.putIfAbsent(
       key,
       () => _GalleryScopeState(projectPath: projectPath, sessionId: sessionId),
@@ -4761,25 +3618,33 @@ class BridgeService implements BridgeServiceBase {
       return false;
     }
 
-    pending.timeoutTimer?.cancel();
-    _pendingGalleryRequestsById.remove(pending.requestId);
-    _pendingGalleryRequestsByScope.remove(pending.scopeKey);
+    // An older list response may arrive after an HTTP deletion has finished.
+    final removedIds = pending.removedIds;
+    final images = removedIds.isEmpty
+        ? message.images
+        : message.images.where((img) => !removedIds.contains(img.id)).toList();
+    _finishGalleryRequest(pending, GalleryLoadResult.loaded);
     if (pending.projectPath == null && pending.sessionId == null) {
-      _galleryImages = message.images;
+      _galleryImages = images;
       _galleryController.add(_galleryImages);
     } else {
       final state = _galleryScopeState(
         projectPath: pending.projectPath,
         sessionId: pending.sessionId,
       );
-      state.images = message.images;
+      state.images = images;
       state.controller.add(state.images);
     }
     return true;
   }
 
+  List<GalleryImage> _prependGalleryImage(
+    List<GalleryImage> images,
+    GalleryImage image,
+  ) => [image, ...images.where((existing) => existing.id != image.id)];
+
   void _applyGalleryNewImage(GalleryImage image) {
-    _galleryImages = prependGalleryImage(_galleryImages, image);
+    _galleryImages = _prependGalleryImage(_galleryImages, image);
     _galleryController.add(_galleryImages);
     for (final state in _galleryScopeStates.values) {
       final matchesProject =
@@ -4787,25 +3652,39 @@ class BridgeService implements BridgeServiceBase {
       final matchesSession =
           state.sessionId == null || state.sessionId == image.sessionId;
       if (!matchesProject || !matchesSession) continue;
-      state.images = prependGalleryImage(state.images, image);
+      state.images = _prependGalleryImage(state.images, image);
       state.controller.add(state.images);
     }
   }
 
-  void _clearPendingGalleryRequests() {
-    for (final pending in _pendingGalleryRequestsById.values) {
-      pending.timeoutTimer?.cancel();
+  void _finishGalleryRequest(
+    _PendingGalleryRequest pending,
+    GalleryLoadResult result,
+  ) {
+    pending.timeoutTimer?.cancel();
+    _pendingGalleryRequestsById.remove(pending.requestId);
+    if (identical(_pendingGalleryRequestsByScope[pending.scopeKey], pending)) {
+      _pendingGalleryRequestsByScope.remove(pending.scopeKey);
     }
-    _pendingGalleryRequestsById.clear();
-    _pendingGalleryRequestsByScope.clear();
+    pending.completion.complete(result);
   }
 
-  void requestGallery({String? projectPath, String? sessionId}) {
-    final scopeKey = galleryScopeKey(
+  void _clearPendingGalleryRequests() {
+    for (final pending in _pendingGalleryRequestsById.values.toList()) {
+      _finishGalleryRequest(pending, GalleryLoadResult.offline);
+    }
+  }
+
+  Future<GalleryLoadResult> requestGallery({
+    String? projectPath,
+    String? sessionId,
+  }) {
+    final scopeKey = _galleryScopeKey(
       projectPath: projectPath,
       sessionId: sessionId,
     );
-    if (_pendingGalleryRequestsByScope.containsKey(scopeKey)) return;
+    final existing = _pendingGalleryRequestsByScope[scopeKey];
+    if (existing != null) return existing.completion.future;
     if (projectPath != null || sessionId != null) {
       _galleryScopeState(projectPath: projectPath, sessionId: sessionId);
     }
@@ -4826,6 +3705,7 @@ class BridgeService implements BridgeServiceBase {
         requestId: requestId,
       ),
     );
+    return pending.completion.future;
   }
 
   void _armGalleryRequestTimeout(_PendingGalleryRequest pending) {
@@ -4835,8 +3715,7 @@ class BridgeService implements BridgeServiceBase {
       if (!identical(_pendingGalleryRequestsByScope[scopeKey], pending)) {
         return;
       }
-      _pendingGalleryRequestsById.remove(pending.requestId);
-      _pendingGalleryRequestsByScope.remove(scopeKey);
+      _finishGalleryRequest(pending, GalleryLoadResult.timedOut);
       final error = ErrorMessage(
         message: 'Gallery did not load in time',
         errorCode: 'gallery_failed',
@@ -4919,8 +3798,43 @@ class BridgeService implements BridgeServiceBase {
         () => _FileListScopeState(projectPath),
       );
 
+  ({String projectPath, String requestId})? _resolvePendingProjectResponse({
+    required String? responseProjectPath,
+    required String? responseRequestId,
+    required Map<String, String> pendingProjectsByRequestId,
+    required Map<String, String> latestRequestIdsByProject,
+  }) {
+    String? projectPath = responseProjectPath;
+    String? acceptedRequestId = responseRequestId;
+    if (responseRequestId != null) {
+      final pendingProject = pendingProjectsByRequestId[responseRequestId];
+      if (pendingProject == null ||
+          (projectPath != null && projectPath != pendingProject) ||
+          latestRequestIdsByProject[pendingProject] != responseRequestId) {
+        return null;
+      }
+      projectPath = pendingProject;
+    } else if (projectPath != null) {
+      acceptedRequestId = latestRequestIdsByProject[projectPath];
+      if (acceptedRequestId == null) return null;
+    } else {
+      if (pendingProjectsByRequestId.length != 1) return null;
+      final pending = pendingProjectsByRequestId.entries.single;
+      acceptedRequestId = pending.key;
+      projectPath = pending.value;
+    }
+    final resolvedProjectPath = projectPath;
+    final resolvedRequestId = acceptedRequestId;
+    if (resolvedRequestId == null) return null;
+    pendingProjectsByRequestId.remove(resolvedRequestId);
+    if (latestRequestIdsByProject[resolvedProjectPath] == resolvedRequestId) {
+      latestRequestIdsByProject.remove(resolvedProjectPath);
+    }
+    return (projectPath: resolvedProjectPath, requestId: resolvedRequestId);
+  }
+
   FileListMessage? _acceptFileListResponse(FileListMessage response) {
-    final resolved = resolvePendingProjectResponse(
+    final resolved = _resolvePendingProjectResponse(
       responseProjectPath: response.projectPath,
       responseRequestId: response.requestId,
       pendingProjectsByRequestId: _pendingFileListProjectsByRequestId,
@@ -4964,8 +3878,8 @@ class BridgeService implements BridgeServiceBase {
   }
 
   @override
-  void interrupt(String sessionId, {bool retract = false}) {
-    send(ClientMessage.interrupt(sessionId: sessionId, retract: retract));
+  void interrupt(String sessionId) {
+    send(ClientMessage.interrupt(sessionId: sessionId));
   }
 
   void registerPushToken({
@@ -5015,11 +3929,9 @@ class BridgeService implements BridgeServiceBase {
     if (current.status == statusStr && current.pendingPermission == null) {
       return;
     }
-    // Non-blocking prompts stay actionable after the session returns to idle.
-    final shouldClear = shouldClearPendingInputForStatus(
-      status: statusStr,
-      pendingInput: current.pendingPermission,
-    );
+    // Clear pendingPermission when status moves away from waiting_approval
+    final shouldClear =
+        statusStr != 'waiting_approval' && current.pendingPermission != null;
     _sessions = List.of(_sessions)
       ..[idx] = current.copyWith(
         status: statusStr,
@@ -5032,19 +3944,12 @@ class BridgeService implements BridgeServiceBase {
   /// display. The server also includes this in session_list responses, but
   /// this method provides instant UI feedback without waiting for the next
   /// session_list refresh.
-  void _patchSessionPendingInput(
+  void _patchSessionPermission(
     String sessionId,
     PermissionRequestMessage permission,
   ) {
     final idx = _sessions.indexWhere((s) => s.id == sessionId);
     if (idx < 0) return;
-    final currentPendingInput = _sessions[idx].pendingPermission;
-    if (!shouldReplacePendingInput(
-      currentInput: currentPendingInput,
-      incomingInput: permission,
-    )) {
-      return;
-    }
     _sessions = List.of(_sessions)
       ..[idx] = _sessions[idx].copyWith(pendingPermission: permission);
     _publishSessionList();
@@ -5143,17 +4048,11 @@ class BridgeService implements BridgeServiceBase {
     if (idx < 0) return;
     final current = _sessions[idx];
     final codexModel = sanitizeCodexModelName(message.model);
-    final antigravityMode = message.antigravity?.permissionMode;
     _sessions = List.of(_sessions)
       ..[idx] = current.copyWith(
-        permissionMode:
-            antigravityMode?.value ??
-            message.permissionMode ??
-            current.permissionMode,
+        permissionMode: message.permissionMode ?? current.permissionMode,
         executionMode: message.executionMode ?? current.executionMode,
-        planMode: antigravityMode != null
-            ? antigravityMode == PermissionMode.plan
-            : (message.planMode ?? current.planMode),
+        planMode: message.planMode ?? current.planMode,
         model: message.provider == Provider.claude.value ? message.model : null,
         codexApprovalPolicy: resolveCodexApprovalPolicy(
           approvalPolicy: message.approvalPolicy ?? current.codexApprovalPolicy,
@@ -5179,7 +4078,6 @@ class BridgeService implements BridgeServiceBase {
         codexNetworkAccessEnabled:
             message.networkAccessEnabled ?? current.codexNetworkAccessEnabled,
         codexWebSearchMode: message.webSearchMode ?? current.codexWebSearchMode,
-        antigravitySettings: message.antigravity,
       );
     _publishSessionList();
   }
@@ -5192,7 +4090,7 @@ class BridgeService implements BridgeServiceBase {
     final current = _sessions[idx];
     final messageModel = sanitizeCodexModelName(message.model) ?? '';
     final text = message.content
-        .map(assistantContentPreviewText)
+        .map(_assistantContentPreviewText)
         .where((text) => text.isNotEmpty)
         .join(' ')
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -5211,10 +4109,20 @@ class BridgeService implements BridgeServiceBase {
     _publishSessionList();
   }
 
+  String _assistantContentPreviewText(AssistantContent content) {
+    return switch (content) {
+      TextContent(:final text) => text,
+      ToolUseContent(:final name, :final input)
+          when isCodexUpdatePlanTool(name) =>
+        codexPlanUpdateTextFromInput(input) ?? '',
+      _ => '',
+    };
+  }
+
   /// Clear pending permission from a cached session after the user has
   /// acted on it (approve/reject/answer). Provides instant UI feedback
   /// without waiting for the server status change.
-  void clearSessionPendingInput(String sessionId) {
+  void clearSessionPermission(String sessionId) {
     final idx = _sessions.indexWhere((s) => s.id == sessionId);
     if (idx < 0) return;
     _sessions = List.of(_sessions)
@@ -5254,27 +4162,6 @@ class BridgeService implements BridgeServiceBase {
     _publishSessionList();
   }
 
-  void _patchSessionBackgroundTaskCount(
-    String sessionId,
-    List<BackgroundTaskInfo> tasks,
-  ) {
-    final idx = _sessions.indexWhere((s) => s.id == sessionId);
-    if (idx < 0) return;
-    final count = tasks.length;
-    final agentCount = tasks.where((task) => task.isAgent).length;
-    final current = _sessions[idx];
-    if (current.backgroundTaskCount == count &&
-        current.backgroundAgentCount == agentCount) {
-      return;
-    }
-    _sessions = List.of(_sessions)
-      ..[idx] = current.copyWith(
-        backgroundTaskCount: count,
-        backgroundAgentCount: agentCount,
-      );
-    _publishSessionList();
-  }
-
   void _patchSessionQueuedInput(String sessionId, QueuedInputItem? item) {
     final idx = _sessions.indexWhere((s) => s.id == sessionId);
     if (idx < 0) return;
@@ -5294,6 +4181,22 @@ class BridgeService implements BridgeServiceBase {
       if (pending == null) return session;
       return session.copyWith(queuedInput: pending);
     }).toList();
+  }
+
+  List<RecentSession> _mergeRecentSessions(
+    List<RecentSession> current,
+    List<RecentSession> incoming,
+  ) {
+    if (current.isEmpty) return incoming;
+    if (incoming.isEmpty) return current;
+    final seen = current.map((session) => session.sessionId).toSet();
+    final merged = List<RecentSession>.of(current);
+    for (final session in incoming) {
+      if (seen.add(session.sessionId)) {
+        merged.add(session);
+      }
+    }
+    return merged;
   }
 
   void patchSessionPermissionMode(String sessionId, String permissionMode) {
@@ -5402,7 +4305,12 @@ class BridgeService implements BridgeServiceBase {
       final response = await http
           .post(
             Uri.parse('$baseUrl/api/gallery/upload'),
-            headers: {'Content-Type': 'application/json', ...bridgeAuthHeaders},
+            headers: {
+              'Content-Type': 'application/json',
+              if (Uri.tryParse(_lastUrl ?? '')?.queryParameters['token']
+                  case final String token when token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            },
             body: jsonEncode({
               'base64': base64Data,
               'mimeType': mimeType,
@@ -5423,23 +4331,54 @@ class BridgeService implements BridgeServiceBase {
     }
   }
 
-  /// Delete a gallery image by ID.
-  /// Returns true on success, false on failure.
-  /// On success, immediately removes the image from the local cache
-  /// and pushes the updated list to [galleryStream].
-  Future<bool> deleteGalleryImage(String id) async {
-    final baseUrl = httpBaseUrl;
-    if (baseUrl == null) return false;
+  /// Preserves the boolean result used by clients that only need confirmation.
+  Future<bool> deleteGalleryImage(String id) async =>
+      await deleteGalleryImageWithResult(id) == GalleryDeleteResult.deleted;
 
+  Future<GalleryDeleteResult> deleteGalleryImageWithResult(String id) {
+    final existing = _galleryDeletes[id];
+    if (existing != null) return existing;
+
+    late final Future<GalleryDeleteResult> operation;
+    operation = _deleteGalleryImage(id).whenComplete(() {
+      if (identical(_galleryDeletes[id], operation)) _galleryDeletes.remove(id);
+    });
+    _galleryDeletes[id] = operation;
+    return operation;
+  }
+
+  Future<GalleryDeleteResult> _deleteGalleryImage(String id) async {
+    final baseUrl = httpBaseUrl;
+    if (baseUrl == null || _disposed) return GalleryDeleteResult.offline;
+    final epoch = _connectionEpoch;
     try {
+      final connectionUrl = _lastUrl;
+      final token = connectionUrl == null
+          ? null
+          : Uri.parse(connectionUrl).queryParametersAll['token']?.firstOrNull;
+      final endpoint = Uri.parse(baseUrl)
+          .replace(pathSegments: ['api', 'gallery', id]);
       final response = await http
           .delete(
-            Uri.parse('$baseUrl/api/gallery/$id'),
-            headers: bridgeAuthHeaders,
+            endpoint,
+            headers: {
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            },
           )
           .timeout(const Duration(seconds: 10));
-
-      if (response.statusCode == 200) {
+      if (epoch != _connectionEpoch || _disposed)
+        return GalleryDeleteResult.offline;
+      final result = switch (response.statusCode) {
+        200 || 204 => GalleryDeleteResult.deleted,
+        404 || 410 => GalleryDeleteResult.alreadyMissing,
+        401 || 403 => GalleryDeleteResult.unauthorized,
+        _ => GalleryDeleteResult.failed,
+      };
+      if (result.removed) {
+        for (final pending in _pendingGalleryRequestsById.values) {
+          pending.removedIds.add(id);
+        }
         _galleryImages = _galleryImages.where((img) => img.id != id).toList();
         _galleryController.add(_galleryImages);
         for (final state in _galleryScopeStates.values) {
@@ -5450,92 +4389,23 @@ class BridgeService implements BridgeServiceBase {
           state.images = remaining;
           state.controller.add(state.images);
         }
-        return true;
       }
-      return false;
+      return result;
+    } on TimeoutException {
+      return GalleryDeleteResult.timedOut;
+    } on http.ClientException {
+      return GalleryDeleteResult.offline;
     } catch (_) {
-      return false;
+      return GalleryDeleteResult.failed;
     }
-  }
-
-  /// Block automatic WebSocket reconnect attempts while the app is in its
-  /// background grace window (before [suspendForBackground] closes the live
-  /// socket).
-  ///
-  /// Keeps an already-connected socket open so short background switches or
-  /// active turns can finish without reconnecting, while cancelling any
-  /// pending reconnect backoff timer and preventing OS-triggered socket drops
-  /// during the grace window from dialing doomed background TCP SYNs.
-  void enterBackgroundGrace() {
-    if (_disposed || _intentionalDisconnect || _suspendedForBackground) return;
-    _backgroundReconnectBlocked = true;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
-    if (_connectionState == BridgeConnectionState.reconnecting) {
-      _setBridgeConnectionState(BridgeConnectionState.disconnected);
-    }
-  }
-
-  /// Pause the WebSocket and cancel automatic reconnects while the app is in
-  /// the background.
-  ///
-  /// Unlike [disconnect], this keeps [_lastUrl], cached session state, and the
-  /// offline input queue intact so [resumeFromBackground] can reconnect and
-  /// catch up via incremental history delta sync without losing UI state.
-  void suspendForBackground() {
-    if (_disposed || _intentionalDisconnect || _suspendedForBackground) return;
-    _suspendedForBackground = true;
-    _backgroundReconnectBlocked = false;
-    _connectionEpoch++;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
-    _reconnectAttempt = 0;
-    _connectAttemptStartedAt = null;
-    _protocolCapabilities = const {};
-    _protocolCompatibility = null;
-    _clearTransportScopedRequestState();
-    _requeueInFlightInputMessages();
-    _requeueInFlightPendingMessages();
-    _channelSub?.cancel();
-    _channelSub = null;
-    final channel = _channel;
-    _channel = null;
-    if (channel != null) {
-      unawaited(channel.sink.close().catchError((Object _) {}));
-    }
-    if (_connectionState != BridgeConnectionState.disconnected) {
-      _setBridgeConnectionState(BridgeConnectionState.disconnected);
-    }
-  }
-
-  /// Lift background grace or suspension and reconnect immediately if a Bridge
-  /// URL is still active and the socket is no longer connected.
-  void resumeFromBackground() {
-    if (_disposed) return;
-    if (!_suspendedForBackground && !_backgroundReconnectBlocked) return;
-    _suspendedForBackground = false;
-    _backgroundReconnectBlocked = false;
-    ensureConnected();
   }
 
   /// Verify WebSocket health and reconnect if the connection is stale.
   ///
   /// Call this when the app returns to foreground — iOS may silently kill
   /// background WebSocket connections without triggering [onDone]/[onError].
-  ///
-  /// Android can also drop or block background sockets before suspension runs,
-  /// leaving a handshake stuck in kernel SYN retransmission or waiting on a
-  /// backoff timer of up to [_maxReconnectDelay] seconds. Both are replaced
-  /// with a fresh attempt instead of making the user wait them out.
   void ensureConnected() {
-    if (_intentionalDisconnect ||
-        _suspendedForBackground ||
-        _backgroundReconnectBlocked ||
-        _lastUrl == null) {
-      return;
-    }
-    // Waiting for the user to re-pair; resuming must not retry the old key.
-    if (_authRejection != null) return;
+    if (_intentionalDisconnect || _lastUrl == null) return;
     if (_connectionState == BridgeConnectionState.connected) {
       // The channel may appear "connected" but the underlying socket is dead.
       // A non-null closeCode means the socket has already been closed.
@@ -5544,48 +4414,21 @@ class BridgeService implements BridgeServiceBase {
       }
     } else if (_connectionState == BridgeConnectionState.disconnected) {
       connect(_lastUrl!);
-    } else if (_connectionState == BridgeConnectionState.reconnecting) {
-      if (_channel != null) {
-        final startedAt = _connectAttemptStartedAt;
-        if (startedAt == null ||
-            DateTime.now().difference(startedAt) >= staleConnectAttemptAge) {
-          _reconnectAttempt = 0;
-          connect(_lastUrl!);
-        }
-      } else {
-        _reconnectAttempt = 0;
-        connect(_lastUrl!);
-      }
-    } else if (_connectionState == BridgeConnectionState.connecting) {
-      final startedAt = _connectAttemptStartedAt;
-      if (startedAt == null ||
-          DateTime.now().difference(startedAt) >= staleConnectAttemptAge) {
-        _reconnectAttempt = 0;
-        connect(_lastUrl!);
-      }
     }
+    // If reconnecting, do nothing — already in progress.
   }
 
   void disconnect() {
     _connectionEpoch++;
     _intentionalDisconnect = true;
-    _hasConnectedToCurrentBridge = false;
-    _suspendedForBackground = false;
-    _backgroundReconnectBlocked = false;
-    _connectAttemptStartedAt = null;
-    _setAuthRejection(null);
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _requeueInFlightInputMessages();
     _channelSub?.cancel();
     _channelSub = null;
     _channel?.sink.close();
     _channel = null;
     _setBridgeConnectionState(BridgeConnectionState.disconnected);
-    _clearBridgeScopedState(
-      clearOfflineQueue: true,
-      preserveQueuedInputs: true,
-    );
+    _clearBridgeScopedState(clearOfflineQueue: true);
     final disconnectCallback = onDisconnect;
     if (disconnectCallback != null) {
       unawaited(Future<void>.sync(disconnectCallback));
@@ -5596,9 +4439,12 @@ class BridgeService implements BridgeServiceBase {
   // Diff image cache
   // ---------------------------------------------------------------------------
 
+  static String _diffImageCacheKey(String projectPath, String filePath) =>
+      '$projectPath\n$filePath';
+
   /// Retrieve cached image bytes for a diff file.
   DiffImageCacheEntry? getDiffImageCache(String projectPath, String filePath) =>
-      _diffImageCache[diffImageCacheKey(projectPath, filePath)];
+      _diffImageCache[_diffImageCacheKey(projectPath, filePath)];
 
   /// Store image bytes in the diff cache.
   void setDiffImageCache(
@@ -5606,7 +4452,7 @@ class BridgeService implements BridgeServiceBase {
     String filePath,
     DiffImageCacheEntry entry,
   ) {
-    _diffImageCache[diffImageCacheKey(projectPath, filePath)] = entry;
+    _diffImageCache[_diffImageCacheKey(projectPath, filePath)] = entry;
   }
 
   /// Clear all cached diff images.
@@ -5617,12 +4463,9 @@ class BridgeService implements BridgeServiceBase {
     _disposed = true;
     _connectionEpoch++;
     _intentionalDisconnect = true;
-    _hasConnectedToCurrentBridge = false;
-    _suspendedForBackground = false;
-    _backgroundReconnectBlocked = false;
-    _connectAttemptStartedAt = null;
-    // Invalidate suspended flushes without deleting the durable offline queue.
-    _offlineQueueGeneration++;
+    // Dispose explicitly discards unsent work and invalidates any flush that
+    // is suspended on persistence before controllers are closed.
+    _clearOfflinePendingState();
     _completePendingSessionLinkResolutions(
       const SessionLinkResolveResult.unavailable(),
     );
@@ -5642,6 +4485,7 @@ class BridgeService implements BridgeServiceBase {
     }
     _deliveryPendingVisibilityTimers.clear();
     _deliveryPendingInputs.clear();
+    _inFlightInputMessages.clear();
     _channelSub?.cancel();
     _channelSub = null;
     _channel?.sink.close();
@@ -5649,7 +4493,6 @@ class BridgeService implements BridgeServiceBase {
     _messageController.close();
     _taggedMessageController.close();
     _connectionController.close();
-    _authRejectionController.close();
     _sessionListController.close();
     _sessionStoppedController.close();
     _recentSessionsController.close();
@@ -5667,8 +4510,6 @@ class BridgeService implements BridgeServiceBase {
     _projectHistoryController.close();
     _projectsController.close();
     _codexAutoReviewPolicyController.close();
-    _recentFiltersAvailableController.close();
-    _antigravityAvailabilityController.close();
     _diffResultController.close();
     _diffImageResultController.close();
     _worktreeListController.close();
@@ -5677,16 +4518,12 @@ class BridgeService implements BridgeServiceBase {
     _offlinePendingActionsController.close();
     _debugBundleController.close();
     _usageController.close();
-    _antigravityCatalogController.close();
     _backupResultController.close();
     _restoreResultController.close();
     _backupInfoController.close();
     _promptHistorySyncController.close();
     _promptHistoryMutationController.close();
     _promptHistoryStatusController.close();
-    _pinsController.close();
-    _sharedStateController.close();
-    _sharedStateReadyController.close();
     // Git Operations
     _gitStageResultController.close();
     _gitUnstageResultController.close();
@@ -5712,53 +4549,6 @@ class _DeliveryPendingInputState {
   final QueuedInputItem item;
   bool visible = false;
 }
-
-/// Recent session filters gated by `recent_sessions_filters_v1`.
-@immutable
-class RecentSessionsExtraFilters {
-  /// Project filter keys, sent as `projectFilters` when two or more are
-  /// selected and the request has no single `projectPath`.
-  final List<String> projectKeys;
-  final String? modifiedAfter;
-  final String? modifiedBefore;
-
-  /// Resolves the period when a request is sent, so presets such as "today"
-  /// follow the clock on later pages and refreshes. Overrides
-  /// [modifiedAfter] / [modifiedBefore] when set.
-  final ({String? after, String? before}) Function()? resolveDateRange;
-  final String? dateField;
-  final bool pinnedOnly;
-
-  /// Pinned (favorite) project keys, sent as `pinnedProjects` with
-  /// [pinnedOnly].
-  final List<String> pinnedProjectKeys;
-  final bool searchContent;
-
-  const RecentSessionsExtraFilters({
-    this.projectKeys = const [],
-    this.modifiedAfter,
-    this.modifiedBefore,
-    this.resolveDateRange,
-    this.dateField,
-    this.pinnedOnly = false,
-    this.pinnedProjectKeys = const [],
-    this.searchContent = false,
-  });
-
-  static const none = RecentSessionsExtraFilters();
-
-  /// Whether any filter here changes the result set.
-  bool get isActive =>
-      projectKeys.isNotEmpty ||
-      modifiedAfter != null ||
-      modifiedBefore != null ||
-      resolveDateRange != null ||
-      pinnedOnly ||
-      searchContent;
-}
-
-/// The Bridge rejects `projectFilters` / `pinnedProjects` over this size.
-const recentProjectFilterLimit = 100;
 
 class _PendingRecentSessionsRequest {
   _PendingRecentSessionsRequest({
@@ -5808,6 +4598,8 @@ class _PendingGalleryRequest {
   final String scopeKey;
   final String? projectPath;
   final String? sessionId;
+  final completion = Completer<GalleryLoadResult>();
+  final removedIds = <String>{};
   Timer? timeoutTimer;
 }
 

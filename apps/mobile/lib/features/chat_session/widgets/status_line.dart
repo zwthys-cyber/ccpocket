@@ -1,8 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../models/messages.dart';
 import '../../../theme/app_theme.dart';
-import '../../../widgets/shared_low_fps_clock.dart';
 
 /// A thin glowing line at the bottom of the AppBar that indicates session status.
 ///
@@ -23,105 +22,56 @@ class StatusLine extends StatefulWidget implements PreferredSizeWidget {
 
 class _StatusLineState extends State<StatusLine>
     with SingleTickerProviderStateMixin {
-  static const _pulseDuration = Duration(milliseconds: 1500);
-  static const _minOpacity = 0.3;
-  static const _maxOpacity = 1.0;
-  static const _staticActiveOpacity = 0.85;
+  bool _reduceMotion = false;
+  late AnimationController _controller;
+  late Animation<double> _glowAnimation;
 
-  AnimationController? _controller;
-  Animation<double>? _glowAnimation;
-  SharedClockAnimation? _clockAnimation;
-  bool _usingLowFps = false;
-  bool _shouldAnimate = false;
-
-  bool get _isActive =>
-      widget.status == ProcessStatus.running ||
-      widget.status == ProcessStatus.starting ||
-      widget.status == ProcessStatus.compacting;
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 1500),
+      vsync: this,
+    );
+    _glowAnimation = Tween<double>(
+      begin: 0.3,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncDriver();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _syncGlow();
   }
 
   @override
   void didUpdateWidget(StatusLine oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncDriver();
+    _syncGlow();
   }
 
-  void _syncDriver() {
-    final lowFps = useLowFpsStatusAnimations;
-    final shouldAnimate = shouldAnimateStatus(context, active: _isActive);
-    _usingLowFps = lowFps;
-    _shouldAnimate = shouldAnimate;
-
-    if (lowFps) {
-      if (_controller != null) {
-        _controller!.dispose();
-        _controller = null;
-        _glowAnimation = null;
-      }
-      _clockAnimation ??= SharedClockAnimation(
-        clock: SharedAnimationClock.instance,
-        evaluator: (clock) => clock.pulseRange(
-          _pulseDuration,
-          begin: _minOpacity,
-          end: _maxOpacity,
-        ),
-        idleValue: _staticActiveOpacity,
-      );
-      _clockAnimation!.setActive(shouldAnimate);
-    } else {
-      if (_clockAnimation != null) {
-        _clockAnimation!.dispose();
-        _clockAnimation = null;
-      }
-      if (shouldAnimate) {
-        if (_controller == null) {
-          _controller = AnimationController(
-            duration: _pulseDuration,
-            vsync: this,
-          );
-          _glowAnimation = Tween<double>(begin: _minOpacity, end: _maxOpacity)
-              .animate(
-                CurvedAnimation(parent: _controller!, curve: Curves.easeInOut),
-              );
-        }
-        if (!_controller!.isAnimating) {
-          _controller!.repeat(reverse: true);
-        }
-      } else if (_controller != null) {
-        if (_controller!.isAnimating) {
-          _controller!.stop();
-        }
-        _controller!.reset();
-      }
+  void _syncGlow() {
+    final animate = _isActive && !_reduceMotion;
+    if (animate && !_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    } else if (!animate && _controller.isAnimating) {
+      _controller.stop();
+      _controller.reset();
     }
   }
 
   @override
   void dispose() {
-    _clockAnimation?.dispose();
-    _controller?.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
-  Widget _buildActiveLine(Color color, double glowOpacity) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withValues(alpha: glowOpacity * 0.45),
-            color.withValues(alpha: glowOpacity),
-            color.withValues(alpha: glowOpacity * 0.45),
-          ],
-        ),
-      ),
-      child: const SizedBox(height: 2, width: double.infinity),
-    );
-  }
+  bool get _isActive =>
+      widget.status == ProcessStatus.running ||
+      widget.status == ProcessStatus.starting ||
+      widget.status == ProcessStatus.compacting;
 
   @override
   Widget build(BuildContext context) {
@@ -135,27 +85,31 @@ class _StatusLineState extends State<StatusLine>
       ProcessStatus.compacting => appColors.statusCompacting,
     };
 
-    if (!_isActive) {
-      return ColoredBox(
-        color: color.withValues(alpha: 0.4),
-        child: const SizedBox(height: 2, width: double.infinity),
-      );
-    }
+    return AnimatedBuilder(
+      animation: _glowAnimation,
+      builder: (context, child) {
+        final glowOpacity = _isActive && !_reduceMotion
+            ? _glowAnimation.value
+            : 0.4;
+        final blurRadius = _isActive && !_reduceMotion
+            ? 6.0 * _glowAnimation.value
+            : 0.0;
 
-    final Animation<double>? animation = _usingLowFps
-        ? _clockAnimation
-        : _glowAnimation;
-    if (!_shouldAnimate || animation == null) {
-      return RepaintBoundary(
-        child: _buildActiveLine(color, _staticActiveOpacity),
-      );
-    }
-
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: animation,
-        builder: (context, child) => _buildActiveLine(color, animation.value),
-      ),
+        return Container(
+          height: 2,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: glowOpacity),
+            boxShadow: [
+              if (blurRadius > 0)
+                BoxShadow(
+                  color: color.withValues(alpha: glowOpacity * 0.6),
+                  blurRadius: blurRadius,
+                  spreadRadius: 1,
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

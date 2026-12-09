@@ -1,14 +1,16 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
+
+import 'package:extended_image/extended_image.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../services/bridge_service.dart';
+import '../../../theme/app_theme.dart';
 import '../../../models/messages.dart';
-import '../../../widgets/cached_network_image.dart';
-import '../../../widgets/media_export_actions.dart';
 import '../../../widgets/workspace_pane_chrome.dart';
-import '../../../widgets/zoomable_image_viewer.dart';
-import '../../../widgets/app_toast.dart';
+import '../../../widgets/media_export_actions.dart';
 
 const _kCacheMaxAge = Duration(days: 7);
 
@@ -18,7 +20,7 @@ class GalleryImageViewer extends HookWidget {
   final List<GalleryImage> images;
   final int initialIndex;
   final String httpBaseUrl;
-  final Future<bool> Function(String id)? onDelete;
+  final Future<GalleryDeleteResult> Function(String id)? onDelete;
 
   const GalleryImageViewer({
     super.key,
@@ -33,11 +35,10 @@ class GalleryImageViewer extends HookWidget {
     // Mutable image list for in-viewer deletion
     final imageList = useState(List<GalleryImage>.from(images));
     final pageController = useMemoized(
-      () => PageController(initialPage: initialIndex),
+      () => ExtendedPageController(initialPage: initialIndex),
       [initialIndex],
     );
     final currentPage = useState(initialIndex);
-    final isZoomed = useState(false);
     final chromeVisible = useState(true);
     final isDeleting = useState(false);
 
@@ -55,7 +56,7 @@ class GalleryImageViewer extends HookWidget {
 
     if (imageList.value.isEmpty) {
       return Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.mediaSurface,
         body: Center(
           child: Text(
             AppLocalizations.of(context).noImages,
@@ -72,41 +73,45 @@ class GalleryImageViewer extends HookWidget {
     Future<void> handleDelete() async {
       if (onDelete == null || isDeleting.value) return;
 
-      final confirmed = await showDeleteConfirmDialog(context);
-      if (!confirmed || !context.mounted) return;
-
       isDeleting.value = true;
-      final success = await onDelete!(currentImage.id);
-      if (!context.mounted) return;
-      isDeleting.value = false;
-
-      if (success) {
-        final newList = List<GalleryImage>.from(imageList.value)
-          ..removeAt(safeIndex);
-        if (newList.isEmpty) {
-          Navigator.pop(context);
-          return;
+      try {
+        final confirmed = await showDeleteConfirmDialog(context);
+        if (!confirmed || !context.mounted) return;
+        final result = await onDelete!(currentImage.id);
+        if (!context.mounted) return;
+        if (result != GalleryDeleteResult.deleted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                galleryDeleteMessage(AppLocalizations.of(context), result),
+              ),
+            ),
+          );
         }
-        imageList.value = newList;
-        isZoomed.value = false;
-        // Adjust page index
-        if (safeIndex >= newList.length) {
-          currentPage.value = newList.length - 1;
+        if (result.removed) {
+          final newList = imageList.value
+              .where((image) => image.id != currentImage.id)
+              .toList();
+          if (newList.isEmpty) {
+            Navigator.pop(context);
+            return;
+          }
+          imageList.value = newList;
+          currentPage.value = currentPage.value.clamp(0, newList.length - 1);
         }
-      } else {
-        AppToast.of(context)
-            .show(AppLocalizations.of(context).failedToDeleteImage);
+      } finally {
+        if (context.mounted) isDeleting.value = false;
       }
     }
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.mediaSurface,
       extendBodyBehindAppBar: true,
       appBar: chromeVisible.value
           ? chrome.wrapAppBar(
               AppBar(
-                backgroundColor: Colors.black54,
-                foregroundColor: Colors.white,
+                backgroundColor: AppColors.mediaSurface.withValues(alpha: 0.80),
+                foregroundColor: AppColors.mediaForeground,
                 elevation: 0,
                 title: Text(
                   '${safeIndex + 1} / ${imageList.value.length}',
@@ -139,48 +144,58 @@ class GalleryImageViewer extends HookWidget {
           : null,
       body: Stack(
         children: [
-          // PageView locks scrolling only while the active image is zoomed so
-          // unzoomed swipes track the finger smoothly while zoomed drags pan
-          // freely across the image.
-          PageView.builder(
+          // This page view and ExtendedImage's gesture mode coordinate their
+          // recognizers, so a zoomed image keeps horizontal pans and a second
+          // pointer can begin pinch zoom without the carousel stealing it.
+          ExtendedImageGesturePageView.builder(
             controller: pageController,
-            physics: isZoomed.value
-                ? const NeverScrollableScrollPhysics()
-                : null,
             itemCount: imageList.value.length,
-            onPageChanged: (index) {
-              currentPage.value = index;
-              isZoomed.value = false;
-            },
+            onPageChanged: (index) => currentPage.value = index,
             itemBuilder: (context, index) {
               final image = imageList.value[index];
               final imageUrl = '$httpBaseUrl${image.url}';
-              return ZoomableImageViewer(
+              return GestureDetector(
                 key: ValueKey(image.id),
-                minScale: 1.0,
+                behavior: HitTestBehavior.opaque,
                 onTap: () => chromeVisible.value = !chromeVisible.value,
-                onZoomChanged: (zoomed) {
-                  if (index == currentPage.value) {
-                    isZoomed.value = zoomed;
-                  }
-                },
-                child: CachedNetworkImage(
-                  url: imageUrl,
+                child: ExtendedImage.network(
+                  imageUrl,
                   fit: BoxFit.contain,
+                  cache: true,
                   cacheMaxAge: _kCacheMaxAge,
-                  loadingBuilder: (context, child, loadingProgress) {
-                    if (loadingProgress == null) return child;
-                    return const Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    );
-                  },
-                  errorBuilder: (_, _, _) => const Center(
-                    child: Icon(
-                      Icons.broken_image,
-                      color: Colors.white54,
-                      size: 48,
-                    ),
+                  mode: ExtendedImageMode.gesture,
+                  initGestureConfigHandler: (_) => GestureConfig(
+                    inPageView: true,
+                    initialScale: 1,
+                    minScale: 1,
+                    maxScale: 5,
+                    animationMaxScale: 6,
+                    initialAlignment: InitialAlignment.center,
+                    cacheGesture: false,
+                    hitTestBehavior: HitTestBehavior.opaque,
                   ),
+                  onDoubleTap: (state) {
+                    final scale = state.gestureDetails?.totalScale ?? 1;
+                    state.handleDoubleTap(scale: scale > 1.01 ? 1 : 2.5);
+                  },
+                  loadStateChanged: (state) {
+                    switch (state.extendedImageLoadState) {
+                      case LoadState.loading:
+                        return const Center(
+                          child: CircularProgressIndicator(color: Colors.white),
+                        );
+                      case LoadState.completed:
+                        return state.completedWidget;
+                      case LoadState.failed:
+                        return const Center(
+                          child: Icon(
+                            Icons.broken_image,
+                            color: Colors.white54,
+                            size: 48,
+                          ),
+                        );
+                    }
+                  },
                 ),
               );
             },
@@ -192,7 +207,10 @@ class GalleryImageViewer extends HookWidget {
               left: 0,
               right: 0,
               bottom: 0,
-              child: _ImageInfoOverlay(image: currentImage),
+              child: _ImageInfoOverlay(
+                image: currentImage,
+                bottomPadding: MediaQuery.of(context).padding.bottom,
+              ),
             ),
         ],
       ),
@@ -203,13 +221,14 @@ class GalleryImageViewer extends HookWidget {
 /// Semi-transparent bottom overlay showing image metadata.
 class _ImageInfoOverlay extends StatelessWidget {
   final GalleryImage image;
+  final double bottomPadding;
 
-  const _ImageInfoOverlay({required this.image});
+  const _ImageInfoOverlay({required this.image, this.bottomPadding = 0});
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      key: const ValueKey('gallery_image_info_overlay'),
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, math.max(bottomPadding, 12)),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -217,50 +236,46 @@ class _ImageInfoOverlay extends StatelessWidget {
           colors: [Colors.transparent, Colors.black87],
         ),
       ),
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              image.projectName,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            image.projectName,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(Icons.access_time, size: 13, color: Colors.white70),
+              const SizedBox(width: 4),
+              Text(
+                _formatDateTime(image.addedAt),
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                const Icon(Icons.access_time, size: 13, color: Colors.white70),
-                const SizedBox(width: 4),
-                Text(
-                  _formatDateTime(image.addedAt),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+              const SizedBox(width: 16),
+              const Icon(Icons.straighten, size: 13, color: Colors.white70),
+              const SizedBox(width: 4),
+              Text(
+                _formatFileSize(image.sizeBytes),
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+              const SizedBox(width: 16),
+              Text(
+                image.mimeType.replaceFirst('image/', '').toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
-                const SizedBox(width: 16),
-                const Icon(Icons.straighten, size: 13, color: Colors.white70),
-                const SizedBox(width: 4),
-                Text(
-                  _formatFileSize(image.sizeBytes),
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-                const SizedBox(width: 16),
-                Text(
-                  image.mimeType.replaceFirst('image/', '').toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -326,3 +341,13 @@ Future<bool> showDeleteConfirmDialog(BuildContext context) async {
   );
   return confirmed == true;
 }
+
+String galleryDeleteMessage(AppLocalizations l, GalleryDeleteResult result) =>
+    switch (result) {
+      GalleryDeleteResult.deleted => l.galleryDeleted,
+      GalleryDeleteResult.alreadyMissing => l.galleryImageMissing,
+      GalleryDeleteResult.unauthorized => l.galleryDeleteUnauthorized,
+      GalleryDeleteResult.offline => l.galleryOffline,
+      GalleryDeleteResult.timedOut => l.galleryTimedOut,
+      GalleryDeleteResult.failed => l.galleryDeleteServerError,
+    };

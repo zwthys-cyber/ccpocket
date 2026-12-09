@@ -1,21 +1,18 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scroll_to_index/scroll_to_index.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ccpocket/features/chat_session/state/chat_session_cubit.dart';
 import 'package:ccpocket/features/chat_session/state/streaming_state_cubit.dart';
 import 'package:ccpocket/features/chat_session/widgets/chat_message_list.dart';
 import 'package:ccpocket/features/chat_session/widgets/lite_mode_controls.dart';
-import 'package:ccpocket/features/settings/chat_display_settings_screen.dart';
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
-import 'package:ccpocket/models/chat_display_filter.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/providers/bridge_cubits.dart';
 import 'package:ccpocket/theme/app_theme.dart';
-import 'package:ccpocket/widgets/indexed_scroll_controller.dart';
 import 'package:ccpocket/widgets/message_bubble.dart';
 
 import 'chat_session_cubit_test.dart' show MockBridgeService;
@@ -54,7 +51,7 @@ void main() {
           value: settings,
           child: MaterialApp(
             theme: AppTheme.lightTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             locale: const Locale('ja'),
             home: Scaffold(
@@ -70,7 +67,7 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      expect(find.text('おすすめ'), findsOneWidget);
+      expect(find.text('パフォーマンスモード'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('display_mode_lite')));
       await tester.pumpAndSettle();
       expect(settings.state.liteModeForSession('session'), true);
@@ -96,7 +93,7 @@ void main() {
       );
       final files = FileListCubit(const [], const Stream.empty());
       addTearDown(files.close);
-      final controller = IndexedScrollController();
+      final controller = AutoScrollController();
       final lite = ValueNotifier(false);
       addTearDown(bridge.dispose);
       addTearDown(streaming.close);
@@ -112,7 +109,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: AppTheme.lightTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: ValueListenableBuilder<bool>(
@@ -199,22 +196,58 @@ void main() {
           ],
           child: MaterialApp(
             theme: AppTheme.lightTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             locale: const Locale('en'),
             home: const MediaQuery(
               data: MediaQueryData(padding: EdgeInsets.only(bottom: 34)),
-              child: Scaffold(body: LiteModeActivityBar(sessionId: 's')),
+              child: Scaffold(body: SessionActivityBar(sessionId: 's')),
             ),
           ),
         ),
       );
       bridge.emitMessage(const StatusMessage(status: ProcessStatus.running));
       await tester.pump();
+      expect(chat.state.status, ProcessStatus.running);
       expect(chat.activityObservedSince, isNotNull);
       final started = chat.activityObservedSince;
       settings.setLiteMode(false);
+      await tester.pumpAndSettle();
+      expect(settings.state.liteModeForSession('s'), isFalse);
+      expect(
+        find.byKey(const ValueKey('session_activity_indicator')),
+        findsOneWidget,
+      );
+      bridge.emitMessage(
+        const AssistantServerMessage(
+          message: AssistantMessage(
+            id: 'parallel-tools',
+            role: 'assistant',
+            model: 'claude',
+            content: [
+              ToolUseContent(
+                id: 'tests',
+                name: 'Bash',
+                input: {'command': 'flutter test'},
+              ),
+              ToolUseContent(
+                id: 'read',
+                name: 'Read',
+                input: {'file_path': '/repo/README.md'},
+              ),
+            ],
+          ),
+        ),
+      );
       await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('README.md'), findsOneWidget);
+      bridge.emitMessage(
+        const ToolResultMessage(toolUseId: 'read', content: 'README contents'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('flutter test'), findsOneWidget);
       settings.setLiteMode(true);
       await tester.pump();
       expect(chat.activityObservedSince, started);
@@ -228,6 +261,7 @@ void main() {
       await tester.pump();
       expect(find.textContaining('Idle'), findsOneWidget);
       expect(find.textContaining('Received'), findsNothing);
+      expect(find.textContaining('flutter test'), findsNothing);
       bridge.emitMessage(
         const SessionContextMessage(
           sessionId: 's',
@@ -261,184 +295,8 @@ void main() {
                   )
                   .padding
               as EdgeInsets;
-      expect(padding.bottom, 38);
+      expect(padding.bottom, 40);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  testWidgets(
-    'display settings screen applies presets and auto-switches to custom on item toggle',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final settings = SettingsCubit(await SharedPreferences.getInstance());
-      addTearDown(settings.close);
-
-      await tester.pumpWidget(
-        BlocProvider.value(
-          value: settings,
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            locale: const Locale('ja'),
-            home: const ChatDisplaySettingsScreen(),
-          ),
-        ),
-      );
-
-      // Default is All (all 6 toggles ON).
-      expect(settings.state.chatDisplayFilter, ChatDisplayFilter.all);
-      expect(
-        tester
-            .widget<SwitchListTile>(
-              find.descendant(
-                of: find.byKey(const ValueKey('display_item_code_edits')),
-                matching: find.byType(SwitchListTile),
-              ),
-            )
-            .value,
-        true,
-      );
-
-      // Selecting Recommended updates toggles to recommended defaults.
-      await tester.tap(find.text('おすすめ'));
-      await tester.pumpAndSettle();
-      expect(settings.state.chatDisplayFilter, ChatDisplayFilter.recommended);
-      expect(
-        tester
-            .widget<SwitchListTile>(
-              find.descendant(
-                of: find.byKey(const ValueKey('display_item_tasks')),
-                matching: find.byType(SwitchListTile),
-              ),
-            )
-            .value,
-        true,
-      );
-      expect(
-        tester
-            .widget<SwitchListTile>(
-              find.descendant(
-                of: find.byKey(const ValueKey('display_item_code_edits')),
-                matching: find.byType(SwitchListTile),
-              ),
-            )
-            .value,
-        false,
-      );
-
-      // Toggling Code Edits switches preset to Custom automatically.
-      await tester.tap(find.byKey(const ValueKey('display_item_code_edits')));
-      await tester.pumpAndSettle();
-      expect(settings.state.chatDisplayFilter.preset, ChatDisplayPreset.custom);
-      expect(settings.state.chatDisplayFilter.codeEdits, true);
-
-      // Switching to All and back to Custom restores the remembered custom filter.
-      await tester.tap(find.text('すべて'));
-      await tester.pumpAndSettle();
-      expect(settings.state.chatDisplayFilter, ChatDisplayFilter.all);
-      await tester.tap(find.text('カスタム'));
-      await tester.pumpAndSettle();
-      expect(
-        settings.state.chatDisplayFilter,
-        ChatDisplayFilter.recommended.copyWith(codeEdits: true),
-      );
-
-      // Toggling Code Edits back off returns to Recommended preset.
-      await tester.tap(find.byKey(const ValueKey('display_item_code_edits')));
-      await tester.pumpAndSettle();
-      expect(settings.state.chatDisplayFilter, ChatDisplayFilter.recommended);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'LiteModeActivityBar only runs its 1s timer when active and resumed',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final settings = SettingsCubit(await SharedPreferences.getInstance());
-      settings.setChatDisplayFilter(ChatDisplayFilter.recommended);
-      final bridge = MockBridgeService();
-      final streaming = StreamingStateCubit();
-      final chat = ChatSessionCubit(
-        sessionId: 's-timer',
-        bridge: bridge,
-        streamingCubit: streaming,
-      );
-      addTearDown(settings.close);
-      addTearDown(bridge.dispose);
-      addTearDown(streaming.close);
-      addTearDown(chat.close);
-      addTearDown(() {
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-      });
-
-      // Move session to idle BEFORE mounting the activity bar.
-      bridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.idle),
-        sessionId: 's-timer',
-      );
-      await tester.pump();
-      expect(chat.state.status, ProcessStatus.idle);
-      expect(LiteModeActivityBar.debugActiveTimerCount, 0);
-
-      await tester.pumpWidget(
-        MultiBlocProvider(
-          providers: [
-            BlocProvider.value(value: settings),
-            BlocProvider.value(value: chat),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const Scaffold(
-              body: LiteModeActivityBar(sessionId: 's-timer'),
-            ),
-          ),
-        ),
-      );
-
-      // Idle in foreground -> zero periodic timer created.
-      expect(LiteModeActivityBar.debugActiveTimerCount, 0);
-
-      // Transition to running -> starts 1s timer.
-      bridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.running),
-        sessionId: 's-timer',
-      );
-      await tester.pump();
-      expect(LiteModeActivityBar.debugActiveTimerCount, 1);
-
-      // App goes to background via valid lifecycle transitions -> timer cancels.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      await tester.pump();
-      expect(LiteModeActivityBar.debugActiveTimerCount, 0);
-
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pump();
-      expect(LiteModeActivityBar.debugActiveTimerCount, 0);
-
-      // App resumes while still running -> timer restarts.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(LiteModeActivityBar.debugActiveTimerCount, 1);
-
-      // Session becomes idle -> timer stops immediately.
-      bridge.emitMessage(
-        const StatusMessage(status: ProcessStatus.idle),
-        sessionId: 's-timer',
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(LiteModeActivityBar.debugActiveTimerCount, 0);
-
       await tester.pumpWidget(const SizedBox());
     },
   );

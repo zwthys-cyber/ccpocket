@@ -1,1 +1,1 @@
-面向 Codex、Claude 和 Antigravity 的自托管移动优先 ADE。实时查看动态与思考预览、一键审批、审查 Git 差异、关联 GitHub Issue/PR，所有代码与代理运行在本地。
+手机或Mac，都能继续同一项工作。通过聊天界面审批和审查变更，用Codex Imagegen生成图片，在应用内播放视频和音频。

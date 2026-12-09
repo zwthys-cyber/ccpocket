@@ -1,6 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
-import '../../../l10n/app_localizations.dart';
 import '../state/git_view_cubit.dart';
 import '../state/git_view_state.dart';
 import 'branch_selector_sheet.dart';
@@ -10,46 +9,34 @@ class GitProjectHeader extends StatelessWidget {
   final GitViewState state;
   final GitViewCubit cubit;
 
-  /// Opens the commit history; the button is hidden when null.
-  final VoidCallback? onShowHistory;
-
-  const GitProjectHeader({
-    super.key,
-    required this.state,
-    required this.cubit,
-    this.onShowHistory,
-  });
+  const GitProjectHeader({super.key, required this.state, required this.cubit});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Material(
-      color: cs.surface,
-      child: Container(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Material(
         key: const ValueKey('git_project_header'),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: cs.outlineVariant.withValues(alpha: 0.35),
-            ),
-          ),
+        color: cs.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: cs.outlineVariant),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _GitHeaderControls(
-              state: state,
-              cubit: cubit,
-              onShowHistory: onShowHistory,
-            ),
-            const SizedBox(height: 8),
-            GitViewModeSegment(
-              viewMode: state.viewMode,
-              onChanged: cubit.switchMode,
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _GitHeaderControls(state: state, cubit: cubit),
+              const SizedBox(height: 8),
+              GitViewModeSegment(
+                viewMode: state.viewMode,
+                onChanged: cubit.switchMode,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -59,13 +46,8 @@ class GitProjectHeader extends StatelessWidget {
 class _GitHeaderControls extends StatelessWidget {
   final GitViewState state;
   final GitViewCubit cubit;
-  final VoidCallback? onShowHistory;
 
-  const _GitHeaderControls({
-    required this.state,
-    required this.cubit,
-    this.onShowHistory,
-  });
+  const _GitHeaderControls({required this.state, required this.cubit});
 
   @override
   Widget build(BuildContext context) {
@@ -75,14 +57,8 @@ class _GitHeaderControls extends StatelessWidget {
           state: state,
           projectPath: cubit.projectPath,
         );
-        final sync = _SyncActionRow(
-          state: state,
-          cubit: cubit,
-          onShowHistory: onShowHistory,
-        );
-        // The history button takes 48px from the branch name, so the
-        // controls move to their own row earlier when it is shown.
-        if (constraints.maxWidth < (onShowHistory == null ? 280 : 330)) {
+        final sync = _SyncActionRow(state: state, cubit: cubit);
+        if (constraints.maxWidth < 280) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -121,14 +97,14 @@ class _BranchSelectorButton extends StatelessWidget {
             state.isWorktree && constraints.maxWidth > 240;
 
         return Material(
-          color: cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(14),
+          color: cs.surfaceContainer,
+          borderRadius: BorderRadius.circular(10),
           child: InkWell(
             key: const ValueKey('branch_selector_button'),
             onTap: projectPath != null
                 ? () => showBranchSelectorSheet(context, projectPath!)
                 : null,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
@@ -191,13 +167,8 @@ class _BranchSelectorButton extends StatelessWidget {
 class _SyncActionRow extends StatelessWidget {
   final GitViewState state;
   final GitViewCubit cubit;
-  final VoidCallback? onShowHistory;
 
-  const _SyncActionRow({
-    required this.state,
-    required this.cubit,
-    this.onShowHistory,
-  });
+  const _SyncActionRow({required this.state, required this.cubit});
 
   @override
   Widget build(BuildContext context) {
@@ -206,26 +177,6 @@ class _SyncActionRow extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (onShowHistory != null) ...[
-          IconButton.outlined(
-            key: const ValueKey('git_history_button'),
-            onPressed: onShowHistory,
-            tooltip: AppLocalizations.of(context).gitHistoryTooltip,
-            visualDensity: VisualDensity.compact,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(40, 40),
-              side: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant
-                    .withValues(alpha: 0.6),
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-            icon: const Icon(Icons.history, size: 18),
-          ),
-          const SizedBox(width: 8),
-        ],
         _CompactCountActionButton(
           key: const ValueKey('pull_button'),
           icon: Icons.download,

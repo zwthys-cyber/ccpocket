@@ -23,32 +23,21 @@ void useListAutoComplete(TextEditingController controller) {
     void onChanged() {
       if (isProcessing.value) return;
 
-      final value = controller.value;
-      final text = value.text;
+      final text = controller.text;
       final oldText = previousText.value;
       previousText.value = text;
 
-      // Never rewrite text while IME composition is active.
-      if (value.composing.isValid && !value.composing.isCollapsed) return;
+      // Only act when text grew (not on deletion or programmatic clear).
+      if (text.length <= oldText.length) return;
 
-      // Only act on a single-character newline insertion (Enter / Shift+Enter).
-      // Pasting multiline markdown ending in '\n' must never be mutated.
-      if (text.length != oldText.length + 1) return;
-
-      final cursorPos = value.selection.baseOffset;
+      final cursorPos = controller.selection.baseOffset;
       // Ignore if cursor position is invalid or not collapsed.
-      if (cursorPos < 1 || !value.selection.isCollapsed) return;
+      if (cursorPos < 1 || !controller.selection.isCollapsed) return;
 
-      // Confirm the single inserted character at cursorPos - 1 is '\n' and all
-      // surrounding text matches oldText unchanged.
+      // Check if a newline was just inserted at the cursor position.
       if (text[cursorPos - 1] != '\n') return;
-      if (text.substring(0, cursorPos - 1) !=
-              oldText.substring(0, cursorPos - 1) ||
-          text.substring(cursorPos) != oldText.substring(cursorPos - 1)) {
-        return;
-      }
 
-      final result = completeListAfterNewline(value);
+      final result = completeListAfterNewline(controller.value);
       if (result == null) return;
 
       isProcessing.value = true;

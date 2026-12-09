@@ -1,22 +1,12 @@
-import 'package:material_ui/material_ui.dart';
-
-import '../../project_setup/widgets/project_setup_action.dart';
+import 'package:flutter/material.dart';
 
 import '../../../theme/app_theme.dart';
 
 class DiffErrorState extends StatelessWidget {
   final String error;
   final String? errorCode;
-  final String? projectPath;
-  final VoidCallback? onInitialized;
 
-  const DiffErrorState({
-    super.key,
-    required this.error,
-    this.errorCode,
-    this.projectPath,
-    this.onInitialized,
-  });
+  const DiffErrorState({super.key, required this.error, this.errorCode});
 
   @override
   Widget build(BuildContext context) {
@@ -35,12 +25,6 @@ class DiffErrorState extends StatelessWidget {
           children: [
             Icon(icon, size: 48, color: color),
             const SizedBox(height: 12),
-            if (isGitUnavailable && projectPath != null)
-              ProjectSetupAction(
-                projectPath: projectPath!,
-                trust: false,
-                onDone: onInitialized,
-              ),
             Text(
               error,
               style: TextStyle(color: color),

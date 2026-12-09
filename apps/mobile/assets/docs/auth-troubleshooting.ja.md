@@ -1,11 +1,11 @@
 # Claude 認証トラブルシューティング
 
-Sozoro は Bridge マシン上に保存された Claude Code のログイン状態を使います。
+CC Pocket は Bridge マシン上に保存された Claude Code のログイン状態を使います。
 認証エラーが出たら、そのマシンで Claude Code に再ログインしてください。
 
 ## 手元に Bridge マシンがない場合
 
-Sozoro では、自宅の Mac mini や別の Mac を Bridge マシンとして動かしていることがあります。
+CC Pocket では、自宅の Mac mini や別の Mac を Bridge マシンとして動かしていることがあります。
 その場合でも、iPhone などから遠隔で Claude Code に再ログインできます。
 
 1. ターミナルアプリから Bridge マシンに接続
@@ -16,7 +16,7 @@ Sozoro では、自宅の Mac mini や別の Mac を Bridge マシンとして�
 5. サインインを完了する
 6. 必要なら結果をターミナルに貼り付ける
 
-次のリクエストから、Sozoro が新しいログイン状態を使います。
+次のリクエストから、CC Pocket が新しいログイン状態を使います。
 
 ## 手元に Bridge マシンがある場合
 

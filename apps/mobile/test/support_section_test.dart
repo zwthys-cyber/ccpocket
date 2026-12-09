@@ -1,8 +1,7 @@
 import 'package:ccpocket/features/settings/widgets/support_section.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/services/revenuecat_service.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20,7 +19,7 @@ Widget _wrap(RevenueCatService revenueCatService) {
   return RepositoryProvider<RevenueCatService>.value(
     value: revenueCatService,
     child: MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: const Scaffold(body: SupportSectionCard()),
     ),
@@ -99,7 +98,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(l.supportEntryActiveTitle), findsOneWidget);
-    expect(find.textContaining('Sozoro'), findsOneWidget);
+    expect(find.textContaining('CC Pocket'), findsOneWidget);
     expect(find.text('Supporter Monthly'), findsNothing);
   });
 }

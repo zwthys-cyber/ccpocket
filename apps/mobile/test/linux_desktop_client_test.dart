@@ -1,7 +1,8 @@
+import 'package:ccpocket/l10n/app_localizations.dart';
 import 'package:ccpocket/screens/qr_scan_screen.dart';
 import 'package:ccpocket/services/fcm_service.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -26,7 +27,14 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
 
-    await tester.pumpWidget(const MaterialApp(home: QrScanScreen()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: Locale('en'),
+        home: QrScanScreen(),
+      ),
+    );
 
     expect(
       find.textContaining('QR camera scan is not available'),

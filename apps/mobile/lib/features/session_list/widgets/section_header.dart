@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 class SectionHeader extends StatelessWidget {
   final IconData icon;
@@ -18,33 +18,41 @@ class SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, top: 14, bottom: 6),
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: color.withValues(alpha: 0.78)),
-          const SizedBox(width: 6),
-          Flexible(
-            fit: FlexFit.tight,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.6,
-                color: color,
-              ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: SizedBox.square(
+              dimension: 30,
+              child: Icon(icon, size: 17, color: color),
             ),
           ),
-          if (trailing != null && shrinkTrailingToFit) ...[
-            const SizedBox(width: 8),
-            Flexible(
-              fit: FlexFit.tight,
-              child: Align(alignment: Alignment.centerRight, child: trailing!),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.titleMedium,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-          ] else if (trailing != null) ...[
+          ),
+          if (trailing != null) ...[
             const SizedBox(width: 8),
-            trailing!,
+            if (shrinkTrailingToFit)
+              Flexible(
+                flex: 2,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: trailing!,
+                ),
+              ),
+            if (!shrinkTrailingToFit) trailing!,
           ],
         ],
       ),

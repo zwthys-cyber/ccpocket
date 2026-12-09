@@ -11,10 +11,9 @@ import 'package:ccpocket/services/draft_service.dart';
 import 'package:ccpocket/services/prompt_history_service.dart';
 import 'package:ccpocket/features/settings/state/settings_cubit.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol_finders/patrol_finders.dart';
@@ -34,8 +33,6 @@ class MockBridgeService extends BridgeService {
   final _sessionListController =
       StreamController<List<SessionInfo>>.broadcast();
   final sentMessages = <ClientMessage>[];
-  Object? inputQueueError;
-  Completer<void>? inputQueueGate;
 
   void emitMessage(ServerMessage msg, {String? sessionId}) {
     _taggedController.add((msg, sessionId));
@@ -78,30 +75,7 @@ class MockBridgeService extends BridgeService {
   }
 
   @override
-  Future<List<ClientMessage>> pendingInputMessagesForSession(
-    String sessionId,
-  ) async => const [];
-
-  @override
-  Future<void> queueInput(ClientMessage message) async {
-    await inputQueueGate?.future;
-    final error = inputQueueError;
-    if (error != null) throw error;
-    send(message);
-  }
-
-  @override
-  bool inputDeliveryWasAttempted({
-    required String sessionId,
-    required String clientMessageId,
-  }) => false;
-
-  @override
-  void interrupt(String sessionId, {bool retract = false}) {
-    interruptCalls.add((sessionId: sessionId, retract: retract));
-  }
-
-  final interruptCalls = <({String sessionId, bool retract})>[];
+  void interrupt(String sessionId) {}
 
   @override
   void stopSession(String sessionId) {}
@@ -163,7 +137,7 @@ Future<Widget> _buildTestSessionScreen({
   });
   final prefs = await SharedPreferences.getInstance();
   return MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -360,7 +334,7 @@ Future<void> setupPlanApproval(
 /// corresponding permission requests, then a waitingApproval status.
 ///
 /// After setup the cubit holds two pending PermissionRequests (tool-1 and
-/// tool-2). The oldest one received (tool-1) is shown in the approval bar.
+/// tool-2). The *last* one received (tool-2) is shown in the approval bar.
 Future<void> setupMultiApproval(
   PatrolTester $,
   MockBridgeService bridge,
@@ -402,7 +376,7 @@ Future<void> setupMultiApproval(
 }
 
 /// Approve the currently shown permission and simulate the bridge returning
-/// a tool result for it, so [_emitNextPendingInputOrNone] can correctly mark it
+/// a tool result for it, so [_emitNextApprovalOrNone] can correctly mark it
 /// as resolved in subsequent calls.
 Future<void> approveAndEmitResult(
   PatrolTester $,

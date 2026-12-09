@@ -1,14 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../models/messages.dart';
 import '../../../models/new_session_tab.dart';
 import '../../../services/bridge_service.dart';
-import '../services/recent_session_filter_store.dart';
-import 'recent_session_filters.dart';
 import 'session_list_state.dart';
 
 const _collapsedProjectPathsKey = 'session_list_collapsed_project_paths';
@@ -29,81 +26,14 @@ String recentSessionPinKey(RecentSession session) => sessionPinKey(
   sessionId: session.sessionId,
 );
 
-/// Whether sessions of [provider] can be pinned.
-bool isPinnableProvider(String? provider) => true;
-
 String? runningSessionPinKey(SessionInfo session) {
   final providerSessionId = session.claudeSessionId;
   if (providerSessionId == null || providerSessionId.isEmpty) return null;
-  if (!isPinnableProvider(session.provider)) return null;
   return sessionPinKey(
     provider: session.provider,
     projectPath: session.projectPath,
     sessionId: providerSessionId,
   );
-}
-
-/// Parse the provider-qualified identity from a [sessionPinKey].
-RecentSessionRef? recentSessionRefFromPinKey(String key) {
-  final parts = key.split('\n');
-  if (parts.length < 3) return null;
-  final provider = parts.first;
-  final sessionId = parts.last;
-  if (sessionId.isEmpty ||
-      (provider != Provider.claude.value &&
-          provider != Provider.codex.value &&
-          provider != Provider.antigravity.value)) {
-    return null;
-  }
-  return (provider: provider, sessionId: sessionId);
-}
-
-/// The Bridge's form of a stored pin key, or null for a malformed key.
-PinnedSessionEntry? pinnedSessionEntryFromKey(String key) {
-  final ref = recentSessionRefFromPinKey(key);
-  if (ref == null) return null;
-  final parts = key.split('\n');
-  return (
-    provider: ref.provider,
-    sessionId: ref.sessionId,
-    projectPath: parts.sublist(1, parts.length - 1).join('\n'),
-  );
-}
-
-/// Provider-qualified identity (`provider:sessionId`) of a stored pin key.
-///
-/// Pins are matched by this identity rather than the full key, because the
-/// key also contains a `projectPath` that differs between a running worktree
-/// session, the repository-grouped listing and the Codex `thread/list` shape.
-String? pinIdentityFromKey(String key) {
-  final ref = recentSessionRefFromPinKey(key);
-  return ref == null ? null : '${ref.provider}:${ref.sessionId}';
-}
-
-String recentSessionPinIdentity(RecentSession session) =>
-    '${session.provider ?? Provider.claude.value}:${session.sessionId}';
-
-String? runningSessionPinIdentity(SessionInfo session) {
-  final providerSessionId = session.claudeSessionId;
-  if (providerSessionId == null || providerSessionId.isEmpty) return null;
-  return '${session.provider ?? Provider.claude.value}:$providerSessionId';
-}
-
-/// Identities of every stored pin key.
-Set<String> pinIdentitiesOf(Iterable<String> pinKeys) =>
-    pinKeys.map(pinIdentityFromKey).nonNulls.toSet();
-
-/// Toggle the pin for [key]: removes every stored key sharing its identity,
-/// or adds [key] when none was stored.
-Set<String> togglePinKey(Set<String> pinKeys, String key) {
-  final identity = pinIdentityFromKey(key);
-  final next = {...pinKeys};
-  final removed = identity == null
-      ? next.remove(key)
-      : (next..removeWhere((k) => pinIdentityFromKey(k) == identity)).length !=
-            pinKeys.length;
-  if (!removed) next.add(key);
-  return next;
 }
 
 List<T> prioritizePinned<T>(
@@ -134,189 +64,27 @@ List<T> prioritizePinned<T>(
 /// a skeleton loading state.
 class SessionListCubit extends Cubit<SessionListState> {
   final BridgeService _bridge;
-  final RecentSessionFilterStore _filterStore;
   StreamSubscription<List<RecentSession>>? _recentSub;
   StreamSubscription<List<String>>? _projectHistorySub;
   StreamSubscription<ServerMessage>? _messageSub;
-  StreamSubscription<void>? _filtersAvailableSub;
-  StreamSubscription<bool>? _antigravitySub;
-  StreamSubscription<PinsMessage>? _pinsSub;
-  StreamSubscription<BridgeConnectionState>? _connectionSub;
   Timer? _searchDebounce;
   late final Future<void> _preferencesLoaded;
-  bool _preferencesLoadedDone = false;
-  Future<void> _filterPersistQueue = Future<void>.value();
 
-  /// Per-Bridge project filter selections loaded from preferences and kept in
-  /// sync on changes, so switching or reconnecting to a Bridge restores its
-  /// selection immediately.
-  final Map<String, Set<String>> _projectKeysByBridge = {};
-  String? _loadedProjectBridgeKey;
-
-  /// Guards against an asynchronous initial preference load overwriting filter
-  /// edits the user made right after startup.
-  bool _providerTouched = false;
-  bool _namedOnlyTouched = false;
-  bool _commonFiltersTouched = false;
-  bool _projectFiltersTouched = false;
-
-  /// Whether a first-page list request went out (possibly before the pinned
-  /// sessions or filters were loaded from preferences).
-  bool _hasRequestedList = false;
-
-  SessionListCubit({
-    required BridgeService bridge,
-    RecentSessionFilterStore filterStore = const RecentSessionFilterStore(),
-  }) : _bridge = bridge,
-       _filterStore = filterStore,
-       super(const SessionListState()) {
+  SessionListCubit({required BridgeService bridge})
+    : _bridge = bridge,
+      super(const SessionListState()) {
     _recentSub = _bridge.recentSessionsStream.listen(_onSessionsUpdate);
     _projectHistorySub = _bridge.projectHistoryStream.listen(
       _onProjectHistoryUpdate,
     );
     _messageSub = _bridge.messages.listen(_onBridgeMessage);
-    // A filtered request built while reconnecting goes out without the
-    // filters; ask again once the Bridge announces them.
-    _filtersAvailableSub = _bridge.recentSessionFiltersAvailable.listen((_) {
-      if (!isClosed &&
-          state.filters.hasEffectiveFilters(
-            hasSearchQuery: state.searchQuery.isNotEmpty,
-          )) {
-        if (!state.isInitialLoading && state.sessions.isEmpty) {
-          emit(state.copyWith(isInitialLoading: true));
-        }
-        _requestWithCurrentFilters();
-      }
-    });
-    // Antigravity rows and the Antigravity filter depend on a capability
-    // that arrives after the first request and can change while connected.
-    _antigravitySub = _bridge.antigravityAvailabilityChanged.listen((_) {
-      if (isClosed || !_hasRequestedList) return;
-      switch (state.providerFilter) {
-        case ProviderFilter.all || ProviderFilter.antigravity:
-          if (!state.isInitialLoading && state.sessions.isEmpty) {
-            emit(state.copyWith(isInitialLoading: true));
-          }
-          _requestWithCurrentFilters();
-        case ProviderFilter.claude || ProviderFilter.codex:
-          break;
-      }
-    });
-    // Pins live on the Bridge and are shared by its clients; the copy in
-    // preferences is what this device last saw (docs/pin-sync.md).
-    _pinsSub = _bridge.pinsStream.listen(_onBridgePins);
-    _connectionSub = _bridge.connectionStatus.listen((status) {
-      if (status == BridgeConnectionState.connected) {
-        _syncProjectFiltersForCurrentBridge();
-        _requestBridgePins();
-      }
-    });
     _preferencesLoaded = _loadPreferences();
-  }
-
-  String? get _currentBridgeKey =>
-      RecentSessionFilterStore.bridgeScopeKey(_bridge.lastUrl);
-
-  /// Restore the saved project selection when connecting to a Bridge or
-  /// switching to a different one. Returns true when the active project filter
-  /// changed.
-  bool _syncProjectFiltersForCurrentBridge() {
-    if (!_preferencesLoadedDone || isClosed) return false;
-    final bridgeKey = _currentBridgeKey;
-    if (bridgeKey == null || bridgeKey == _loadedProjectBridgeKey) {
-      return false;
-    }
-    _loadedProjectBridgeKey = bridgeKey;
-    _projectFiltersTouched = false;
-    final restoredProjects =
-        _projectKeysByBridge[bridgeKey] ?? const <String>{};
-    if (!setEquals(state.filters.projectKeys, restoredProjects)) {
-      emit(
-        state.copyWith(
-          filters: state.filters.copyWith(projectKeys: restoredProjects),
-        ),
-      );
-      return true;
-    }
-    return false;
-  }
-
-  /// Ask the Bridge for its pins, offering this device's pins as the seed
-  /// for a Bridge that has none yet. Sent on every (re)connect because
-  /// changes made by other clients are missed while disconnected.
-  Future<void> _requestBridgePins() async {
-    await _preferencesLoaded;
-    if (isClosed || !_bridge.isConnected) return;
-    _bridge.requestPins(
-      seedSessions: state.pinnedSessionKeys
-          .map(pinnedSessionEntryFromKey)
-          .nonNulls
-          .toList(),
-      seedProjects: state.pinnedProjectPaths.toList(),
-    );
-  }
-
-  void _onBridgePins(PinsMessage message) {
-    if (isClosed) return;
-    final sessionKeys = {
-      for (final pin in message.sessions)
-        sessionPinKey(
-          provider: pin.provider,
-          projectPath: pin.projectPath,
-          sessionId: pin.sessionId,
-        ),
-    };
-    final projectPaths = message.projects.toSet();
-    final oldIdentities = pinIdentitiesOf(state.pinnedSessionKeys);
-    final newIdentities = pinIdentitiesOf(sessionKeys);
-    final sessionsChanged =
-        oldIdentities.length != newIdentities.length ||
-        !oldIdentities.containsAll(newIdentities);
-    final projectsChanged =
-        projectPaths.length != state.pinnedProjectPaths.length ||
-        !projectPaths.containsAll(state.pinnedProjectPaths);
-    if (!sessionsChanged && !projectsChanged) return;
-
-    emit(
-      state.copyWith(
-        pinnedSessionKeys: sessionsChanged
-            ? sessionKeys
-            : state.pinnedSessionKeys,
-        pinnedProjectPaths: projectPaths,
-      ),
-    );
-    if (sessionsChanged) {
-      _pushPinnedSessionsToBridge();
-      unawaited(_persistStringSet(_pinnedSessionKeysKey, sessionKeys));
-    }
-    if (projectsChanged) {
-      unawaited(_persistStringSet(_pinnedProjectPathsKey, projectPaths));
-    }
-    // Pins define the pinned-only result set, and a pin added elsewhere may
-    // be outside the loaded pages. A pin on a loaded session needs no
-    // request (re-requesting would drop the loaded pages).
-    final loaded = state.sessions.map(recentSessionPinIdentity).toSet();
-    final addedUnloaded = newIdentities
-        .difference(oldIdentities)
-        .difference(loaded)
-        .isNotEmpty;
-    if (_hasRequestedList && (addedUnloaded || state.filters.pinnedOnly)) {
-      if (!state.isInitialLoading &&
-          (state.filters.pinnedOnly || state.sessions.isEmpty)) {
-        emit(state.copyWith(isInitialLoading: true));
-      }
-      _requestWithCurrentFilters();
-    }
   }
 
   Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     final providerStr = prefs.getString('session_list_provider');
     final namedOnly = prefs.getBool('session_list_named_only');
-    final commonFilters = _filterStore.loadCommonFilters(prefs);
-    final storedProjectsByBridge = _filterStore.loadProjectFiltersByBridge(
-      prefs,
-    );
     final collapsedProjectPaths =
         prefs.getStringList(_collapsedProjectPathsKey)?.toSet() ??
         const <String>{};
@@ -326,164 +94,27 @@ class SessionListCubit extends Cubit<SessionListState> {
         prefs.getStringList(_pinnedProjectPathsKey)?.toSet() ??
         const <String>{};
 
-    final provider = ProviderFilter.values.firstWhere(
-      (filter) => filter.name == providerStr,
-      orElse: () => ProviderFilter.all,
-    );
+    var provider = ProviderFilter.all;
+    if (providerStr == ProviderFilter.claude.name) {
+      provider = ProviderFilter.claude;
+    } else if (providerStr == ProviderFilter.codex.name) {
+      provider = ProviderFilter.codex;
+    }
 
     if (isClosed) return;
-
-    // Merge stored per-Bridge project selections without clobbering edits made
-    // before preferences finished loading.
-    final touchedByBridge = Map<String, Set<String>>.from(_projectKeysByBridge);
-    _projectKeysByBridge
-      ..clear()
-      ..addAll(storedProjectsByBridge);
-    for (final entry in touchedByBridge.entries) {
-      if (entry.value.isEmpty) {
-        _projectKeysByBridge.remove(entry.key);
-      } else {
-        _projectKeysByBridge[entry.key] = entry.value;
-      }
-    }
-    _preferencesLoadedDone = true;
-
-    final currentBridgeKey = _currentBridgeKey;
-    final prevProvider = state.providerFilter;
-    final prevNamedOnly = state.namedOnly;
-    final prevFilters = state.filters;
-
-    final nextProvider = _providerTouched ? prevProvider : provider;
-    final nextNamedOnly = _namedOnlyTouched
-        ? prevNamedOnly
-        : (namedOnly ?? false);
-
-    final Set<String> nextProjectKeys;
-    if (_projectFiltersTouched) {
-      nextProjectKeys = prevFilters.projectKeys;
-      if (currentBridgeKey != null) {
-        _loadedProjectBridgeKey = currentBridgeKey;
-        if (nextProjectKeys.isEmpty) {
-          _projectKeysByBridge.remove(currentBridgeKey);
-        } else {
-          _projectKeysByBridge[currentBridgeKey] = {...nextProjectKeys};
-        }
-      }
-    } else if (currentBridgeKey != null) {
-      _loadedProjectBridgeKey = currentBridgeKey;
-      nextProjectKeys =
-          _projectKeysByBridge[currentBridgeKey] ?? const <String>{};
-    } else {
-      nextProjectKeys = prevFilters.projectKeys;
-    }
-
-    final nextFilters = _commonFiltersTouched
-        ? prevFilters.copyWith(projectKeys: nextProjectKeys)
-        : commonFilters.copyWith(projectKeys: nextProjectKeys);
-
-    final filtersAffectRequest = _filtersDifferForRequest(
-      prevProvider: prevProvider,
-      nextProvider: nextProvider,
-      prevNamedOnly: prevNamedOnly,
-      nextNamedOnly: nextNamedOnly,
-      prevFilters: prevFilters,
-      nextFilters: nextFilters,
-      hasSearchQuery: state.searchQuery.isNotEmpty,
-    );
-
-    final shouldReRequest =
-        _hasRequestedList &&
-        (pinnedSessionKeys.isNotEmpty || filtersAffectRequest);
     emit(
       state.copyWith(
-        providerFilter: nextProvider,
-        namedOnly: nextNamedOnly,
-        filters: nextFilters,
+        providerFilter: provider,
+        namedOnly: namedOnly ?? false,
         collapsedProjectPaths: collapsedProjectPaths,
         pinnedSessionKeys: pinnedSessionKeys,
         pinnedProjectPaths: pinnedProjectPaths,
-        isInitialLoading:
-            state.isInitialLoading ||
-            (shouldReRequest &&
-                (filtersAffectRequest || state.sessions.isEmpty)),
       ),
-    );
-    _pushPinnedSessionsToBridge();
-    // The first page may have been requested before preferences loaded; ask
-    // again so restored pins and filters apply to the listing.
-    if (shouldReRequest) {
-      _requestWithCurrentFilters();
-    }
-    // The connection may have been established while preferences loaded.
-    unawaited(_requestBridgePins());
-  }
-
-  static bool _filtersDifferForRequest({
-    required ProviderFilter prevProvider,
-    required ProviderFilter nextProvider,
-    required bool prevNamedOnly,
-    required bool nextNamedOnly,
-    required RecentSessionFilters prevFilters,
-    required RecentSessionFilters nextFilters,
-    required bool hasSearchQuery,
-  }) {
-    if (prevProvider != nextProvider || prevNamedOnly != nextNamedOnly) {
-      return true;
-    }
-    if (!setEquals(prevFilters.projectKeys, nextFilters.projectKeys)) {
-      return true;
-    }
-    if (prevFilters.dateFilter != nextFilters.dateFilter) {
-      return true;
-    }
-    if (nextFilters.dateFilter != null &&
-        prevFilters.dateField != nextFilters.dateField) {
-      return true;
-    }
-    if (prevFilters.pinnedOnly != nextFilters.pinnedOnly) {
-      return true;
-    }
-    if (hasSearchQuery &&
-        prevFilters.searchContent != nextFilters.searchContent) {
-      return true;
-    }
-    return false;
-  }
-
-  void _pushPinnedSessionsToBridge() {
-    _bridge.setPinnedRecentSessions(
-      state.pinnedSessionKeys.map(recentSessionRefFromPinKey).nonNulls,
     );
   }
 
   void _onSessionsUpdate(List<RecentSession> sessions) {
     final response = _bridge.lastRecentSessionsMessage;
-    // BridgeService clears its bridge-scoped state on disconnect or Bridge
-    // switch by resetting lastRecentSessionsMessage to null and publishing an
-    // empty list. Treat that as returning to initial loading instead of an
-    // empty server response so the next connection never flashes an empty
-    // state before recent_sessions arrives.
-    if (response == null && sessions.isEmpty) {
-      _searchDebounce?.cancel();
-      _hasRequestedList = false;
-      _loadedProjectBridgeKey = null;
-      _projectFiltersTouched = false;
-      emit(
-        state.copyWith(
-          sessions: const [],
-          searchQuery: '',
-          hasMore: false,
-          isLoadingMore: false,
-          isInitialLoading: true,
-          accumulatedProjectPaths: const {},
-          loadingProjectPaths: const {},
-          exhaustedProjectPaths: const {},
-          projectSessionDisplayLimits: const {},
-          filters: state.filters.copyWith(projectKeys: const {}),
-        ),
-      );
-      return;
-    }
     final projectPath = response?.projectFilterKey;
     final isProjectPage =
         response?.requestScope == 'project' &&
@@ -502,6 +133,7 @@ class SessionListCubit extends Cubit<SessionListState> {
       emit(
         state.copyWith(
           sessions: sessions,
+          isInitialLoading: false,
           accumulatedProjectPaths: merged,
           loadingProjectPaths: {...state.loadingProjectPaths}
             ..remove(projectPath),
@@ -565,157 +197,16 @@ class SessionListCubit extends Cubit<SessionListState> {
 
   // ---- Filter commands (all trigger server re-fetch) ----
 
-  /// Switch to a single project filter (or none). Resets sessions on the
-  /// server side and fetches from offset 0 for the selected project.
+  /// Switch project filter. Resets sessions on the server side and fetches
+  /// from offset 0 for the selected project.
   void selectProject(String? projectPath) {
-    setProjectFilters({?projectPath});
-  }
-
-  /// Select any number of projects. Two or more require
-  /// [BridgeService.supportsRecentSessionFilters].
-  void setProjectFilters(Set<String> projectKeys) {
-    _updateFilters(
-      state.filters.copyWith(
-        projectKeys: projectKeys.where((key) => key.isNotEmpty).toSet(),
-      ),
+    emit(state.copyWith(isInitialLoading: true));
+    _bridge.switchFilter(
+      projectPath: projectPath,
+      provider: _providerToString(state.providerFilter),
+      namedOnly: state.namedOnly ? true : null,
+      searchQuery: state.searchQuery.isNotEmpty ? state.searchQuery : null,
     );
-  }
-
-  void setDateFilter(RecentDateFilter? dateFilter) {
-    _updateFilters(
-      dateFilter == null
-          ? state.filters.copyWith(clearDateFilter: true)
-          : state.filters.copyWith(dateFilter: dateFilter),
-    );
-  }
-
-  void togglePinnedOnly() {
-    _updateFilters(
-      state.filters.copyWith(pinnedOnly: !state.filters.pinnedOnly),
-    );
-  }
-
-  /// Apply everything the advanced search screen edits in one request.
-  void applyAdvancedSearch({
-    required String searchQuery,
-    required RecentSessionFilters filters,
-    required ProviderFilter providerFilter,
-    required bool namedOnly,
-  }) {
-    _searchDebounce?.cancel();
-    final providerChanged = providerFilter != state.providerFilter;
-    final namedChanged = namedOnly != state.namedOnly;
-    final projectsChanged = !setEquals(
-      filters.projectKeys,
-      state.filters.projectKeys,
-    );
-    final commonChanged = _commonFieldsDiffer(filters, state.filters);
-    if (providerChanged) _providerTouched = true;
-    if (namedChanged) _namedOnlyTouched = true;
-    if (projectsChanged) _projectFiltersTouched = true;
-    if (commonChanged) _commonFiltersTouched = true;
-    emit(
-      state.copyWith(
-        searchQuery: searchQuery,
-        filters: filters,
-        providerFilter: providerFilter,
-        namedOnly: namedOnly,
-        isInitialLoading: true,
-      ),
-    );
-    _requestWithCurrentFilters();
-    if (providerChanged || namedChanged) {
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.setString('session_list_provider', providerFilter.name);
-        prefs.setBool('session_list_named_only', namedOnly);
-      });
-    }
-    if (commonChanged || projectsChanged) {
-      _persistFilters(
-        filters,
-        saveCommon: commonChanged,
-        saveProjects: projectsChanged,
-      );
-    }
-  }
-
-  /// Clear search text and every filter except the AI tool preference.
-  void clearFilters() {
-    _searchDebounce?.cancel();
-    _namedOnlyTouched = true;
-    _commonFiltersTouched = true;
-    _projectFiltersTouched = true;
-    const cleared = RecentSessionFilters();
-    emit(
-      state.copyWith(
-        searchQuery: '',
-        filters: cleared,
-        namedOnly: false,
-        isInitialLoading: true,
-      ),
-    );
-    _requestWithCurrentFilters();
-    SharedPreferences.getInstance().then(
-      (prefs) => prefs.setBool('session_list_named_only', false),
-    );
-    _persistFilters(cleared, saveCommon: true, saveProjects: true);
-  }
-
-  void _updateFilters(RecentSessionFilters next) {
-    if (next == state.filters) return;
-    final projectsChanged = !setEquals(
-      next.projectKeys,
-      state.filters.projectKeys,
-    );
-    final commonChanged = _commonFieldsDiffer(next, state.filters);
-    if (projectsChanged) _projectFiltersTouched = true;
-    if (commonChanged) _commonFiltersTouched = true;
-    emit(state.copyWith(filters: next, isInitialLoading: true));
-    _requestWithCurrentFilters();
-    _persistFilters(
-      next,
-      saveCommon: commonChanged,
-      saveProjects: projectsChanged,
-    );
-  }
-
-  static bool _commonFieldsDiffer(
-    RecentSessionFilters a,
-    RecentSessionFilters b,
-  ) =>
-      a.dateFilter != b.dateFilter ||
-      a.dateField != b.dateField ||
-      a.pinnedOnly != b.pinnedOnly ||
-      a.searchContent != b.searchContent;
-
-  void _persistFilters(
-    RecentSessionFilters filters, {
-    required bool saveCommon,
-    required bool saveProjects,
-  }) {
-    final bridgeKey = saveProjects ? _currentBridgeKey : null;
-    if (bridgeKey != null) {
-      if (filters.projectKeys.isEmpty) {
-        _projectKeysByBridge.remove(bridgeKey);
-      } else {
-        _projectKeysByBridge[bridgeKey] = {...filters.projectKeys};
-      }
-      _loadedProjectBridgeKey = bridgeKey;
-    }
-    if (!saveCommon && bridgeKey == null) return;
-    _filterPersistQueue = _filterPersistQueue.then((_) async {
-      await _preferencesLoaded;
-      final prefs = await SharedPreferences.getInstance();
-      if (saveCommon) {
-        await _filterStore.saveCommonFilters(prefs, filters);
-      }
-      if (bridgeKey != null) {
-        await _filterStore.saveProjectFiltersByBridge(
-          prefs,
-          _projectKeysByBridge,
-        );
-      }
-    });
   }
 
   /// Set search query with debounce (server-side).
@@ -729,25 +220,22 @@ class SessionListCubit extends Cubit<SessionListState> {
     });
   }
 
-  /// Toggle provider filter: All → Codex → Claude → (Antigravity) → All.
+  /// Toggle provider filter: All → Codex → Claude → All.
   void toggleProviderFilter({List<ProviderFilter>? allowedFilters}) {
     final options = allowedFilters == null || allowedFilters.isEmpty
-        ? providerFiltersForEnabledTabs(
-            defaultNewSessionTabs,
-            supportsAntigravity: _bridge.supportsAntigravity,
-          )
+        ? const [
+            ProviderFilter.all,
+            ProviderFilter.codex,
+            ProviderFilter.claude,
+          ]
         : allowedFilters;
-    // An Antigravity filter without the capability is shown as All.
-    final currentIndex = options.indexOf(
-      coerceProviderFilter(state.providerFilter, options),
-    );
+    final currentIndex = options.indexOf(state.providerFilter);
     final next = options[(currentIndex + 1) % options.length];
     setProviderFilter(next);
   }
 
   void setProviderFilter(ProviderFilter next) {
     if (state.providerFilter == next) return;
-    _providerTouched = true;
     emit(state.copyWith(providerFilter: next, isInitialLoading: true));
     _requestWithCurrentFilters();
     // Persist preference in background (fire-and-forget).
@@ -756,19 +244,8 @@ class SessionListCubit extends Cubit<SessionListState> {
     );
   }
 
-  /// Drop a filter the enabled agents setting no longer allows.
-  ///
-  /// The Antigravity capability is deliberately not considered here: it
-  /// arrives after connecting and can come and go, so a saved Antigravity
-  /// filter is kept and only treated as All while the capability is missing.
-  void applyEnabledAgents(
-    List<NewSessionTab> enabledTabs, {
-    required bool antigravity,
-  }) {
-    final allowed = providerFiltersForEnabledTabs(
-      enabledTabs,
-      supportsAntigravity: antigravity,
-    );
+  void applyEnabledAgents(List<NewSessionTab> enabledTabs) {
+    final allowed = providerFiltersForEnabledTabs(enabledTabs);
     final next = coerceProviderFilter(state.providerFilter, allowed);
     setProviderFilter(next);
   }
@@ -776,7 +253,6 @@ class SessionListCubit extends Cubit<SessionListState> {
   /// Toggle named-only filter on/off.
   void toggleNamedOnly() async {
     final next = !state.namedOnly;
-    _namedOnlyTouched = true;
     emit(state.copyWith(namedOnly: next, isInitialLoading: true));
     _requestWithCurrentFilters();
     // Persist preference in background (fire-and-forget).
@@ -797,15 +273,8 @@ class SessionListCubit extends Cubit<SessionListState> {
         state.loadingProjectPaths.contains(projectPath)) {
       return;
     }
-    // Pinned extras and merged Antigravity rows are not part of the loaded
-    // pages, so they must not shift the project-scoped offset.
     final loadedCount = state.sessions
-        .where(
-          (session) =>
-              session.workspaceGroupKey == projectPath &&
-              !_bridge.isPinnedRecentExtra(session) &&
-              !_bridge.isMergedAntigravityRecent(session),
-        )
+        .where((session) => session.workspaceGroupKey == projectPath)
         .length;
     final currentLimit =
         state.projectSessionDisplayLimits[projectPath] ??
@@ -847,20 +316,17 @@ class SessionListCubit extends Cubit<SessionListState> {
   }
 
   bool isRecentSessionPinned(RecentSession session) =>
-      pinIdentitiesOf(state.pinnedSessionKeys)
-          .contains(recentSessionPinIdentity(session));
+      state.pinnedSessionKeys.contains(recentSessionPinKey(session));
 
   bool isRunningSessionPinned(SessionInfo session) {
-    final identity = runningSessionPinIdentity(session);
-    return identity != null &&
-        pinIdentitiesOf(state.pinnedSessionKeys).contains(identity);
+    final key = runningSessionPinKey(session);
+    return key != null && state.pinnedSessionKeys.contains(key);
   }
 
   bool isProjectPinned(String projectPath) =>
       state.pinnedProjectPaths.contains(projectPath);
 
   Future<void> toggleRecentSessionPinned(RecentSession session) async {
-    if (!isPinnableProvider(session.provider)) return;
     await _preferencesLoaded;
     if (isClosed) return;
     await _toggleSessionPin(recentSessionPinKey(session));
@@ -875,20 +341,9 @@ class SessionListCubit extends Cubit<SessionListState> {
   }
 
   Future<void> _toggleSessionPin(String key) async {
-    final next = togglePinKey(state.pinnedSessionKeys, key);
+    final next = {...state.pinnedSessionKeys};
+    if (!next.remove(key)) next.add(key);
     emit(state.copyWith(pinnedSessionKeys: next));
-    _pushPinnedSessionsToBridge();
-    final entry = pinnedSessionEntryFromKey(key);
-    if (entry != null) {
-      _bridge.setSessionPin(entry, pinned: next.contains(key));
-    }
-    // Pins define the pinned-only result set.
-    if (state.filters.pinnedOnly) {
-      if (!state.isInitialLoading && state.sessions.isEmpty) {
-        emit(state.copyWith(isInitialLoading: true));
-      }
-      _requestWithCurrentFilters();
-    }
     await _persistStringSet(_pinnedSessionKeysKey, next);
   }
 
@@ -899,7 +354,6 @@ class SessionListCubit extends Cubit<SessionListState> {
     final next = {...state.pinnedProjectPaths};
     if (!next.remove(projectPath)) next.add(projectPath);
     emit(state.copyWith(pinnedProjectPaths: next));
-    _bridge.setProjectPin(projectPath, pinned: next.contains(projectPath));
     await _persistStringSet(_pinnedProjectPathsKey, next);
   }
 
@@ -911,27 +365,15 @@ class SessionListCubit extends Cubit<SessionListState> {
 
   /// Request fresh data from the server.
   void refresh() {
-    final projectFiltersChanged = _syncProjectFiltersForCurrentBridge();
-    if (!state.isInitialLoading &&
-        (projectFiltersChanged || state.sessions.isEmpty)) {
-      emit(state.copyWith(isInitialLoading: true));
-    }
     _bridge.requestSessionList();
     _requestWithCurrentFilters();
     _bridge.requestProjectHistory();
     _bridge.requestProjects();
   }
 
-  /// Clear connection-scoped state on disconnect while keeping device-local
-  /// filter preferences so reconnecting behaves like restarting the app.
-  ///
-  /// Bridge-scoped project selections are cleared in memory and reloaded for
-  /// whichever Bridge the user connects to next.
+  /// Reset all filter state (used on disconnect).
   void resetFilters() {
     _searchDebounce?.cancel();
-    _hasRequestedList = false;
-    _loadedProjectBridgeKey = null;
-    _projectFiltersTouched = false;
     emit(
       state.copyWith(
         sessions: const [],
@@ -942,7 +384,8 @@ class SessionListCubit extends Cubit<SessionListState> {
         projectSessionDisplayLimits: const {},
         isLoadingMore: false,
         isInitialLoading: true,
-        filters: state.filters.copyWith(projectKeys: const {}),
+        providerFilter: ProviderFilter.all,
+        namedOnly: false,
       ),
     );
   }
@@ -964,60 +407,19 @@ class SessionListCubit extends Cubit<SessionListState> {
 
   /// Send a re-fetch request with all current filters applied.
   void _requestWithCurrentFilters() {
-    _hasRequestedList = true;
-    final filters = state.filters;
-    final supportsExtra = _bridge.supportsRecentSessionFilters;
-    final projectKeys = filters.projectKeys.toList()..sort();
-    // Without the capability only one project can be sent.
-    final singleProject = projectKeys.length == 1 || !supportsExtra
-        ? projectKeys.firstOrNull
-        : null;
-    final dateFilter = filters.dateFilter;
     _bridge.switchFilter(
-      projectPath: singleProject,
-      provider: _providerToString(
-        state.providerFilter,
-        supportsAntigravity: _bridge.supportsAntigravity,
-      ),
+      projectPath: _bridge.currentProjectFilter,
+      provider: _providerToString(state.providerFilter),
       namedOnly: state.namedOnly ? true : null,
       searchQuery: state.searchQuery.isNotEmpty ? state.searchQuery : null,
-      extraFilters: RecentSessionsExtraFilters(
-        // Kept even when only the first project can be sent, so the request
-        // counts as filtered and is repeated once the capability arrives.
-        projectKeys: projectKeys.length > 1 ? projectKeys : const [],
-        // Resolved at send time so "today" stays current on later pages.
-        resolveDateRange: dateFilter == null
-            ? null
-            : () {
-                final range = dateFilter.resolve(DateTime.now());
-                return (
-                  after: range.start.toUtc().toIso8601String(),
-                  before: range.end?.toUtc().toIso8601String(),
-                );
-              },
-        dateField:
-            dateFilter != null && filters.dateField == RecentDateField.created
-            ? 'created'
-            : null,
-        pinnedOnly: filters.pinnedOnly,
-        // Pinned only means pinned sessions; favorite projects are a
-        // shortcut in the project picker, not part of this filter.
-        searchContent: filters.searchContent && state.searchQuery.isNotEmpty,
-      ),
     );
   }
 
   /// Convert [ProviderFilter] enum to the wire-format string (or null for all).
-  static String? _providerToString(
-    ProviderFilter f, {
-    required bool supportsAntigravity,
-  }) => switch (f) {
+  static String? _providerToString(ProviderFilter f) => switch (f) {
     ProviderFilter.all => null,
-    ProviderFilter.claude => Provider.claude.value,
-    ProviderFilter.codex => Provider.codex.value,
-    // Without the capability the Bridge has no Antigravity rows; list all.
-    ProviderFilter.antigravity =>
-      supportsAntigravity ? Provider.antigravity.value : null,
+    ProviderFilter.claude => 'claude',
+    ProviderFilter.codex => 'codex',
   };
 
   @override
@@ -1026,28 +428,22 @@ class SessionListCubit extends Cubit<SessionListState> {
     _recentSub?.cancel();
     _projectHistorySub?.cancel();
     _messageSub?.cancel();
-    _filtersAvailableSub?.cancel();
-    _antigravitySub?.cancel();
-    _pinsSub?.cancel();
-    _connectionSub?.cancel();
     return super.close();
   }
 }
 
-/// Provider filters to offer: one per enabled agent, and All when there is
-/// more than one. [supportsAntigravity] is true when Antigravity is enabled
-/// in settings and the Bridge advertises `antigravity_v1`.
 List<ProviderFilter> providerFiltersForEnabledTabs(
-  List<NewSessionTab> enabledTabs, {
-  required bool supportsAntigravity,
-}) {
-  final agents = enabledAgents(enabledTabs, antigravity: supportsAntigravity);
-  final filters = [
-    if (agents.contains(NewSessionTab.codex)) ProviderFilter.codex,
-    if (agents.contains(NewSessionTab.claude)) ProviderFilter.claude,
-    if (agents.contains(NewSessionTab.antigravity)) ProviderFilter.antigravity,
-  ];
-  return filters.length == 1 ? filters : [ProviderFilter.all, ...filters];
+  List<NewSessionTab> enabledTabs,
+) {
+  return switch (enabledAgentsModeFromTabs(enabledTabs)) {
+    EnabledAgentsMode.both => const [
+      ProviderFilter.all,
+      ProviderFilter.codex,
+      ProviderFilter.claude,
+    ],
+    EnabledAgentsMode.codex => const [ProviderFilter.codex],
+    EnabledAgentsMode.claude => const [ProviderFilter.claude],
+  };
 }
 
 ProviderFilter coerceProviderFilter(

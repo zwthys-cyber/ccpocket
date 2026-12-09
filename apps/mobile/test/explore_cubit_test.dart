@@ -5,13 +5,13 @@ import 'package:ccpocket/features/explore/explore_screen.dart';
 import 'package:ccpocket/features/explore/state/explore_state.dart';
 import 'package:ccpocket/features/file_peek/file_peek_sheet.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:ccpocket/features/explore/state/explore_cubit.dart';
+import 'package:ccpocket/features/explore/widgets/explore_empty_state.dart';
 import 'package:ccpocket/features/explore/widgets/explore_entry_tile.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/services/bridge_service.dart';
 import 'package:ccpocket/theme/app_theme.dart';
@@ -204,10 +204,24 @@ void main() {
     });
   });
 
+  group('ExploreEmptyState', () {
+    testWidgets('renders empty state copy', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: ExploreEmptyState())),
+      );
+
+      expect(find.text('No files to explore'), findsOneWidget);
+      expect(
+        find.textContaining('No visible files were found'),
+        findsOneWidget,
+      );
+    });
+  });
+
   testWidgets('hides file actions when sharing is unsupported', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ExploreEntryTile(
@@ -228,7 +242,7 @@ void main() {
   testWidgets('shows ignored files with a muted label', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ExploreEntryTile(
@@ -265,7 +279,7 @@ void main() {
           value: bridge,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: ExploreScreen(
               sessionId: 'session-1',
@@ -323,7 +337,7 @@ void main() {
           value: bridge,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: const ExploreScreen(
               sessionId: 'session-1',
@@ -370,7 +384,7 @@ void main() {
           value: bridge,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: const ExploreScreen(
               sessionId: 'session-1',
@@ -424,7 +438,7 @@ void main() {
           value: bridge,
           child: MaterialApp(
             theme: AppTheme.darkTheme,
-            localizationsDelegates: appLocalizationsDelegates,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: const ExploreScreen(
               sessionId: 'session-1',

@@ -1,3 +1,10 @@
+## [1.141.1] - 2026-12-10
+
+### Fixed
+- Restore the complete 1.140.13+276 mobile client: Mist Blue themes, screens, controls, icons, fonts, localization and stored setting keys.
+- Retain authenticated Gallery uploads in the restored client; keep build 276's authenticated deletion and duplicate-request handling.
+- Keep the upgraded Bridge source unchanged. This corrective IPA deliberately excludes the upstream mobile UI migration shipped in 1.141.0.
+
 ## [1.141.0] - 2026-12-10
 
 ### Added

@@ -1,6 +1,8 @@
+import 'package:ccpocket/l10n/app_localizations.dart';
+
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,6 +45,9 @@ class MockBranchBridgeService extends BridgeService {
 
 Widget _buildTestApp(MockBranchBridgeService mockBridge) {
   return MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    locale: const Locale('en'),
     home: RepositoryProvider<BridgeService>.value(
       value: mockBridge,
       child: Builder(

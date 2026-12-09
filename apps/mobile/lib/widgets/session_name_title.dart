@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../l10n/app_localizations.dart';
@@ -7,22 +7,24 @@ import '../services/bridge_service.dart';
 import '../theme/app_theme.dart';
 import 'rename_session_dialog.dart';
 
-/// Tappable session title in the AppBar: the session name with the project
-/// name below it. An unnamed session says so, like its card in the list.
-/// Tap to rename via dialog. The tool shows as a mark in the mode bar, not in
-/// the title's colour.
+/// Tappable session name in the AppBar. Shows session name or project name.
+/// Tap to rename via dialog.
 class SessionNameTitle extends StatelessWidget {
   final String sessionId;
   final String? projectPath;
   final SessionWorkspaceInfo? workspace;
-  final Provider provider;
+  final String? branch;
+  final Provider? provider;
+  final ProcessStatus? status;
 
   const SessionNameTitle({
     super.key,
     required this.sessionId,
-    required this.provider,
     this.projectPath,
     this.workspace,
+    this.branch,
+    this.provider,
+    this.status,
   });
 
   @override
@@ -48,13 +50,18 @@ class SessionNameTitle extends StatelessWidget {
               : effectiveWorkspace?.projectName;
           final fallback = projectName?.isNotEmpty == true
               ? projectName!
-              : pathBasename(projectPath ?? '');
-
-          final hasName = name != null && name.isNotEmpty;
-          final theme = Theme.of(context);
+              : pathBasename(session?.projectPath ?? projectPath ?? '');
+          final title = name?.trim() ?? '';
+          final effectiveBranch =
+              branch ?? session?.worktreeBranch ?? session?.gitBranch;
+          final metadata = [
+            if (title.isNotEmpty && fallback.isNotEmpty) fallback,
+            if (effectiveBranch != null && effectiveBranch.isNotEmpty)
+              effectiveBranch,
+            if (provider case final agent?) agent.label,
+          ].join(' · ');
 
           return GestureDetector(
-            behavior: HitTestBehavior.opaque,
             onTap: () async {
               final newName = await showRenameSessionDialog(
                 context,
@@ -66,54 +73,76 @@ class SessionNameTitle extends StatelessWidget {
                 name: newName.isEmpty ? null : newName,
               );
             },
-            // Two lines must fit the 52px macOS toolbar, so large text
-            // settings only grow them a little.
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.3,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    hasName
-                        ? name
-                        : AppLocalizations.of(context).unnamedSession,
-                    key: const ValueKey('session_title_name'),
-                    style: hasName
-                        ? const TextStyle(fontSize: 14, height: 1.2)
-                        // Dimmed like an unnamed session card.
-                        : TextStyle(
-                            fontSize: 14,
-                            height: 1.2,
-                            fontWeight: FontWeight.w400,
-                            color:
-                                theme.extension<AppColors>()?.subtleText ??
-                                theme.colorScheme.onSurfaceVariant.withValues(
-                                  alpha: 0.65,
-                                ),
-                          ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (fallback.isNotEmpty)
-                    Text(
-                      fallback,
-                      key: const ValueKey('session_title_project_name'),
-                      style: TextStyle(
-                        fontSize: 11,
-                        height: 1.2,
-                        fontWeight: FontWeight.w400,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
+            child: _SessionHeading(
+              title: title.isNotEmpty ? title : fallback,
+              metadata: metadata,
+              status: status,
             ),
           );
         },
       ),
+    );
+  }
+}
+
+class _SessionHeading extends StatelessWidget {
+  final String title;
+  final String metadata;
+  final ProcessStatus? status;
+
+  const _SessionHeading({
+    required this.title,
+    required this.metadata,
+    required this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final colors = theme.extension<AppColors>();
+    final statusLabel = switch (status) {
+      ProcessStatus.running ||
+      ProcessStatus.starting ||
+      ProcessStatus.compacting => l?.statusWorking,
+      ProcessStatus.waitingApproval => l?.statusNeedsYou,
+      _ => null,
+    };
+    final statusColor = status == ProcessStatus.waitingApproval
+        ? colors?.statusApproval ?? theme.colorScheme.tertiary
+        : colors?.statusRunning ?? theme.colorScheme.primary;
+    final metadataStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleSmall,
+        ),
+        if (metadata.isNotEmpty || statusLabel != null)
+          Text.rich(
+            TextSpan(
+              children: [
+                if (statusLabel != null)
+                  TextSpan(
+                    text: statusLabel,
+                    style: TextStyle(color: statusColor),
+                  ),
+                if (statusLabel != null && metadata.isNotEmpty)
+                  const TextSpan(text: ' · '),
+                TextSpan(text: metadata),
+              ],
+            ),
+            style: metadataStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+      ],
     );
   }
 }

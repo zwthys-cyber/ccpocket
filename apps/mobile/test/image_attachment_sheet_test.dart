@@ -2,13 +2,12 @@ import 'dart:async';
 
 import 'package:ccpocket/features/chat_session/widgets/image_attachment_sheet.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   Widget subject(Future<bool> clipboard, VoidCallback onSketch) => MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('ja'),
     home: Scaffold(

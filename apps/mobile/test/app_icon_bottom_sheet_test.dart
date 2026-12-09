@@ -1,8 +1,7 @@
 import 'package:ccpocket/features/settings/widgets/app_icon_bottom_sheet.dart';
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/models/app_icon.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _buildTestApp({
@@ -12,7 +11,7 @@ Widget _buildTestApp({
 }) {
   return MaterialApp(
     locale: const Locale('ja'),
-    localizationsDelegates: appLocalizationsDelegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Builder(
       builder: (context) => Scaffold(
@@ -48,17 +47,14 @@ void main() {
       await tester.pumpAndSettle();
       final l = AppLocalizations.of(tester.element(find.byType(Scaffold).last));
 
-      expect(find.text('ダーク・グロー'), findsOneWidget);
+      expect(find.text('ダーク'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('app_icon_supporter_divider')),
         findsOneWidget,
       );
       expect(find.text(l.appIconSupporterSectionLabel), findsOneWidget);
-      expect(find.text('ライト・テーマ色'), findsOneWidget);
-      expect(find.text('ダーク・テーマ色'), findsOneWidget);
-      expect(find.text('ライト・単色'), findsOneWidget);
-      expect(find.text('ダーク・単色'), findsOneWidget);
-      expect(find.byIcon(Icons.lock_outline), findsNWidgets(5));
+      expect(find.text('ライト'), findsOneWidget);
+      expect(find.text('メタリック'), findsOneWidget);
     });
 
     testWidgets('non-supporter tap opens supporter flow for locked icons', (
@@ -78,7 +74,7 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       await tester.tap(
-        find.byKey(const ValueKey('app_icon_option_light_theme')),
+        find.byKey(const ValueKey('app_icon_option_light_outline')),
       );
       await tester.pumpAndSettle();
 
@@ -100,10 +96,12 @@ void main() {
 
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('app_icon_option_dark_mono')));
+      await tester.tap(
+        find.byKey(const ValueKey('app_icon_option_pro_copper_emerald')),
+      );
       await tester.pumpAndSettle();
 
-      expect(selected, AppIconVariant.darkMono);
+      expect(selected, AppIconVariant.proCopperEmerald);
       expect(supporterRequired, 0);
     });
   });

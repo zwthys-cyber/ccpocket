@@ -214,13 +214,8 @@ class MachineManagerCubit extends Cubit<MachineManagerState> {
     String? name,
     bool? useSsl,
     BridgeConnectionMode? connectionMode,
-
-    /// Keep the machine as a favorite: the user added it by hand, so it must
-    /// not age out of the recent history.
-    bool markFavorite = false,
   }) async {
     return await _service.recordConnection(
-      markFavorite: markFavorite,
       host: host,
       port: port,
       apiKey: apiKey,
@@ -573,11 +568,6 @@ class MachineManagerCubit extends Cubit<MachineManagerState> {
   /// Find a machine by host and port.
   Machine? findByHostPort(String host, int port) =>
       _service.findByHostPort(host, port);
-
-  /// Mark the saved machine for [host]:[port] online after a successful
-  /// Bridge WebSocket connection, clearing any stale health-check error.
-  void markConnected(String host, int port) =>
-      _service.markConnected(host, port);
 
   /// Get API key for a machine
   Future<String?> getApiKey(String machineId) => _service.getApiKey(machineId);

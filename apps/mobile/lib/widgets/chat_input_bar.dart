@@ -1,16 +1,9 @@
-import 'shortcut_tooltip.dart';
-
-import 'dart:convert';
 import 'dart:async';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../features/media_feedback/media_feedback_scope.dart';
-import '../features/media_feedback/state/media_feedback_state.dart';
 import '../l10n/app_localizations.dart';
 import '../models/image_paste_shortcut.dart';
 import '../models/messages.dart';
@@ -19,39 +12,6 @@ import 'ios_image_paste_context_menu.dart';
 import '../utils/platform_helper.dart';
 import '../utils/diff_parser.dart';
 import 'bubbles/image_preview.dart';
-import 'duo/duo_control_strip.dart';
-import 'soft_keyboard_dismissal.dart';
-import 'frosted_composer.dart';
-
-/// What the composer's skill button inserts and what it offers.
-enum ComposerSkillButtonTarget {
-  /// Codex: `$` completes skills and apps.
-  skillOrApp,
-
-  /// Claude: skills only.
-  skill,
-
-  /// Antigravity: commands and skills share one list.
-  commandOrSkill,
-}
-
-/// The skill button next to `@`, adapted to the session's agent.
-class ComposerSkillButton {
-  const ComposerSkillButton({required this.trigger, required this.target});
-
-  /// `/` or `$`, the character the button inserts.
-  final String trigger;
-  final ComposerSkillButtonTarget target;
-
-  @override
-  bool operator ==(Object other) =>
-      other is ComposerSkillButton &&
-      other.trigger == trigger &&
-      other.target == target;
-
-  @override
-  int get hashCode => Object.hash(trigger, target);
-}
 
 /// Bottom input bar with slash-command button, text field, and action buttons.
 ///
@@ -69,14 +29,6 @@ class ChatInputBar extends StatelessWidget {
   final bool isVoiceAvailable;
   final bool isRecording;
   final VoidCallback onSend;
-
-  /// Long-press on the send button while the agent is working. Used to pick
-  /// the non-default steer/queue delivery.
-  final VoidCallback? onSendLongPress;
-
-  /// Delivery used by a tap on the send button while the agent is working.
-  /// Null keeps the plain send icon.
-  final InputDelivery? busySendDelivery;
   final VoidCallback onStop;
   final VoidCallback onInterrupt;
   final VoidCallback onToggleVoice;
@@ -85,14 +37,9 @@ class ChatInputBar extends StatelessWidget {
   final bool canDedent;
   final VoidCallback onSlashCommand;
   final VoidCallback onMention;
-
-  /// Inserts the skill trigger at the cursor. Shown next to `@` when
-  /// [skillButton] is set.
-  final VoidCallback? onSkillButton;
+  final VoidCallback? onDollarMention;
   final bool isInMentionContext;
-
-  /// Look of the skill button for the session's agent; null hides it.
-  final ComposerSkillButton? skillButton;
+  final bool showDollarButton;
   final VoidCallback? onShowPromptHistory;
   final VoidCallback? onAttachImage;
   final VoidCallback? onShowAttachmentOptions;
@@ -126,12 +73,6 @@ class ChatInputBar extends StatelessWidget {
   /// Handles keyboard events while an input completion overlay is open.
   final KeyEventResult Function(KeyEvent event)? onCompletionKeyEvent;
 
-  /// Each notification moves keyboard focus to the text field.
-  final Listenable? focusRequests;
-
-  /// Called when the input text field gains or loses focus.
-  final ValueChanged<bool>? onFocusChanged;
-
   const ChatInputBar({
     super.key,
     required this.inputController,
@@ -141,8 +82,6 @@ class ChatInputBar extends StatelessWidget {
     required this.isVoiceAvailable,
     required this.isRecording,
     required this.onSend,
-    this.onSendLongPress,
-    this.busySendDelivery,
     required this.onStop,
     required this.onInterrupt,
     required this.onToggleVoice,
@@ -151,9 +90,9 @@ class ChatInputBar extends StatelessWidget {
     this.canDedent = true,
     required this.onSlashCommand,
     required this.onMention,
-    this.onSkillButton,
+    this.onDollarMention,
     this.isInMentionContext = false,
-    this.skillButton,
+    this.showDollarButton = false,
     this.onShowPromptHistory,
     this.onAttachImage,
     this.onShowAttachmentOptions,
@@ -172,201 +111,207 @@ class ChatInputBar extends StatelessWidget {
     this.hasImageInClipboard,
     this.imagePasteShortcut = ImagePasteShortcut.ctrlV,
     this.onCompletionKeyEvent,
-    this.focusRequests,
-    this.onFocusChanged,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    // On iPhone Duo the send / stop / voice action moves to the bottom of the
-    // control strip, next to the composer.
-    final stripMode = DuoStripBottomSlot.isStripMode(context);
-    final frosted = FrostedComposer.of(context);
-    return Container(
+    return Padding(
       padding: EdgeInsets.only(
-        left: 8,
-        right: 8,
-        top: 8,
+        left: 12,
+        right: 12,
+        top: 6,
         bottom: MediaQuery.paddingOf(context).bottom + 8,
       ),
-      // On frosted glass the composer frame paints the background. Keep a
-      // decoration either way: a null one changes Container's subtree and
-      // would rebuild the text field, dropping focus and the keyboard.
-      decoration: frosted
-          ? const BoxDecoration()
-          : BoxDecoration(
-              color: cs.surface,
-              border: Border(
-                top: BorderSide(
-                  color: cs.outlineVariant.withValues(alpha: 0.45),
-                  width: 0.5,
-                ),
-              ),
-              boxShadow: flattenNonBlurredChromeShadows
-                  ? null
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.06),
-                        blurRadius: 6,
-                        offset: const Offset(0, -1),
-                      ),
-                    ],
-            ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (attachedDiffSelection != null)
-            _DiffPreview(
-              selection: attachedDiffSelection!,
-              onTap: onTapDiffPreview,
-              onClear: onClearDiffSelection,
-            ),
-          if (attachedImages.isNotEmpty)
-            _ImagePreview(
-              images: attachedImages,
-              onClearImage: onClearImage,
-              editableSketchIndices: editableSketchIndices,
-              onEditSketch: onEditSketch,
-              onAnnotateImage: onAnnotateImage,
-            ),
-          _InputTextField(
-            controller: inputController,
-            status: status,
-            hintText: hintText,
-            onSend: onSend,
-            hasInputText: hasInputText,
-            onPasteImage: onPasteImage,
-            onPasteImageFromContextMenu: onPasteImageFromContextMenu,
-            onNativePasteImage: onNativePasteImage,
-            hasImageInClipboard: hasImageInClipboard,
-            imagePasteShortcut: imagePasteShortcut,
-            onCompletionKeyEvent: onCompletionKeyEvent,
-            focusRequests: focusRequests,
-            onFocusChanged: onFocusChanged,
-            onIndent: onIndent,
-            onDedent: onDedent,
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: isInputEmpty
-                    ? _SlashCommandButton(
-                        key: const ValueKey('slash_command_button'),
-                        onTap: onSlashCommand,
-                      )
-                    : _DedentButton(
-                        key: const ValueKey('dedent_button'),
-                        onTap: onDedent,
-                        enabled: canDedent,
-                      ),
-              ),
-              const SizedBox(width: 4),
-              _IndentButton(onTap: onIndent),
-              const SizedBox(width: 4),
-              _MentionButton(onTap: onMention, enabled: !isInMentionContext),
-              if (skillButton case final skillButton?) ...[
-                const SizedBox(width: 4),
-                _SkillButton(spec: skillButton, onTap: onSkillButton ?? () {}),
-              ],
-              const SizedBox(width: 4),
-              _AttachButton(
-                hasAttachment: attachedImages.isNotEmpty,
-                imageCount: attachedImages.length,
-                onTap: onAttachImage,
-                onLongPress: onShowAttachmentOptions,
-              ),
-              if (onShowPromptHistory != null) ...[
-                const SizedBox(width: 4),
-                _HistoryButton(onTap: onShowPromptHistory!),
-              ],
-              const Spacer(),
-              if (stripMode)
-                DuoStripBottomSlot(
-                  child: _StripPrimaryAction(
-                    status: status,
-                    hasInputText: hasInputText,
-                    isVoiceAvailable: isVoiceAvailable,
-                    isRecording: isRecording,
-                    onSend: onSend,
-                    onSendLongPress: onSendLongPress,
-                    busySendDelivery: busySendDelivery,
-                    onStop: onStop,
-                    onInterrupt: onInterrupt,
-                    onToggleVoice: onToggleVoice,
-                  ),
-                )
-              else ...[
-                if (isVoiceAvailable) ...[
-                  _VoiceButton(isRecording: isRecording, onTap: onToggleVoice),
-                  const SizedBox(width: 6),
-                ],
-                _ActionButton(
-                  status: status,
-                  hasInputText: hasInputText,
-                  onSend: onSend,
-                  onSendLongPress: onSendLongPress,
-                  busySendDelivery: busySendDelivery,
-                  onStop: onStop,
-                  onInterrupt: onInterrupt,
-                ),
-              ],
-            ],
-          ),
-        ],
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: cs.outlineVariant),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+          child: _ComposerContent(bar: this),
+        ),
       ),
     );
   }
 }
 
-/// Low-chrome secondary toolbar button: transparent at rest with ripple/hover
-/// feedback only, keeping the primary Send button as the visual anchor.
-class _ComposerToolbarButton extends StatelessWidget {
-  const _ComposerToolbarButton({
-    required this.tooltip,
-    required this.child,
-    this.shortcutId,
-    this.inkWellKey,
-    this.onTap,
-    this.onLongPress,
-    this.backgroundColor,
-    this.enabled = true,
-  });
+class _ComposerContent extends StatelessWidget {
+  final ChatInputBar bar;
 
-  final String tooltip;
-  final String? shortcutId;
-  final Widget child;
-  final Key? inkWellKey;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final Color? backgroundColor;
-  final bool enabled;
+  const _ComposerContent({required this.bar});
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final resolvedBackground = backgroundColor == null
-        ? Colors.transparent
-        : enabled
-        ? backgroundColor!
-        : backgroundColor!.withValues(alpha: backgroundColor!.a * 0.38);
-    return ShortcutTooltip(
-      message: tooltip,
-      shortcutId: shortcutId,
-      child: Material(
-        color: resolvedBackground,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          key: inkWellKey,
-          borderRadius: BorderRadius.circular(18),
-          hoverColor: cs.onSurface.withValues(alpha: 0.06),
-          onTap: enabled ? onTap : null,
-          onLongPress: enabled ? onLongPress : null,
-          child: SizedBox(width: 36, height: 36, child: Center(child: child)),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (bar.attachedDiffSelection case final selection?)
+          _DiffPreview(
+            selection: selection,
+            onTap: bar.onTapDiffPreview,
+            onClear: bar.onClearDiffSelection,
+          ),
+        if (bar.attachedImages.isNotEmpty)
+          _ImagePreview(
+            images: bar.attachedImages,
+            onClearImage: bar.onClearImage,
+            editableSketchIndices: bar.editableSketchIndices,
+            onEditSketch: bar.onEditSketch,
+            onAnnotateImage: bar.onAnnotateImage,
+          ),
+        _InputTextField(
+          controller: bar.inputController,
+          status: bar.status,
+          hintText: bar.hintText,
+          onSend: bar.onSend,
+          hasInputText: bar.hasInputText,
+          onPasteImage: bar.onPasteImage,
+          onPasteImageFromContextMenu: bar.onPasteImageFromContextMenu,
+          onNativePasteImage: bar.onNativePasteImage,
+          hasImageInClipboard: bar.hasImageInClipboard,
+          imagePasteShortcut: bar.imagePasteShortcut,
+          onCompletionKeyEvent: bar.onCompletionKeyEvent,
+          onIndent: bar.onIndent,
+          onDedent: bar.onDedent,
         ),
-      ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _ComposerTools(
+                    bar: bar,
+                    compact: constraints.maxWidth < 240,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (bar.isVoiceAvailable) ...[
+              _VoiceButton(
+                isRecording: bar.isRecording,
+                onTap: bar.onToggleVoice,
+              ),
+              const SizedBox(width: 6),
+            ],
+            _ActionButton(
+              status: bar.status,
+              hasInputText: bar.hasInputText,
+              onSend: bar.onSend,
+              onStop: bar.onStop,
+              onInterrupt: bar.onInterrupt,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ComposerTools extends StatelessWidget {
+  final ChatInputBar bar;
+  final bool compact;
+
+  const _ComposerTools({required this.bar, required this.compact});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _AttachButton(
+          hasAttachment: bar.attachedImages.isNotEmpty,
+          imageCount: bar.attachedImages.length,
+          onTap: bar.onAttachImage,
+          onLongPress: bar.onShowAttachmentOptions,
+        ),
+        const SizedBox(width: 4),
+        if (bar.isInputEmpty || !compact) ...[
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: bar.isInputEmpty
+                ? _SlashCommandButton(
+                    key: const ValueKey('slash_command_button'),
+                    onTap: bar.onSlashCommand,
+                  )
+                : _DedentButton(
+                    key: const ValueKey('dedent_button'),
+                    onTap: bar.onDedent,
+                    enabled: bar.canDedent,
+                  ),
+          ),
+          const SizedBox(width: 4),
+        ],
+        if (!compact) ...[
+          _IndentButton(onTap: bar.onIndent),
+          const SizedBox(width: 4),
+        ],
+        _MentionButton(
+          onTap: bar.onMention,
+          enabled: !bar.isInMentionContext,
+        ),
+        if (compact) ...[
+          const SizedBox(width: 4),
+          _ComposerActionsMenu(bar: bar),
+        ],
+        if (!compact && bar.showDollarButton) ...[
+          const SizedBox(width: 4),
+          _DollarButton(onTap: bar.onDollarMention ?? () {}),
+        ],
+        if (bar.onShowPromptHistory case final onShowHistory? when !compact)
+          ...[
+          const SizedBox(width: 4),
+          _HistoryButton(onTap: onShowHistory),
+        ],
+      ],
+    );
+  }
+}
+
+enum _ComposerAction { indent, dedent, skill, promptHistory }
+
+class _ComposerActionsMenu extends StatelessWidget {
+  const _ComposerActionsMenu({required this.bar});
+
+  final ChatInputBar bar;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final actions = <(_ComposerAction, String, bool)>[
+      (_ComposerAction.indent, l.tooltipIndent, true),
+      if (!bar.isInputEmpty)
+        (_ComposerAction.dedent, l.tooltipDedent, bar.canDedent),
+      if (bar.showDollarButton && bar.onDollarMention != null)
+        (_ComposerAction.skill, l.tooltipDollarMention, true),
+      if (bar.onShowPromptHistory != null)
+        (_ComposerAction.promptHistory, l.tooltipPromptHistory, true),
+    ];
+    return PopupMenuButton<_ComposerAction>(
+      key: const ValueKey('composer_actions_button'),
+      tooltip: l.composerMoreActions,
+      icon: const Icon(Icons.more_horiz, size: 20),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 160, maxWidth: 260),
+      requestFocus: false,
+      onSelected: (action) {
+        final callback = switch (action) {
+          _ComposerAction.indent => bar.onIndent,
+          _ComposerAction.dedent => bar.onDedent,
+          _ComposerAction.skill => bar.onDollarMention,
+          _ComposerAction.promptHistory => bar.onShowPromptHistory,
+        };
+        callback?.call();
+      },
+      itemBuilder: (context) => [
+        for (final (action, label, enabled) in actions)
+          PopupMenuItem(value: action, enabled: enabled, child: Text(label)),
+      ],
     );
   }
 }
@@ -379,14 +324,26 @@ class _IndentButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: l.tooltipIndent,
-      inkWellKey: const ValueKey('indent_button'),
-      onTap: onTap,
-      child: Icon(
-        Icons.format_indent_increase,
-        size: 18,
-        color: cs.onSurfaceVariant,
+    return Tooltip(
+      message: l.tooltipIndent,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: const ValueKey('indent_button'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.format_indent_increase,
+              size: 18,
+              color: cs.primary,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -401,16 +358,28 @@ class _DedentButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: l.tooltipDedent,
-      onTap: onTap,
-      enabled: enabled,
-      child: Icon(
-        Icons.format_indent_decrease,
-        size: 18,
-        color: enabled
-            ? cs.onSurfaceVariant
-            : cs.onSurfaceVariant.withValues(alpha: 0.38),
+    return Tooltip(
+      message: l.tooltipDedent,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.4,
+        child: Material(
+          color: cs.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: enabled ? onTap : null,
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.format_indent_decrease,
+                size: 18,
+                color: cs.primary,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -424,15 +393,27 @@ class _SlashCommandButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: l.tooltipSlashCommand,
-      onTap: onTap,
-      child: Text(
-        '/',
-        style: TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w600,
-          color: cs.onSurfaceVariant,
+    return Tooltip(
+      message: l.tooltipSlashCommand,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: Text(
+              '/',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: cs.primary,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -448,58 +429,69 @@ class _MentionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: l.tooltipMention,
-      inkWellKey: const ValueKey('mention_button'),
-      onTap: onTap,
-      enabled: enabled,
-      child: Text(
-        '@',
-        style: TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w600,
-          color: enabled
-              ? cs.onSurfaceVariant
-              : cs.onSurfaceVariant.withValues(alpha: 0.38),
+    return Tooltip(
+      message: l.tooltipMention,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.4,
+        child: Material(
+          color: cs.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            key: const ValueKey('mention_button'),
+            borderRadius: BorderRadius.circular(20),
+            onTap: enabled ? onTap : null,
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              child: Text(
+                '@',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: cs.primary,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _SkillButton extends StatelessWidget {
-  const _SkillButton({required this.spec, required this.onTap});
-  final ComposerSkillButton spec;
+class _DollarButton extends StatelessWidget {
+  const _DollarButton({required this.onTap});
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: switch (spec.target) {
-        ComposerSkillButtonTarget.skillOrApp => l.tooltipDollarMention,
-        ComposerSkillButtonTarget.skill => l.tooltipSkill,
-        ComposerSkillButtonTarget.commandOrSkill => l.tooltipSlashCommand,
-      },
-      inkWellKey: const ValueKey('skill_button'),
-      onTap: onTap,
-      // `/` already labels the command button, so a `/` trigger shows the
-      // icon skills have in the completion list instead.
-      child: spec.trigger == r'$'
-          ? Text(
+    return Tooltip(
+      message: l.tooltipDollarMention,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: const ValueKey('dollar_button'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: Text(
               r'$',
               style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: cs.onSurfaceVariant,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: cs.primary,
               ),
-            )
-          : Icon(
-              Icons.extension_outlined,
-              size: 18,
-              color: cs.onSurfaceVariant,
             ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -520,47 +512,56 @@ class _AttachButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: onLongPress == null
+    return Tooltip(
+      message: onLongPress == null
           ? l.tooltipAttachImage
           : '${l.tooltipAttachImage}\n${l.tooltipAttachmentOptions}',
-      inkWellKey: const ValueKey('attach_image_button'),
-      onTap: onTap,
-      onLongPress: onLongPress,
-      backgroundColor: hasAttachment
-          ? FrostedComposer.fill(context, cs.primaryContainer)
-          : null,
-      child: hasAttachment
-          ? Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(Icons.image, size: 18, color: cs.onPrimaryContainer),
-                if (imageCount > 1)
-                  Positioned(
-                    top: -6,
-                    right: -8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: cs.primary,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '$imageCount',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                          color: cs.onPrimary,
+      child: Material(
+        color: hasAttachment ? cs.primaryContainer : cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: const ValueKey('attach_image_button'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: hasAttachment
+                ? Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(Icons.image, size: 18, color: cs.onPrimaryContainer),
+                      if (imageCount > 1)
+                        Positioned(
+                          top: -6,
+                          right: -8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '$imageCount',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: cs.onPrimary,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
-              ],
-            )
-          : Icon(Icons.image_outlined, size: 18, color: cs.onSurfaceVariant),
+                    ],
+                  )
+                : Icon(Icons.image_outlined, size: 18, color: cs.primary),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -573,12 +574,23 @@ class _HistoryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: l.tooltipPromptHistory,
-      shortcutId: 'prompt_history',
-      inkWellKey: const ValueKey('prompt_history_button'),
-      onTap: onTap,
-      child: Icon(Icons.history, size: 18, color: cs.onSurfaceVariant),
+    return Tooltip(
+      message: l.tooltipPromptHistory,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: const ValueKey('prompt_history_button'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: Icon(Icons.history, size: 18, color: cs.primary),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -598,25 +610,11 @@ class _ImagePreview extends StatelessWidget {
   final ValueChanged<Uint8List>? onAnnotateImage;
 
   Future<void> _previewImage(BuildContext context, Uint8List bytes) async {
-    final feedback = MediaFeedbackBinding.maybeOf(context);
-    final mimeType =
-        images
-            .where((image) => identical(image.bytes, bytes))
-            .firstOrNull
-            ?.mimeType ??
-        'image/png';
     final draw = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => FullScreenImageViewer(
           bytes: bytes,
           allowDrawing: onAnnotateImage != null,
-          feedback: feedback,
-          feedbackMedia: FeedbackMedia(
-            key: 'attachment:${sha256.convert(bytes)}',
-            label: AppLocalizations.of(context).mediaFeedbackComments,
-            base64: base64Encode(bytes),
-            mimeType: mimeType,
-          ),
         ),
       ),
     );
@@ -831,8 +829,6 @@ class _InputTextField extends StatefulWidget {
     this.hasImageInClipboard,
     required this.imagePasteShortcut,
     this.onCompletionKeyEvent,
-    this.focusRequests,
-    this.onFocusChanged,
     this.onIndent,
     this.onDedent,
   });
@@ -860,12 +856,6 @@ class _InputTextField extends StatefulWidget {
   /// dismissal, and selection shortcuts.
   final KeyEventResult Function(KeyEvent event)? onCompletionKeyEvent;
 
-  /// Each notification moves keyboard focus to the text field.
-  final Listenable? focusRequests;
-
-  /// Called when the input field gains or loses focus.
-  final ValueChanged<bool>? onFocusChanged;
-
   /// Callback for Tab key (indent).
   final VoidCallback? onIndent;
 
@@ -881,12 +871,9 @@ class _InputTextFieldState extends State<_InputTextField>
   static _InputTextFieldState? _androidImeOwner;
 
   late final FocusNode _focusNode;
-  late final ScrollController _scrollController;
-  late final UndoHistoryController _undoController;
   var _androidImeResetPending = false;
   var _androidImeWasActiveBeforeInactive = false;
   var _clipboardProbeGeneration = 0;
-  var _clipboardProbeFromSecondaryClick = false;
   var _hasImageInClipboard = false;
 
   @override
@@ -894,11 +881,8 @@ class _InputTextFieldState extends State<_InputTextField>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
-    _scrollController = ScrollController();
-    _undoController = UndoHistoryController();
     _focusNode.addListener(_handleFocusChanged);
     FocusManager.instance.addListener(_syncAndroidImeOwner);
-    widget.focusRequests?.addListener(_focusNode.requestFocus);
   }
 
   @override
@@ -906,10 +890,6 @@ class _InputTextFieldState extends State<_InputTextField>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imagePasteShortcut != widget.imagePasteShortcut) {
       _syncNativePasteBridge();
-    }
-    if (!identical(oldWidget.focusRequests, widget.focusRequests)) {
-      oldWidget.focusRequests?.removeListener(_focusNode.requestFocus);
-      widget.focusRequests?.addListener(_focusNode.requestFocus);
     }
   }
 
@@ -919,11 +899,8 @@ class _InputTextFieldState extends State<_InputTextField>
     FocusManager.instance.removeListener(_syncAndroidImeOwner);
     if (identical(_androidImeOwner, this)) _androidImeOwner = null;
     NativePasteBridge.instance.deactivate(this);
-    widget.focusRequests?.removeListener(_focusNode.requestFocus);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
-    _scrollController.dispose();
-    _undoController.dispose();
     super.dispose();
   }
 
@@ -961,18 +938,18 @@ class _InputTextFieldState extends State<_InputTextField>
     }
   }
 
-  bool get _hasAndroidImeInset => isSoftKeyboardVisible(context);
+  bool get _hasAndroidImeInset =>
+      (View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
 
   void _resetAndroidIme() {
     _focusNode.unfocus();
     if (identical(_androidImeOwner, this)) _androidImeOwner = null;
-    unawaited(hideSoftKeyboard());
+    unawaited(_hideAndroidIme());
   }
 
   void _handleFocusChanged() {
     _syncAndroidImeOwner();
     _syncNativePasteBridge();
-    widget.onFocusChanged?.call(_focusNode.hasFocus);
   }
 
   void _syncAndroidImeOwner() {
@@ -983,6 +960,14 @@ class _InputTextFieldState extends State<_InputTextField>
         when primaryFocus is! FocusScopeNode &&
             identical(_androidImeOwner, this)) {
       _androidImeOwner = null;
+    }
+  }
+
+  Future<void> _hideAndroidIme() async {
+    try {
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    } catch (_) {
+      // The text input channel may already be disconnected.
     }
   }
 
@@ -997,21 +982,12 @@ class _InputTextFieldState extends State<_InputTextField>
 
   void _handlePointerDown(PointerDownEvent event) {
     final generation = ++_clipboardProbeGeneration;
-    _clipboardProbeFromSecondaryClick =
-        isDesktopPlatform && (event.buttons & kSecondaryMouseButton) != 0;
     _setHasImageInClipboard(false);
     if (widget.hasImageInClipboard == null) return;
     unawaited(_refreshClipboardImageAvailability(generation));
   }
 
   void _cancelClipboardProbe(PointerEvent event) {
-    // On desktop, right-click fires PointerUp immediately before the context
-    // menu resolves; keep the secondary-click probe alive so "Paste Image" can
-    // appear in the menu.
-    if (event is PointerUpEvent && _clipboardProbeFromSecondaryClick) {
-      return;
-    }
-    _clipboardProbeFromSecondaryClick = false;
     _clipboardProbeGeneration++;
   }
 
@@ -1057,24 +1033,22 @@ class _InputTextFieldState extends State<_InputTextField>
     }
     if (!isDesktopPlatform) return KeyEventResult.ignored;
 
-    if (!isImeComposing) {
-      if (_isControlStyleTextShortcut(
-        event,
-        key: LogicalKeyboardKey.keyK,
-        controlCharacter: 0x0b,
-      )) {
-        _deleteToEndOfLine();
-        return KeyEventResult.handled;
-      }
+    if (_isControlStyleTextShortcut(
+      event,
+      key: LogicalKeyboardKey.keyK,
+      controlCharacter: 0x0b,
+    )) {
+      _deleteToEndOfLine();
+      return KeyEventResult.handled;
+    }
 
-      if (_isControlStyleTextShortcut(
-        event,
-        key: LogicalKeyboardKey.keyD,
-        controlCharacter: 0x04,
-      )) {
-        _deleteForwardCharacter();
-        return KeyEventResult.handled;
-      }
+    if (_isControlStyleTextShortcut(
+      event,
+      key: LogicalKeyboardKey.keyD,
+      controlCharacter: 0x04,
+    )) {
+      _deleteForwardCharacter();
+      return KeyEventResult.handled;
     }
 
     final isModifier =
@@ -1160,8 +1134,11 @@ class _InputTextFieldState extends State<_InputTextField>
 
     final text = value.text;
     if (!selection.isCollapsed) {
-      _applyEditingValue(
-        _replaceRange(value, selection.start, selection.end, ''),
+      widget.controller.value = _replaceRange(
+        value,
+        selection.start,
+        selection.end,
+        '',
       );
       return;
     }
@@ -1170,7 +1147,7 @@ class _InputTextFieldState extends State<_InputTextField>
     final lineEnd = text.indexOf('\n', cursor);
     final end = lineEnd < 0 ? text.length : lineEnd;
     if (end == cursor) return;
-    _applyEditingValue(_replaceRange(value, cursor, end, ''));
+    widget.controller.value = _replaceRange(value, cursor, end, '');
   }
 
   void _deleteForwardCharacter() {
@@ -1179,22 +1156,18 @@ class _InputTextFieldState extends State<_InputTextField>
     if (!selection.isValid) return;
 
     if (!selection.isCollapsed) {
-      _applyEditingValue(
-        _replaceRange(value, selection.start, selection.end, ''),
+      widget.controller.value = _replaceRange(
+        value,
+        selection.start,
+        selection.end,
+        '',
       );
       return;
     }
 
     final cursor = selection.baseOffset;
-    final text = value.text;
-    if (cursor < 0 || cursor >= text.length) return;
-    // Delete the whole next grapheme cluster so surrogate pairs and
-    // multi-code-point emoji are not split.
-    final range = CharacterRange.at(text, cursor);
-    final end = range.moveNext()
-        ? text.length - range.stringAfterLength
-        : cursor + 1;
-    _applyEditingValue(_replaceRange(value, cursor, end, ''));
+    if (cursor >= value.text.length) return;
+    widget.controller.value = _replaceRange(value, cursor, cursor + 1, '');
   }
 
   TextEditingValue _replaceRange(
@@ -1262,9 +1235,6 @@ class _InputTextFieldState extends State<_InputTextField>
   }
 
   void _insertTextAtSelection(String insertedText) {
-    final normalized = insertedText
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n');
     final text = widget.controller.text;
     final selection = widget.controller.selection;
     final start = selection.start < 0 ? text.length : selection.start;
@@ -1273,35 +1243,13 @@ class _InputTextFieldState extends State<_InputTextField>
     final normalizedEnd = end.clamp(normalizedStart, text.length);
     final newText =
         text.substring(0, normalizedStart) +
-        normalized +
+        insertedText +
         text.substring(normalizedEnd);
-    final newCursor = normalizedStart + normalized.length;
-    _applyEditingValue(
-      TextEditingValue(
-        text: newText,
-        selection: TextSelection.collapsed(offset: newCursor),
-      ),
+    final newCursor = normalizedStart + insertedText.length;
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newCursor),
     );
-  }
-
-  EditableTextState? _findEditableTextState() {
-    return _focusNode.context?.findAncestorStateOfType<EditableTextState>();
-  }
-
-  /// Applies a user-triggered edit through [EditableTextState] when available
-  /// so undo history (Cmd+Z), macOS IME state, input formatters, and scroll
-  /// position stay in sync.
-  void _applyEditingValue(TextEditingValue nextValue) {
-    final editable = _findEditableTextState();
-    if (editable != null) {
-      editable.userUpdateTextEditingValue(
-        nextValue,
-        SelectionChangedCause.keyboard,
-      );
-      editable.bringIntoView(nextValue.selection.extent);
-    } else {
-      widget.controller.value = nextValue;
-    }
   }
 
   Widget _buildContextMenu(
@@ -1387,47 +1335,39 @@ class _InputTextFieldState extends State<_InputTextField>
       onPointerDown: _handlePointerDown,
       onPointerUp: _cancelClipboardProbe,
       onPointerCancel: _cancelClipboardProbe,
-      child: Scrollbar(
-        controller: _scrollController,
-        child: TextField(
-          key: const ValueKey('message_input'),
-          focusNode: _focusNode,
-          controller: widget.controller,
-          scrollController: _scrollController,
-          undoController: _undoController,
-          decoration: InputDecoration(
-            hintText: widget.hintText ?? l.messagePlaceholder,
-            filled: true,
-            fillColor: FrostedComposer.fill(context, cs.surfaceContainerLow),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(24),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(24),
-              borderSide: BorderSide(color: cs.outlineVariant, width: 0.5),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(24),
-              borderSide: BorderSide(
-                color: cs.primary.withValues(alpha: 0.5),
-                width: 1.5,
-              ),
-            ),
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 10,
-            ),
+      child: TextField(
+        key: const ValueKey('message_input'),
+        focusNode: _focusNode,
+        controller: widget.controller,
+        decoration: InputDecoration(
+          hintText: widget.hintText ?? l.messagePlaceholder,
+          filled: true,
+          fillColor: cs.surfaceContainerHigh,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide.none,
           ),
-          enabled: widget.status != ProcessStatus.starting,
-          autofillHints: null,
-          maxLines: isDesktopPlatform ? 12 : 6,
-          minLines: 1,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          contextMenuBuilder: _buildContextMenu,
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: cs.primary),
+          ),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 10,
+          ),
         ),
+        enabled: widget.status != ProcessStatus.starting,
+        autofillHints: null,
+        maxLines: 6,
+        minLines: 1,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        contextMenuBuilder: _buildContextMenu,
       ),
     );
   }
@@ -1438,16 +1378,12 @@ class _ActionButton extends StatelessWidget {
     required this.status,
     required this.hasInputText,
     required this.onSend,
-    this.onSendLongPress,
-    this.busySendDelivery,
     required this.onStop,
     required this.onInterrupt,
   });
   final ProcessStatus status;
   final bool hasInputText;
   final VoidCallback onSend;
-  final VoidCallback? onSendLongPress;
-  final InputDelivery? busySendDelivery;
   final VoidCallback onStop;
   final VoidCallback onInterrupt;
 
@@ -1459,13 +1395,7 @@ class _ActionButton extends StatelessWidget {
     if (status != ProcessStatus.idle && !hasInputText) {
       return _StopButton(onInterrupt: onInterrupt, onStop: onStop);
     }
-    final busy = status != ProcessStatus.idle;
-    return _SendButton(
-      onSend: onSend,
-      onLongPress: busy && hasInputText ? onSendLongPress : null,
-      delivery: busy ? busySendDelivery : null,
-      enabled: hasInputText,
-    );
+    return _SendButton(onSend: onSend, enabled: hasInputText);
   }
 }
 
@@ -1478,9 +1408,8 @@ class _StopButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return ShortcutTooltip(
+    return Tooltip(
       message: l.tapInterruptHoldStop,
-      shortcutId: 'stop_generation',
       child: Material(
         color: cs.error,
         borderRadius: BorderRadius.circular(20),
@@ -1509,164 +1438,53 @@ class _VoiceButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    return _ComposerToolbarButton(
-      tooltip: isRecording ? l.tooltipStopRecording : l.tooltipVoiceInput,
-      inkWellKey: const ValueKey('voice_button'),
-      onTap: onTap,
-      backgroundColor: isRecording ? cs.error : null,
-      child: Icon(
-        isRecording ? Icons.stop : Icons.mic,
-        size: 18,
-        color: isRecording ? cs.onError : cs.onSurfaceVariant,
-      ),
-    );
-  }
-}
-
-class _SendButton extends StatelessWidget {
-  const _SendButton({
-    required this.onSend,
-    this.onLongPress,
-    this.delivery,
-    this.enabled = true,
-  });
-  final VoidCallback onSend;
-  final VoidCallback? onLongPress;
-  final InputDelivery? delivery;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final l = AppLocalizations.of(context);
-    final backgroundColor = enabled
-        ? cs.primary
-        : cs.primary.withValues(alpha: 0.36);
-    final foregroundColor = enabled
-        ? cs.onPrimary
-        : cs.onPrimary.withValues(alpha: 0.36);
-    return DecoratedBox(
-      decoration: BoxDecoration(color: backgroundColor, shape: BoxShape.circle),
-      child: ShortcutTooltip(
-        message: switch (delivery) {
-          InputDelivery.steer => l.sendAsSteer,
-          InputDelivery.queue => l.sendAsQueue,
-          null => l.tooltipSendMessage,
-        },
-        shortcutId: delivery == null ? 'send_message' : null,
-        child: IconButton(
-          key: const ValueKey('send_button'),
-          onPressed: enabled ? onSend : null,
-          onLongPress: enabled ? onLongPress : null,
-          icon: Icon(
-            switch (delivery) {
-              InputDelivery.steer => Icons.subdirectory_arrow_left,
-              InputDelivery.queue => Icons.schedule_send_outlined,
-              null => Icons.arrow_upward,
-            },
-            color: foregroundColor,
-            size: 20,
+    return Tooltip(
+      message: isRecording ? l.tooltipStopRecording : l.tooltipVoiceInput,
+      child: Material(
+        color: isRecording ? cs.error : cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          key: const ValueKey('voice_button'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            child: Icon(
+              isRecording ? Icons.stop : Icons.mic,
+              size: 18,
+              color: isRecording ? cs.onError : cs.primary,
+            ),
           ),
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          padding: EdgeInsets.zero,
         ),
       ),
     );
   }
 }
 
-/// The composer actions in the iPhone Duo control strip: voice input as a
-/// secondary control, and below it the primary one (stop while a turn runs
-/// and nothing is typed, otherwise send, disabled until there is text). Keeps
-/// the keys of the inline buttons.
-class _StripPrimaryAction extends StatelessWidget {
-  const _StripPrimaryAction({
-    required this.status,
-    required this.hasInputText,
-    required this.isVoiceAvailable,
-    required this.isRecording,
-    required this.onSend,
-    this.onSendLongPress,
-    this.busySendDelivery,
-    required this.onStop,
-    required this.onInterrupt,
-    required this.onToggleVoice,
-  });
-
-  final ProcessStatus status;
-  final bool hasInputText;
-  final bool isVoiceAvailable;
-  final bool isRecording;
+class _SendButton extends StatelessWidget {
+  const _SendButton({required this.onSend, this.enabled = true});
   final VoidCallback onSend;
-  final VoidCallback? onSendLongPress;
-  final InputDelivery? busySendDelivery;
-  final VoidCallback onStop;
-  final VoidCallback onInterrupt;
-  final VoidCallback onToggleVoice;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = AppLocalizations.of(context);
-    final starting = status == ProcessStatus.starting;
-    final busy = status != ProcessStatus.idle;
-
-    final Widget primary;
-    if (!starting && busy && !hasInputText) {
-      primary = DuoStripPrimaryButton(
-        key: const ValueKey('stop_button'),
-        tooltip: l.tapInterruptHoldStop,
-        shortcutId: 'stop_generation',
-        onPressed: onInterrupt,
-        onLongPress: onStop,
-        backgroundColor: cs.error,
-        foregroundColor: cs.onError,
-        icon: const Icon(Icons.stop_rounded),
-      );
-    } else {
-      final delivery = busy ? busySendDelivery : null;
-      final enabled = hasInputText && !starting;
-      primary = DuoStripPrimaryButton(
-        key: const ValueKey('send_button'),
-        tooltip: switch (delivery) {
-          InputDelivery.steer => l.sendAsSteer,
-          InputDelivery.queue => l.sendAsQueue,
-          null => l.tooltipSendMessage,
-        },
-        shortcutId: delivery == null ? 'send_message' : null,
-        onPressed: enabled ? onSend : null,
-        onLongPress: busy && enabled ? onSendLongPress : null,
-        icon: Icon(switch (delivery) {
-          InputDelivery.steer => Icons.subdirectory_arrow_left,
-          InputDelivery.queue => Icons.schedule_send_outlined,
-          null => Icons.arrow_upward,
-        }),
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (isVoiceAvailable)
-          DuoStripSlotItem(
-            // Plain like the strip's other tools; only recording stands out.
-            child: IconButton(
-              key: const ValueKey('voice_button'),
-              tooltip: isRecording
-                  ? l.tooltipStopRecording
-                  : l.tooltipVoiceInput,
-              onPressed: onToggleVoice,
-              style: isRecording
-                  ? IconButton.styleFrom(
-                      backgroundColor: cs.error,
-                      foregroundColor: cs.onError,
-                    )
-                  : null,
-              icon: Icon(isRecording ? Icons.stop : Icons.mic),
-            ),
-          ),
-        DuoStripSlotItem(primary: true, child: primary),
-      ],
+    return IconButton.filled(
+      key: const ValueKey('send_button'),
+      tooltip: l.tooltipSendMessage,
+      onPressed: enabled ? onSend : null,
+      icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(44),
+        backgroundColor: cs.primary,
+        foregroundColor: cs.onPrimary,
+        disabledBackgroundColor: cs.surfaceContainer,
+        disabledForegroundColor: cs.onSurfaceVariant,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
     );
   }
 }

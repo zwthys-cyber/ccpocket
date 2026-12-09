@@ -5,6 +5,7 @@ import Photos
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let appIconChannelName = "ccpocket/app_icon"
+  private let platformEnvironmentChannelName = "ccpocket/platform_environment"
   private let clipboardChannelName = "ccpocket/clipboard"
 
   override func application(
@@ -27,8 +28,12 @@ import Photos
       )
       channel.setMethodCallHandler(handleAppIconMethodCall)
     }
-    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FloatingKeyboardChannel") {
-      FloatingKeyboardTracker.register(with: registrar)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PlatformEnvironmentChannel") {
+      let channel = FlutterMethodChannel(
+        name: platformEnvironmentChannelName,
+        binaryMessenger: registrar.messenger()
+      )
+      channel.setMethodCallHandler(handlePlatformEnvironmentMethodCall)
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ClipboardChannel") {
       let channel = FlutterMethodChannel(
@@ -102,69 +107,66 @@ import Photos
     }
   }
 
-  private static let maxClipboardImageBytes = 20 * 1024 * 1024
-  private static let supportedClipboardImageTypes: [(uti: String, mimeType: String)] = [
-    ("com.compuserve.gif", "image/gif"),
-    ("org.webmproject.webp", "image/webp"),
-    ("public.png", "image/png"),
-    ("public.jpeg", "image/jpeg"),
-  ]
-
-  private func handleClipboardMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  private func handlePlatformEnvironmentMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "supportsPasteControl":
-      if #available(iOS 16.0, *) {
-        result(true)
+    case "isIOSAppOnMac":
+      if #available(iOS 14.0, *) {
+        result(ProcessInfo.processInfo.isiOSAppOnMac)
       } else {
         result(false)
       }
-    case "hasSupportedImage", "hasImage":
-      result(
-        UIPasteboard.general.contains(
-          pasteboardTypes: Self.supportedClipboardImageTypes.map(\.uti),
-          inItemSet: nil
-        )
-      )
-    case "readImage":
-      let pasteboard = UIPasteboard.general
-      for (uti, mimeType) in Self.supportedClipboardImageTypes {
-        if let data = pasteboard.data(forPasteboardType: uti), !data.isEmpty {
-          if data.count > Self.maxClipboardImageBytes {
-            result(
-              FlutterError(
-                code: "image_load_failed",
-                message: "Clipboard image exceeds size limit",
-                details: nil
-              )
-            )
-            return
-          }
-          result([
-            "bytes": FlutterStandardTypedData(bytes: data),
-            "mimeType": mimeType,
-          ])
-          return
-        }
+    case "iosUserInterfaceIdiom":
+      let idiom = UIDevice.current.userInterfaceIdiom
+      if #available(iOS 14.0, *), idiom == .mac {
+        result("mac")
+        return
       }
-      result(nil)
+      switch idiom {
+      case .pad:
+        result("pad")
+      case .phone:
+        result("phone")
+      default:
+        result("unspecified")
+      }
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  // "SupporterLightOutline" and "SupporterProCopperEmerald" now hold the theme
-  // color icons. They keep the names of the icons they replaced, because an
-  // installed app may have one of them selected.
+  private func handleClipboardMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "supportsPasteControl" {
+      if #available(iOS 16.0, *) {
+        result(true)
+      } else {
+        result(false)
+      }
+      return
+    }
+    guard call.method == "hasSupportedImage" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    let supportedTypes = [
+      "com.compuserve.gif",
+      "org.webmproject.webp",
+      "public.png",
+      "public.jpeg",
+    ]
+    result(
+      UIPasteboard.general.contains(
+        pasteboardTypes: supportedTypes,
+        inItemSet: nil
+      )
+    )
+  }
+
   private func currentIconId() -> String? {
     switch UIApplication.shared.alternateIconName {
     case "SupporterLightOutline":
       return "light_outline"
     case "SupporterProCopperEmerald":
       return "pro_copper_emerald"
-    case "SupporterLightMono":
-      return "light_mono"
-    case "SupporterDarkMono":
-      return "dark_mono"
     default:
       return nil
     }
@@ -184,10 +186,6 @@ import Photos
       iconName = "SupporterLightOutline"
     case "pro_copper_emerald":
       iconName = "SupporterProCopperEmerald"
-    case "light_mono":
-      iconName = "SupporterLightMono"
-    case "dark_mono":
-      iconName = "SupporterDarkMono"
     default:
       result(FlutterError(code: "invalid_icon", message: "Unknown app icon \(icon ?? "nil")", details: nil))
       return
@@ -208,93 +206,5 @@ import Photos
         result(nil)
       }
     }
-  }
-}
-
-/// Streams the keyboard frame from `keyboardLayoutGuide` with
-/// `followsUndockedKeyboard = true`, so Dart can follow iPad floating and
-/// undocked keyboards. Flutter's own `viewInsets` stay 0 for those keyboards.
-/// Event: {x, y, w, h, viewW, viewH} in the Flutter view's logical points.
-final class FloatingKeyboardTracker: NSObject, FlutterStreamHandler {
-  private weak var registrar: FlutterPluginRegistrar?
-  private var sink: FlutterEventSink?
-  private var trackerView: KeyboardGuideTrackerView?
-
-  static func register(with registrar: FlutterPluginRegistrar) {
-    let instance = FloatingKeyboardTracker()
-    instance.registrar = registrar
-    FlutterEventChannel(
-      name: "ccpocket/floating_keyboard",
-      binaryMessenger: registrar.messenger()
-    ).setStreamHandler(instance)
-  }
-
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink)
-    -> FlutterError?
-  {
-    sink = events
-    attach()
-    if let view = trackerView { send(view.frame) }
-    return nil
-  }
-
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    sink = nil
-    return nil
-  }
-
-  private func attach(retries: Int = 50) {
-    guard trackerView == nil else { return }
-    guard let host = registrar?.viewController?.view else {
-      if retries > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-          self?.attach(retries: retries - 1)
-        }
-      }
-      return
-    }
-    let view = KeyboardGuideTrackerView()
-    view.isUserInteractionEnabled = false
-    view.backgroundColor = .clear
-    view.translatesAutoresizingMaskIntoConstraints = false
-    host.addSubview(view)
-    let guide = host.keyboardLayoutGuide
-    guide.followsUndockedKeyboard = true
-    NSLayoutConstraint.activate([
-      view.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-      view.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-      view.topAnchor.constraint(equalTo: guide.topAnchor),
-      view.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
-    ])
-    view.onFrameChange = { [weak self] frame in self?.send(frame) }
-    trackerView = view
-    host.layoutIfNeeded()
-  }
-
-  private func send(_ frame: CGRect) {
-    guard let sink, let host = trackerView?.superview else { return }
-    sink([
-      "x": frame.origin.x, "y": frame.origin.y,
-      "w": frame.size.width, "h": frame.size.height,
-      "viewW": host.bounds.width, "viewH": host.bounds.height,
-    ])
-  }
-}
-
-/// Invisible view pinned to the keyboard layout guide; reports frame changes,
-/// which UIKit applies every frame while a floating keyboard is dragged.
-final class KeyboardGuideTrackerView: UIView {
-  var onFrameChange: ((CGRect) -> Void)?
-  private var lastFrame: CGRect = .null
-
-  override var center: CGPoint { didSet { notifyIfChanged() } }
-  override var bounds: CGRect { didSet { notifyIfChanged() } }
-  override var frame: CGRect { didSet { notifyIfChanged() } }
-
-  private func notifyIfChanged() {
-    let current = frame
-    guard !current.equalTo(lastFrame) else { return }
-    lastFrame = current
-    onFrameChange?(current)
   }
 }

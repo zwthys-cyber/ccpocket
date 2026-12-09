@@ -14,7 +14,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:marionette_flutter/marionette_flutter.dart';
@@ -25,7 +25,6 @@ import '../features/explore/explore_screen.dart';
 import '../features/git/git_screen.dart';
 import '../features/git/state/git_status_cubit.dart';
 import '../features/git/state/git_view_cache_service.dart';
-import '../features/media_feedback/media_feedback_scope.dart';
 import '../features/session_list/workspace_shell_screen.dart';
 import '../features/session_list/state/session_list_cubit.dart';
 import '../features/session_list/state/session_list_state.dart';
@@ -35,46 +34,27 @@ import '../features/settings/state/settings_cubit.dart';
 import '../l10n/app_localizations.dart';
 import '../mock/mock_scenarios.dart';
 import '../mock/store_screenshot_data.dart';
-import '../models/logo_style.dart';
 import '../models/messages.dart';
 import '../providers/bridge_cubits.dart';
 import '../services/bridge_service.dart';
 import '../services/draft_service.dart';
 import '../services/mock_bridge_service.dart';
 import '../services/notification_service.dart';
-import '../widgets/duo/duo_control_strip.dart';
 import '../widgets/new_session_sheet.dart';
-import '../widgets/sozoro_logo.dart';
 
 /// Static holder for app-level references needed by extension callbacks.
 ///
 /// These are set during app initialization in [main.dart] and consumed
 /// by the extension callbacks which run outside the widget tree.
-/// Name of the Mac the store screenshots pretend to be connected to.
-const _storeBridgeLabel = 'MacBook Pro';
-
 class StoreScreenshotState {
   StoreScreenshotState._();
 
-  /// Navigator keys of the running apps' AppRouters, oldest first.
-  ///
-  /// Normally there is one. `multi_device_preview` runs one app per previewed
-  /// device in the same process, and the navigation extensions act on all of
-  /// them. Registered in [_CcpocketAppState._initRouter].
-  static final List<GlobalKey<NavigatorState>> navigatorKeys = [];
+  /// Navigator key from auto_route's AppRouter.
+  /// Set in [_CcpocketAppState._initRouter].
+  static GlobalKey<NavigatorState>? navigatorKey;
 
-  /// The navigators that are currently mounted.
-  static List<NavigatorState> get navigators => [
-    for (final key in navigatorKeys) ?key.currentState,
-  ];
-
-  /// A context below the app-wide providers, for reading shared services.
-  static BuildContext? get context {
-    for (final key in navigatorKeys) {
-      if (key.currentContext case final context?) return context;
-    }
-    return null;
-  }
+  /// Only used by debug screenshot automation, never persisted or sent to Bridge.
+  static final previewLocale = ValueNotifier<Locale?>(null);
 
   /// DraftService instance for scenarios that need pre-populated input.
   /// Set in [main] after DraftService creation.
@@ -88,7 +68,7 @@ class StoreScreenshotState {
 /// and services — these are populated later during app startup, which
 /// is fine because extensions are only called after the app is running.
 void registerStoreScreenshotExtensions() {
-  if (kReleaseMode) return;
+  if (!kDebugMode) return;
 
   registerMarionetteExtension(
     name: 'ccpocket.setDeviceOrientation',
@@ -117,8 +97,7 @@ void registerStoreScreenshotExtensions() {
     description:
         'Navigate to a store screenshot scenario by name. '
         'Available scenarios: Self-Hosted Agents, Recent Sessions, '
-        'Task Progress, Approval List, Multi-Question Approval, '
-        'Project Explorer, '
+        'Approval List, Multi-Question Approval, Project Explorer, '
         'Git Actions, Images & Screenshots, Network Resilience, '
         'Adaptive Workspace, Workspace Overview, Workspace Explorer, '
         'Approval In Context, Approval Queue, Dark Workspace',
@@ -130,8 +109,8 @@ void registerStoreScreenshotExtensions() {
         );
       }
 
-      final navigators = StoreScreenshotState.navigators;
-      if (navigators.isEmpty) {
+      final navState = StoreScreenshotState.navigatorKey?.currentState;
+      if (navState == null) {
         return MarionetteExtensionResult.error(
           1,
           'Navigator not available yet. Is the app fully initialized?',
@@ -140,9 +119,7 @@ void registerStoreScreenshotExtensions() {
 
       try {
         final draftService = StoreScreenshotState.draftService;
-        for (final navState in navigators) {
-          navState.push(buildStoreScenarioRoute(scenario, draftService));
-        }
+        navState.push(buildStoreScenarioRoute(scenario, draftService));
         return MarionetteExtensionResult.success({
           'scenario': scenario,
           'status': 'navigated',
@@ -157,13 +134,11 @@ void registerStoreScreenshotExtensions() {
     name: 'ccpocket.popToRoot',
     description: 'Pop all routes back to the root screen.',
     callback: (params) async {
-      final navigators = StoreScreenshotState.navigators;
-      if (navigators.isEmpty) {
+      final navState = StoreScreenshotState.navigatorKey?.currentState;
+      if (navState == null) {
         return MarionetteExtensionResult.error(1, 'Navigator not available.');
       }
-      for (final navState in navigators) {
-        navState.popUntil((route) => route.isFirst);
-      }
+      navState.popUntil((route) => route.isFirst);
       return MarionetteExtensionResult.success({'status': 'popped'});
     },
   );
@@ -181,7 +156,7 @@ void registerStoreScreenshotExtensions() {
         );
       }
 
-      final ctx = StoreScreenshotState.context;
+      final ctx = StoreScreenshotState.navigatorKey?.currentContext;
       if (ctx == null) {
         return MarionetteExtensionResult.error(1, 'Context not available.');
       }
@@ -206,8 +181,8 @@ void registerStoreScreenshotExtensions() {
   registerMarionetteExtension(
     name: 'ccpocket.setLocale',
     description:
-        'Switch the app language. '
-        'Values: "en", "ja", "zh", "ko", "" (system default).',
+        'Preview a language for screenshots in this debug session. '
+        'Values: "en", "ja", "zh", "ko", "" (end preview).',
     callback: (params) async {
       final locale = params['locale'];
       if (locale == null) {
@@ -216,12 +191,22 @@ void registerStoreScreenshotExtensions() {
         );
       }
 
-      final ctx = StoreScreenshotState.context;
+      final ctx = StoreScreenshotState.navigatorKey?.currentContext;
       if (ctx == null) {
         return MarionetteExtensionResult.error(1, 'Context not available.');
       }
 
-      ctx.read<SettingsCubit>().setAppLocaleId(locale);
+      if (locale.isNotEmpty &&
+          !AppLocalizations.supportedLocales.any(
+            (item) => item.languageCode == locale,
+          )) {
+        return MarionetteExtensionResult.invalidParams(
+          'Unsupported locale: $locale',
+        );
+      }
+      StoreScreenshotState.previewLocale.value = locale.isEmpty
+          ? null
+          : Locale(locale);
       return MarionetteExtensionResult.success({'locale': locale});
     },
   );
@@ -239,8 +224,8 @@ void registerStoreScreenshotExtensions() {
         );
       }
 
-      final navigators = StoreScreenshotState.navigators;
-      if (navigators.isEmpty) {
+      final navState = StoreScreenshotState.navigatorKey?.currentState;
+      if (navState == null) {
         return MarionetteExtensionResult.error(
           1,
           'Navigator not available yet.',
@@ -256,16 +241,14 @@ void registerStoreScreenshotExtensions() {
       }
 
       try {
-        for (final navState in navigators) {
-          navState.push(
-            MaterialPageRoute(
-              builder: (_) => _MockScenarioChatRoute(
-                scenario: scenario,
-                projectPath: params['projectPath'] ?? '/mock/preview',
-              ),
+        navState.push(
+          MaterialPageRoute(
+            builder: (_) => _MockScenarioChatRoute(
+              scenario: scenario,
+              projectPath: params['projectPath'] ?? '/mock/preview',
             ),
-          );
-        }
+          ),
+        );
         return MarionetteExtensionResult.success({
           'scenario': name,
           'status': 'navigated',
@@ -315,7 +298,6 @@ Route<void> buildStoreScenarioRoute(
         builder: (_) => _StoreNewSessionRoute(draftService: draftService),
       );
     case 'Multi-Question Approval':
-    case 'Task Progress':
       return MaterialPageRoute(
         builder: (_) => _StoreChatRoute(scenarioName: scenarioName),
       );
@@ -503,37 +485,14 @@ class _StoreSessionListRouteState extends State<_StoreSessionListRoute> {
       ...recent.map((s) => s.projectPath),
     };
 
-    // Mirror the real list on an iPhone Duo strip: search and New in the
-    // strip, settings/disconnect behind the bridge menu.
-    final duoStrip = DuoStripScope.hasStrip(context);
     Widget body = Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        toolbarHeight: duoStrip ? DuoSlimHeader.height + 8 : null,
-        title: duoStrip
-            ? Row(
-                children: [
-                  const SozoroLogo(),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: SessionListBridgeMenuButton(
-                      bridgeLabel: _storeBridgeLabel,
-                      onOpenSettings: () {},
-                      onDisconnect: () {},
-                    ),
-                  ),
-                ],
-              )
-            : SessionListTitle(
-                label: _storeBridgeLabel,
-                statusLabel: AppLocalizations.of(context).bridgeStatusTailscale,
-                logoStyle: LogoStyle.standard,
-              ),
+        title: const Text('CC Pocket'),
         actions: [
-          if (!duoStrip) ...[
-            IconButton(icon: const Icon(Icons.settings), onPressed: () {}),
-            IconButton(icon: const Icon(Icons.link_off), onPressed: () {}),
-          ],
+          IconButton(icon: const Icon(Icons.settings), onPressed: () {}),
+          IconButton(icon: const Icon(Icons.collections), onPressed: () {}),
+          IconButton(icon: const Icon(Icons.link_off), onPressed: () {}),
         ],
       ),
       body: HomeContent(
@@ -570,53 +529,20 @@ class _StoreSessionListRouteState extends State<_StoreSessionListRoute> {
         namedOnly: false,
         onToggleProvider: () {},
         onToggleNamed: () {},
-        usageOverride: const [
-          UsageInfo(
-            provider: 'antigravity',
-            label: 'Gemini Models',
-            fiveHour: UsageWindow(utilization: 24, resetsAt: ''),
-            sevenDay: UsageWindow(utilization: 41, resetsAt: ''),
-          ),
-          UsageInfo(
-            provider: 'codex',
-            fiveHour: UsageWindow(utilization: 32, resetsAt: ''),
-            sevenDay: UsageWindow(utilization: 58, resetsAt: ''),
-          ),
-          UsageInfo(
-            provider: 'claude',
-            fiveHour: UsageWindow(utilization: 18, resetsAt: ''),
-            sevenDay: UsageWindow(utilization: 47, resetsAt: ''),
-          ),
-        ],
+        codexUsageOverride: const UsageInfo(
+          provider: 'codex',
+          fiveHour: UsageWindow(utilization: 32, resetsAt: ''),
+          sevenDay: UsageWindow(utilization: 58, resetsAt: ''),
+        ),
       ),
-      floatingActionButton: duoStrip
-          ? null
-          : Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: FloatingActionButton.extended(
-                onPressed: () {},
-                icon: const Icon(Icons.add),
-                label: const Text('New'),
-              ),
-            ),
-    );
-    body = DuoStripActions(
-      enabled: true,
-      top: [
-        IconButton(
-          icon: const Icon(Icons.search),
-          tooltip: 'Search',
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: FloatingActionButton.extended(
           onPressed: () {},
+          icon: const Icon(Icons.add),
+          label: const Text('New'),
         ),
-      ],
-      bottom: [
-        DuoStripPrimaryButton(
-          icon: const Icon(Icons.edit_square),
-          tooltip: 'New',
-          onPressed: () {},
-        ),
-      ],
-      child: body,
+      ),
     );
 
     if (widget.draftService != null) {
@@ -649,12 +575,6 @@ class _StoreChatRouteState extends State<_StoreChatRoute> {
     super.initState();
     _mockService = MockBridgeService();
     final sessionId = _sessionIdForScenario(widget.scenarioName);
-    _mockService.nameMockSession(sessionId, switch (widget.scenarioName) {
-      'Task Progress' => 'Offline Checkout',
-      'Network Resilience' => 'Checkout Refactor',
-      'Images & Screenshots' => 'Checkout Screenshots',
-      _ => 'Checkout Review',
-    }, projectPath: '/store/preview');
     if (widget.scenarioName == 'Images & Screenshots') {
       _mockService.mockHttpBaseUrl = '';
     }
@@ -672,7 +592,6 @@ class _StoreChatRouteState extends State<_StoreChatRoute> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final history = switch (widget.scenarioName) {
         'Multi-Question Approval' => storeChatMultiQuestion,
-        'Task Progress' => storeChatTaskProgress(),
         'Images & Screenshots' => await _storeChatImageResult(),
         'Network Resilience' => _storeChatMessageQueue(),
         _ => <ServerMessage>[],
@@ -1044,13 +963,7 @@ class _StoreGitRouteState extends State<_StoreGitRoute> {
   Widget build(BuildContext context) {
     return RepositoryProvider<BridgeService>.value(
       value: _mockBridge,
-      child: MediaFeedbackScope(
-        binding: MediaFeedbackBinding(
-          context.read<DraftService>().mediaFeedback,
-          'store-git-review',
-        ),
-        child: const GitScreen(projectPath: '/mock/web-store'),
-      ),
+      child: const GitScreen(projectPath: '/mock/web-store'),
     );
   }
 }
@@ -1111,11 +1024,7 @@ class _StoreNewSessionRouteState extends State<_StoreNewSessionRoute> {
     Widget body = Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: SessionListTitle(
-          label: _storeBridgeLabel,
-          statusLabel: AppLocalizations.of(context).bridgeStatusTailscale,
-          logoStyle: LogoStyle.standard,
-        ),
+        title: const Text('CC Pocket'),
         actions: [
           IconButton(icon: const Icon(Icons.settings), onPressed: () {}),
           IconButton(icon: const Icon(Icons.collections), onPressed: () {}),
@@ -1365,7 +1274,6 @@ class _StoreWorkspaceRouteState extends State<_StoreWorkspaceRoute> {
       gitStatusCubit: _gitStatusCubit,
     );
     _sessionListCubit = SessionListCubit(bridge: _mockBridge);
-    _mockBridge.mockSessions = _workspaceRunningSessions(widget.preset);
     _mockBridge.mockDiff = storeMockDiff;
     switch (widget.preset.centerKind) {
       case _StoreWorkspaceCenterKind.markdown:
@@ -1525,9 +1433,8 @@ class _StoreWorkspaceListPane extends StatelessWidget {
             SessionListPaneHeader(
               onTitleTap: () {},
               onOpenSettings: () {},
+              onOpenGallery: () {},
               onDisconnect: () {},
-              bridgeLabel: _storeBridgeLabel,
-              statusLabel: AppLocalizations.of(context).bridgeStatusTailscale,
             ),
             Expanded(
               child: HomeContent(

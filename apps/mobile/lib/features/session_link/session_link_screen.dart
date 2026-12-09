@@ -1,5 +1,5 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -10,7 +10,7 @@ import '../../router/session_stack_navigation.dart';
 import '../../services/bridge_service.dart';
 import 'state/session_link_cubit.dart';
 import 'state/session_link_state.dart';
-import '../../widgets/app_toast.dart';
+import 'widgets/session_unavailable_view.dart';
 
 @RoutePage()
 class SessionLinkScreen extends StatelessWidget {
@@ -18,15 +18,10 @@ class SessionLinkScreen extends StatelessWidget {
     super.key,
     required this.sessionId,
     this.provider = 'claude',
-    this.fallbackSessionId,
   });
 
   final String sessionId;
   final String provider;
-
-  /// The provider's own id for the session, tried when the Bridge no longer
-  /// knows [sessionId].
-  final String? fallbackSessionId;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +30,6 @@ class SessionLinkScreen extends StatelessWidget {
         bridge: context.read<BridgeService>(),
         sourceSessionId: sessionId,
         provider: provider,
-        fallbackSessionId: fallbackSessionId,
       )..resolve(),
       child: _SessionLinkScreenBody(
         sourceSessionId: sessionId,
@@ -45,14 +39,7 @@ class SessionLinkScreen extends StatelessWidget {
   }
 }
 
-/// Longer than the route's exit transition.
-const _dismissDuration = Duration(milliseconds: 250);
-
-/// Counts the links opened so far. A failure is only reported while its link
-/// is still the latest one, so it never appears over the next link's screen.
-int _openedLinks = 0;
-
-class _SessionLinkScreenBody extends StatefulWidget {
+class _SessionLinkScreenBody extends StatelessWidget {
   const _SessionLinkScreenBody({
     required this.sourceSessionId,
     required this.provider,
@@ -62,26 +49,12 @@ class _SessionLinkScreenBody extends StatefulWidget {
   final String provider;
 
   @override
-  State<_SessionLinkScreenBody> createState() => _SessionLinkScreenBodyState();
-}
-
-class _SessionLinkScreenBodyState extends State<_SessionLinkScreenBody> {
-  /// Whether a screen is underneath. Decided once: the stack changes while this
-  /// route is leaving, and the look must not change with it.
-  late final bool _overlay = context.router.root.stack.length > 1;
-  final int _link = ++_openedLinks;
-
-  String get sourceSessionId => widget.sourceSessionId;
-  String get provider => widget.provider;
-
-  @override
   Widget build(BuildContext context) {
     return BlocConsumer<SessionLinkCubit, SessionLinkState>(
       listenWhen: (_, state) => switch (state) {
         SessionLinkOpenLive() ||
         SessionLinkOpenResumed() ||
-        SessionLinkOpenLegacy() ||
-        SessionLinkUnavailable() => true,
+        SessionLinkOpenLegacy() => true,
         _ => false,
       },
       listener: (context, state) {
@@ -112,44 +85,21 @@ class _SessionLinkScreenBodyState extends State<_SessionLinkScreenBody> {
               sessionId: sourceSessionId,
               provider: provider,
             );
-          case SessionLinkUnavailable():
-            _dismissAsUnavailable(context);
           default:
             return;
         }
       },
       builder: (context, state) {
-        // An unavailable link leaves this screen, so it keeps showing progress
-        // instead of flashing an error while the route goes away.
+        final isUnavailable = state is SessionLinkUnavailable;
         return SessionLinkStatusView(
+          unavailable: isUnavailable,
           resuming: state is SessionLinkResuming,
-          overlay: _overlay,
+          onOpenRecentSessions: () {
+            context.router.replaceAll([AdaptiveHomeRoute()]);
+          },
         );
       },
     );
-  }
-
-  /// Returns to the screen the link was opened from and reports the failure
-  /// there, so the user has nothing to close.
-  void _dismissAsUnavailable(BuildContext context) {
-    final messenger = AppToast.of(context);
-    final link = _link;
-    final message = AppLocalizations.of(context).sessionUnavailableDescription;
-    final router = context.router.root;
-    if (router.stack.length > 1) {
-      router.removeRoute(context.routeData);
-    } else {
-      router.replaceAll([AdaptiveHomeRoute()]);
-    }
-    // Shown once this route has gone, so it reads as feedback on the screen
-    // the user returned to.
-    Future<void>.delayed(_dismissDuration, () {
-      if (!messenger.mounted || link != _openedLinks) return;
-      messenger.show(
-        message,
-        key: const ValueKey('session_link_unavailable_toast'),
-      );
-    });
   }
 
   void _openSession(
@@ -165,8 +115,9 @@ class _SessionLinkScreenBodyState extends State<_SessionLinkScreenBody> {
     String? approvalPolicy,
     String? approvalsReviewer,
   }) {
-    final resolvedProvider = Provider.fromValue(provider) ?? Provider.claude;
-    final normalizedProvider = resolvedProvider.value;
+    final normalizedProvider = provider == Provider.codex.value
+        ? Provider.codex.value
+        : Provider.claude.value;
     if (SessionStackNavigation.revealStackedSession(
       context.router,
       sessionId: sessionId,
@@ -176,7 +127,9 @@ class _SessionLinkScreenBodyState extends State<_SessionLinkScreenBody> {
     }
     final selection = WorkspaceSessionSelection(
       sessionId: sessionId,
-      provider: resolvedProvider,
+      provider: normalizedProvider == 'codex'
+          ? Provider.codex
+          : Provider.claude,
       projectPath: projectPath,
       workspace: workspace,
       gitBranch: gitBranch,
@@ -196,57 +149,45 @@ class _SessionLinkScreenBodyState extends State<_SessionLinkScreenBody> {
   }
 }
 
-/// Progress shown while a linked session is found or resumed.
-///
-/// As an [overlay] it dims the screen underneath instead of replacing it; with
-/// nothing underneath it fills the screen.
 class SessionLinkStatusView extends StatelessWidget {
   const SessionLinkStatusView({
     super.key,
+    required this.unavailable,
     required this.resuming,
-    this.overlay = false,
+    required this.onOpenRecentSessions,
   });
 
+  final bool unavailable;
   final bool resuming;
-  final bool overlay;
+  final VoidCallback onOpenRecentSessions;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Material(
-      color: overlay
-          ? colors.scrim.withValues(alpha: 0.32)
-          : theme.scaffoldBackgroundColor,
-      child: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Material(
-              color: overlay ? colors.surfaceContainerHigh : Colors.transparent,
-              borderRadius: BorderRadius.circular(16),
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircularProgressIndicator.adaptive(
-                      key: ValueKey('session_link_progress_indicator'),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      resuming
-                          ? l.resumingLinkedSession
-                          : l.resolvingLinkedSession,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+    return Scaffold(
+      body: SafeArea(
+        child: unavailable
+            ? SessionUnavailableView(onOpenRecentSessions: onOpenRecentSessions)
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator.adaptive(
+                        key: ValueKey('session_link_progress_indicator'),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        resuming
+                            ? l.resumingLinkedSession
+                            : l.resolvingLinkedSession,
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

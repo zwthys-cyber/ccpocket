@@ -52,12 +52,17 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.zwthys.ccpocket"
     compileSdk = flutter.compileSdkVersion
+    // The 16 KB page-aligned irondash fork requires NDK 29.
     ndkVersion = "29.0.13846066"
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -68,7 +73,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        resourceConfigurations += listOf("en", "ja", "zh-rCN")
+        resourceConfigurations += listOf("en", "ja", "ko", "zh-rCN")
     }
 
     signingConfigs {
@@ -95,12 +100,6 @@ android {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-    }
 }
 
 flutter {

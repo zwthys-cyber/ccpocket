@@ -1,8 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/plan_card.dart';
 
@@ -43,7 +42,7 @@ void main() {
     );
     if (width != null) card = SizedBox(width: width, child: card);
     return MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('en'),
       theme: AppTheme.darkTheme,
@@ -105,8 +104,8 @@ void main() {
       await tester.pumpWidget(buildSubject(planText: shortPlan));
 
       // Markdown renders "Step 1" and "Step 2" as headings
-      expect(find.textContaining('Step 1', findRichText: true), findsOneWidget);
-      expect(find.textContaining('Step 2', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Step 1'), findsOneWidget);
+      expect(find.textContaining('Step 2'), findsOneWidget);
     });
 
     testWidgets('wrapped single-paragraph plan is collapsed on Android width', (
@@ -147,31 +146,5 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
-
-    testWidgets(
-      'uses gradient overlay instead of ShaderMask and truncates huge plan previews',
-      (tester) async {
-        final hugePlan = List.generate(
-          60,
-          (i) => '## Section ${i + 1}\n\n- Detail line for section ${i + 1}',
-        ).join('\n\n');
-
-        await tester.pumpWidget(buildSubject(planText: hugePlan));
-        await tester.pumpAndSettle();
-
-        expect(find.byType(ShaderMask), findsNothing);
-        expect(
-          find.byKey(const ValueKey('view_full_plan_button')),
-          findsOneWidget,
-        );
-        // Section count still reflects the full plan text.
-        expect(find.text('60 sections'), findsOneWidget);
-        // Tail sections beyond the preview window were not parsed for the card.
-        expect(
-          find.textContaining('Section 60', findRichText: true),
-          findsNothing,
-        );
-      },
-    );
   });
 }

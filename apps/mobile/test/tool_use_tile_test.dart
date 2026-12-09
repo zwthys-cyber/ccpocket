@@ -1,18 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ccpocket/l10n/app_localizations.dart';
-import 'package:ccpocket/l10n/app_localizations_delegates.dart';
-import 'package:ccpocket/models/code_font_family.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/theme/app_theme.dart';
 import 'package:ccpocket/widgets/bubbles/assistant_bubble.dart';
-import 'package:ccpocket/widgets/google_search_text_selection.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     locale: const Locale('en'),
     theme: AppTheme.darkTheme,
@@ -157,10 +154,7 @@ void main() {
           ),
         );
 
-        expect(
-          find.text('Here are the generated options.', findRichText: true),
-          findsOneWidget,
-        );
+        expect(find.text('Here are the generated options.'), findsOneWidget);
         expect(find.text('Generating image'), findsNothing);
         expect(find.text('Hidden generation prompt'), findsNothing);
       },
@@ -209,18 +203,11 @@ void main() {
         await tester.tap(find.byType(InkWell).first);
         await tester.pumpAndSettle();
 
-        // expanded: expand_less icon, GoogleSearchSelectionArea with full content
+        // expanded: expand_less icon, SelectableText with full content
         expect(find.byIcon(Icons.expand_less), findsOneWidget);
-        expect(find.byType(GoogleSearchSelectionArea), findsOneWidget);
-        expect(
-          find.descendant(
-            of: find.byType(GoogleSearchSelectionArea),
-            matching: find.text(longCmd),
-          ),
-          findsOneWidget,
-        );
+        expect(find.byType(SelectableText), findsOneWidget);
 
-        // Tap header area → collapsed (tap tool name to avoid SelectionArea)
+        // Tap header area → collapsed (tap tool name to avoid SelectableText)
         await tester.tap(find.text('Bash'));
         await tester.pumpAndSettle();
 
@@ -385,51 +372,5 @@ void main() {
       expect(clipboardContent, contains('echo hello'));
       expect(find.text('Copied'), findsOneWidget);
     });
-
-    testWidgets(
-      'uses codeTextSettingsOf font for expanded input and inline diff',
-      (tester) async {
-        await tester.pumpWidget(
-          _wrap(
-            const Column(
-              children: [
-                ToolUseTile(
-                  name: 'Bash',
-                  input: {'command': 'echo font-check'},
-                ),
-                ToolUseTile(
-                  name: 'Edit',
-                  input: {
-                    'file_path': 'lib/main.dart',
-                    'old_string': 'oldCode',
-                    'new_string': 'newCode',
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-
-        await tester.tap(find.text('Bash'));
-        await tester.pumpAndSettle();
-
-        final cmdText = tester.widget<Text>(
-          find.descendant(
-            of: find.byType(GoogleSearchSelectionArea),
-            matching: find.text('echo font-check'),
-          ),
-        );
-        expect(
-          cmdText.style?.fontFamily,
-          CodeFontFamily.jetBrainsMono.fontFamily,
-        );
-
-        final diffText = tester.widget<Text>(find.text('+ newCode'));
-        expect(
-          diffText.style?.fontFamily,
-          CodeFontFamily.jetBrainsMono.fontFamily,
-        );
-      },
-    );
   });
 }

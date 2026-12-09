@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';
@@ -10,9 +10,7 @@ class GalleryEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subtleText =
-        Theme.of(context).extension<AppColors>()?.subtleText ??
-        Theme.of(context).colorScheme.onSurfaceVariant;
+    final appColors = Theme.of(context).extension<AppColors>()!;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -24,7 +22,7 @@ class GalleryEmptyState extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Theme.of(context).colorScheme.primary
                     .withValues(alpha: 0.08),
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
                 Icons.collections,
@@ -43,7 +41,7 @@ class GalleryEmptyState extends StatelessWidget {
                   ? AppLocalizations.of(context).screenshotButtonHint
                   : AppLocalizations.of(context).screenshotsWillAppearHere,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, color: subtleText),
+              style: TextStyle(fontSize: 14, color: appColors.subtleText),
             ),
           ],
         ),

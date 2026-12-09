@@ -6,9 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../models/messages.dart';
 import '../../../models/offline_pending_action.dart';
 import '../../../services/bridge_service.dart';
-import '../../../services/bridge_service_helpers.dart';
-import '../../../services/shared_state_adapters.dart';
-import '../../../services/shared_state_sync.dart';
 import 'codex_project_profile_store.dart';
 import 'session_start_defaults_store.dart';
 
@@ -28,24 +25,12 @@ class ClaudeSessionSettingsStore {
     }
   }
 
-  /// Merges [settings] into what is stored for [sessionId], on this device
-  /// and on the Bridge (shared with the other devices).
   Future<void> save(String sessionId, Map<String, dynamic> settings) async {
     final prefs = await SharedPreferences.getInstance();
     final existing = await load(sessionId);
-    final merged = <String, dynamic>{...?existing, ...settings};
-    // Running sessions report their settings to every device; only a real
-    // change is written and shared.
-    if (existing != null && canonicalJson(existing) == canonicalJson(merged)) {
-      return;
-    }
     await prefs.setString(
       '$_claudeSessionSettingsPrefix$sessionId',
-      jsonEncode(merged),
-    );
-    SharedStateSync.instance?.set(
-      SharedStateKeys.claudeSessionSettings(sessionId),
-      merged,
+      jsonEncode(<String, dynamic>{...?existing, ...settings}),
     );
   }
 }
@@ -183,29 +168,6 @@ class SessionResumeCoordinator {
       );
     }
 
-    if (provider == Provider.antigravity.value) {
-      // The Bridge loads the conversation and restores its model and mode;
-      // no Claude or Codex start options apply, and no Claude per-session
-      // settings are read or written under this id.
-      _bridge.resumeSession(
-        session.sessionId,
-        projectPath,
-        provider: provider,
-        additionalWritableRoots: session.workspaceRootPaths.skip(1).toList(),
-        projectId: session.workspace?.projectId,
-        projectName: session.workspace?.projectName,
-        workspaceKind: session.workspaceKind == 'unassigned'
-            ? null
-            : session.workspaceKind,
-        resumeRequestId: resumeRequestId,
-      );
-      return SessionResumeDispatch(
-        disposition: SessionResumeDisposition.dispatched,
-        projectPath: projectPath,
-        gitBranch: session.gitBranch,
-      );
-    }
-
     final isCodex = provider == Provider.codex.value;
     final sessionSettings = isCodex
         ? null
@@ -233,12 +195,6 @@ class SessionResumeCoordinator {
     final claudeEffort =
         sessionSettings?['claudeEffort'] as String? ??
         claudeDefaults?.claudeEffort?.value;
-    final claudeFastMode =
-        sessionSettings?['claudeFastMode'] as bool? ??
-        claudeDefaults?.claudeFastMode;
-    // Ultracode is session-scoped: restore it only for the session that had
-    // it, never from the new-session defaults.
-    final claudeUltracode = sessionSettings?['claudeUltracode'] as bool?;
     final claudeFallbackModel =
         sessionSettings?['claudeFallbackModel'] as String? ??
         claudeDefaults?.claudeFallbackModel;
@@ -269,8 +225,6 @@ class SessionResumeCoordinator {
           ? (useCodexProfile ? null : session.planMode)
           : planMode,
       effort: !isCodex ? claudeEffort : null,
-      claudeFastMode: !isCodex ? claudeFastMode : null,
-      claudeUltracode: !isCodex ? claudeUltracode : null,
       maxTurns: !isCodex ? claudeDefaults?.claudeMaxTurns : null,
       maxBudgetUsd: !isCodex ? claudeDefaults?.claudeMaxBudgetUsd : null,
       fallbackModel: !isCodex ? claudeFallbackModel : null,
@@ -317,8 +271,6 @@ class SessionResumeCoordinator {
           'planMode': planMode,
           'sandboxMode': ?claudeSandboxMode,
           'claudeEffort': ?claudeEffort,
-          'claudeFastMode': ?claudeFastMode,
-          'claudeUltracode': ?claudeUltracode,
           'claudeModel': ?claudeModel,
           'claudeFallbackModel': ?claudeFallbackModel,
           'claudeForkSession': ?claudeForkSession,

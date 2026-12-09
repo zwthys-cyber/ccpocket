@@ -1,7 +1,7 @@
 import 'package:ccpocket/features/chat_session/widgets/chat_input_with_overlays.dart';
 import 'package:ccpocket/models/messages.dart';
 import 'package:ccpocket/widgets/approval_bar.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patrol_finders/patrol_finders.dart';
 
@@ -19,31 +19,34 @@ void main() {
       bridge.dispose();
     });
 
-    patrolWidgetTest('B1: Oldest approval shows next', ($) async {
+    patrolWidgetTest('B1: Approve first shows second', ($) async {
       await setupMultiApproval($, bridge);
 
-      // The oldest request (tool-1) is shown first.
+      // Approval bar should be visible (tool-2 is the current shown approval)
       expect(find.byType(ApprovalBar), findsOneWidget);
       expect(find.byKey(const ValueKey('approve_button')), findsOneWidget);
 
-      // Resolve tool-1 and advance to tool-2.
+      // Tap approve for the currently shown permission (tool-2)
       await $.tester.tap(find.byKey(const ValueKey('approve_button')));
       await pumpN($.tester);
 
+      // After approving tool-2, _emitNextApprovalOrNone finds tool-1 still
+      // pending and shows it. The approval bar should still be visible.
       expect(find.byKey(const ValueKey('approve_button')), findsOneWidget);
       expect(find.byType(ApprovalBar), findsOneWidget);
 
-      expect(find.text('git status'), findsWidgets);
+      // The 'ls -la' text should appear (in approval bar and/or tool use tile)
+      expect(find.text('ls -la'), findsWidgets);
     });
 
-    patrolWidgetTest('B2: Approve both in arrival order and clear bar', (
-      $,
-    ) async {
+    patrolWidgetTest('B2: Approve second clears bar', ($) async {
       await setupMultiApproval($, bridge);
 
-      await approveAndEmitResult($, bridge, 'tool-1', 'file1.txt');
-
+      // Approve tool-2 (currently shown) and simulate bridge result
       await approveAndEmitResult($, bridge, 'tool-2', 'On branch main');
+
+      // Approve tool-1 (now shown) and simulate bridge result
+      await approveAndEmitResult($, bridge, 'tool-1', 'file1.txt\nfile2.txt');
 
       // Simulate bridge sending running status after all approvals resolved
       await emitAndPump($.tester, bridge, [
@@ -112,15 +115,17 @@ void main() {
       ]);
       await pumpN($.tester);
 
-      // Resolve requests in arrival order.
+      // Approve tool-3 (last received, currently shown)
+      expect(find.byType(ApprovalBar), findsOneWidget);
+      await approveAndEmitResult($, bridge, 'tool-3', '# README');
+
+      // Approve tool-1 (next in queue)
       expect(find.byType(ApprovalBar), findsOneWidget);
       await approveAndEmitResult($, bridge, 'tool-1', 'file1.txt');
 
+      // Approve tool-2 (last remaining)
       expect(find.byType(ApprovalBar), findsOneWidget);
       await approveAndEmitResult($, bridge, 'tool-2', 'On branch main');
-
-      expect(find.byType(ApprovalBar), findsOneWidget);
-      await approveAndEmitResult($, bridge, 'tool-3', '# README');
 
       // Simulate bridge sending running status
       await emitAndPump($.tester, bridge, [
@@ -136,24 +141,22 @@ void main() {
       expect(approveMessages, hasLength(3));
     });
 
-    patrolWidgetTest('B4: Reject advances to the next pending prompt', (
-      $,
-    ) async {
+    patrolWidgetTest('B4: Reject clears all pending', ($) async {
       await setupMultiApproval($, bridge);
 
+      // Verify approval bar is showing
       expect(find.byKey(const ValueKey('reject_button')), findsOneWidget);
 
-      // Reject the oldest prompt and advance to tool-2.
-      await $.tester.tap(find.byKey(const ValueKey('reject_button')));
-      await pumpN($.tester);
-      expect(find.byType(ApprovalBar), findsOneWidget);
-
+      // Tap reject
       await $.tester.tap(find.byKey(const ValueKey('reject_button')));
       await pumpN($.tester);
 
+      // ApprovalBar should be completely gone (all pending cleared, not next)
       expect(find.byType(ApprovalBar), findsNothing);
 
-      expect(findAllSentMessages(bridge, 'reject'), hasLength(2));
+      // Verify a 'reject' message was sent
+      final rejectMessage = findSentMessage(bridge, 'reject');
+      expect(rejectMessage, isNotNull);
     });
   });
 }

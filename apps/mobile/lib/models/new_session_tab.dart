@@ -6,11 +6,7 @@ import 'messages.dart';
 /// Tabs available in the new session sheet.
 enum NewSessionTab {
   codex('codex', 'Codex'),
-  claude('claude', 'Claude'),
-
-  /// Offered only while the Bridge advertises `antigravity_v1`. In the saved
-  /// tab setting it only marks a position; see [visibleNewSessionTabs].
-  antigravity('antigravity', 'Antigravity');
+  claude('claude', 'Claude');
 
   final String value;
   final String label;
@@ -20,7 +16,6 @@ enum NewSessionTab {
   Provider toProvider() => switch (this) {
     NewSessionTab.claude => Provider.claude,
     NewSessionTab.codex => Provider.codex,
-    NewSessionTab.antigravity => Provider.antigravity,
   };
 
   /// Look up a tab by its wire-format value.
@@ -32,68 +27,50 @@ enum NewSessionTab {
   }
 }
 
+enum EnabledAgentsMode { both, codex, claude }
+
 extension NewSessionTabL10n on NewSessionTab {
   String localizedLabel(AppLocalizations l) => switch (this) {
     NewSessionTab.codex => l.newSessionTabCodex,
     NewSessionTab.claude => l.newSessionTabClaudeCode,
-    // Product name, not translated.
-    NewSessionTab.antigravity => NewSessionTab.antigravity.label,
   };
 }
 
 /// Default tab order when no user preference is saved.
 const defaultNewSessionTabs = [NewSessionTab.codex, NewSessionTab.claude];
 
-/// Tabs saved by name. Antigravity is not one of them: whether it is used is
-/// its own setting, and in the saved list it only marks a position.
-const configurableNewSessionTabs = [NewSessionTab.codex, NewSessionTab.claude];
-
-/// Agents the saved settings enable, in their saved order.
-///
-/// [antigravity] is the Antigravity setting. Antigravity sits at its saved
-/// position, or after the others when it has none. A setting that enables
-/// nothing falls back to the defaults.
-List<NewSessionTab> enabledAgents(
-  List<NewSessionTab> savedTabs, {
-  required bool antigravity,
-}) {
-  final saved = savedTabs.isEmpty ? defaultNewSessionTabs : savedTabs;
-  final agents = <NewSessionTab>[
-    for (final tab in saved.toSet())
-      if (tab != NewSessionTab.antigravity || antigravity) tab,
-  ];
-  if (antigravity && !agents.contains(NewSessionTab.antigravity)) {
-    agents.add(NewSessionTab.antigravity);
-  }
-  return agents.isEmpty ? defaultNewSessionTabs : agents;
+EnabledAgentsMode enabledAgentsModeFromTabs(List<NewSessionTab> tabs) {
+  final set = tabs.toSet();
+  final hasCodex = set.contains(NewSessionTab.codex);
+  final hasClaude = set.contains(NewSessionTab.claude);
+  if (hasCodex && !hasClaude) return EnabledAgentsMode.codex;
+  if (hasClaude && !hasCodex) return EnabledAgentsMode.claude;
+  return EnabledAgentsMode.both;
 }
 
-/// Tabs to show in the new session sheet for the saved [enabledTabs].
-///
-/// [supportsAntigravity] is true when Antigravity is enabled in settings and
-/// the Bridge advertises `antigravity_v1`. With only Antigravity enabled and
-/// no such Bridge, the default tabs are shown so a session can still start.
-List<NewSessionTab> visibleNewSessionTabs(
-  List<NewSessionTab> enabledTabs, {
-  required bool supportsAntigravity,
-}) => enabledAgents(enabledTabs, antigravity: supportsAntigravity);
-
-/// The saved tab list with Codex or Claude switched on or off. Antigravity
-/// keeps its position marker either way.
-List<NewSessionTab> tabsWithAgent(
-  List<NewSessionTab> savedTabs,
-  NewSessionTab agent,
-  bool enabled,
+List<NewSessionTab> tabsForEnabledAgentsMode(
+  EnabledAgentsMode mode,
+  List<NewSessionTab> current,
 ) {
-  assert(agent != NewSessionTab.antigravity);
-  final saved = savedTabs.isEmpty ? defaultNewSessionTabs : savedTabs;
-  if (enabled) return saved.contains(agent) ? saved : [...saved, agent];
-  final rest = [
-    for (final tab in saved)
-      if (tab != agent) tab,
-  ];
-  // An empty list would read as "nothing saved", which enables the defaults.
-  return rest.isEmpty ? const [NewSessionTab.antigravity] : rest;
+  switch (mode) {
+    case EnabledAgentsMode.both:
+      final ordered = [
+        for (final tab in current)
+          if (NewSessionTab.values.contains(tab)) tab,
+      ];
+      final set = ordered.toSet();
+      if (!set.contains(NewSessionTab.codex)) {
+        ordered.add(NewSessionTab.codex);
+      }
+      if (!set.contains(NewSessionTab.claude)) {
+        ordered.add(NewSessionTab.claude);
+      }
+      return ordered;
+    case EnabledAgentsMode.codex:
+      return const [NewSessionTab.codex];
+    case EnabledAgentsMode.claude:
+      return const [NewSessionTab.claude];
+  }
 }
 
 bool isNewSessionTabEnabled(
@@ -115,7 +92,6 @@ List<NewSessionTab>? tabsFromJson(String json) {
     final tabs = list
         .map(NewSessionTab.fromValue)
         .whereType<NewSessionTab>()
-        .toSet()
         .toList();
     return tabs.isEmpty ? null : tabs;
   } catch (_) {

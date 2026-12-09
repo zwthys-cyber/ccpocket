@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../l10n/app_localizations.dart';
@@ -14,18 +14,12 @@ import '../features/session_list/state/session_list_cubit.dart';
 import '../features/settings/supporter_screen.dart';
 import '../features/settings/widgets/support_section.dart';
 import '../features/git/widgets/diff_image_viewer.dart';
-import '../features/github/github_screen.dart';
-import '../features/github/state/github_selection_cubit.dart';
-import '../features/github/state/github_selection_state.dart';
-import '../features/github/widgets/github_selection_cards.dart';
-import '../mock/mock_github.dart';
 import '../mock/mock_image_data.dart';
 import '../mock/mock_scenarios.dart';
 import '../mock/mock_sessions.dart';
 import '../mock/store_screenshot_data.dart';
 import '../utils/diff_parser.dart';
 import '../models/messages.dart';
-import '../models/new_session_tab.dart';
 import '../providers/bridge_cubits.dart';
 import '../services/bridge_service.dart';
 import '../services/draft_service.dart';
@@ -140,9 +134,6 @@ Route<void>? buildMockScenarioRoute(
   if (scenario == imageDiffScenario) {
     return MaterialPageRoute(builder: (_) => const _MockImageDiffWrapper());
   }
-  if (scenario == githubStatesScenario) {
-    return MaterialPageRoute(builder: (_) => const _MockGitHubStatesWrapper());
-  }
   if (scenario == storeDiffLineNumberScenario) {
     return MaterialPageRoute(
       builder: (_) => const _StoreLineNumberDiffWrapper(),
@@ -156,12 +147,6 @@ Route<void>? buildMockScenarioRoute(
     return MaterialPageRoute(
       builder: (_) =>
           _MockNewSession20ProjectsWrapper(draftService: draftService),
-    );
-  } else if (scenario == sessionListNewSessionAllProviders) {
-    final draftService = context.read<DraftService>();
-    return MaterialPageRoute(
-      builder: (_) =>
-          _MockNewSessionAllProvidersWrapper(draftService: draftService),
     );
   } else if (scenario.section == MockScenarioSection.sessionList) {
     return MaterialPageRoute(
@@ -1067,7 +1052,7 @@ class _MockChatWrapperState extends State<_MockChatWrapper> {
     if (widget.scenario == codexGoalPreviewScenario) {
       widget.mockService.mockGoal = const CodexGoal(
         threadId: 'mock-thread-goal',
-        objective: 'Goal機能をSozoroに追加する',
+        objective: 'Goal機能をCC Pocketに追加する',
         status: CodexThreadGoalStatus.active,
         tokenBudget: null,
         tokensUsed: 0,
@@ -1222,8 +1207,6 @@ class _MockSessionListWrapperState extends State<_MockSessionListWrapper> {
     switch (widget.scenario.name) {
       case 'All Statuses':
         return mockSessionsAllStatuses();
-      case 'Session List (All Providers)':
-        return mockSessionsAllProviders();
       case 'All Approval UIs':
         return mockSessionsAllApprovals();
       case 'Single Question':
@@ -1342,8 +1325,6 @@ class _MockSessionListWrapperState extends State<_MockSessionListWrapper> {
                   RunningSessionCard(
                     session: session,
                     isUnseen: _unseenSessionIds.contains(session.id),
-                    onTogglePinned: () => _addLog('Pin: ${session.id}'),
-                    onStop: () => _addLog('Stop: ${session.id}'),
                     onTap: () {
                       if (_unseenSessionIds.contains(session.id)) {
                         setState(() => _unseenSessionIds.remove(session.id));
@@ -1550,162 +1531,8 @@ class _MockNewSession20ProjectsWrapperState
 }
 
 // =============================================================================
-// Mock: New Session with all 3 providers & pre-selected project
-// =============================================================================
-
-class _MockNewSessionAllProvidersWrapper extends StatefulWidget {
-  final DraftService draftService;
-  const _MockNewSessionAllProvidersWrapper({required this.draftService});
-
-  @override
-  State<_MockNewSessionAllProvidersWrapper> createState() =>
-      _MockNewSessionAllProvidersWrapperState();
-}
-
-class _MockNewSessionAllProvidersWrapperState
-    extends State<_MockNewSessionAllProvidersWrapper> {
-  late final MockBridgeService _mockBridge;
-  late final SessionListCubit _sessionListCubit;
-
-  @override
-  void initState() {
-    super.initState();
-    _mockBridge = MockBridgeService();
-    _sessionListCubit = SessionListCubit(bridge: _mockBridge);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _showNewSessionSheet();
-    });
-  }
-
-  void _showNewSessionSheet() {
-    if (!mounted) return;
-    showNewSessionSheet(
-      context: context,
-      recentProjects: const [
-        (path: '/Users/dev/projects/web-store', name: 'web-store'),
-        (path: '/Users/dev/projects/api-server', name: 'api-server'),
-        (path: '/Users/dev/projects/my-portfolio', name: 'my-portfolio'),
-      ],
-      visibleTabs: const [
-        NewSessionTab.codex,
-        NewSessionTab.claude,
-        NewSessionTab.antigravity,
-      ],
-      initialParams: NewSessionParams(
-        projectPath: '/Users/dev/projects/web-store',
-        provider: Provider.codex,
-      ),
-      bridge: _mockBridge,
-    );
-  }
-
-  @override
-  void dispose() {
-    _sessionListCubit.close();
-    _mockBridge.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepositoryProvider<DraftService>.value(
-      value: widget.draftService,
-      child: BlocProvider.value(
-        value: _sessionListCubit,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('New Session (All Providers)')),
-          body: const Center(
-            child: Text('New session sheet opens automatically'),
-          ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _showNewSessionSheet,
-            icon: const Icon(Icons.add),
-            label: const Text('Open Sheet'),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// =============================================================================
 // Mock Image Diff Viewer
 // =============================================================================
-
-/// Launcher for the Issues / PRs screen against the mock Bridge. Shows what
-/// is picked for the mock session and the message it would be sent as.
-class _MockGitHubStatesWrapper extends StatefulWidget {
-  const _MockGitHubStatesWrapper();
-
-  @override
-  State<_MockGitHubStatesWrapper> createState() =>
-      _MockGitHubStatesWrapperState();
-}
-
-class _MockGitHubStatesWrapperState extends State<_MockGitHubStatesWrapper> {
-  static const _sessionId = 'mock-github-states';
-  static const _variants = [
-    ('repository', 'Repository', MockGitHubProjects.repository),
-    ('gh_missing', 'gh not installed', MockGitHubProjects.ghMissing),
-    (
-      'gh_unauthenticated',
-      'gh not signed in',
-      MockGitHubProjects.ghUnauthenticated,
-    ),
-    ('not_github', 'Not a GitHub repository', MockGitHubProjects.notGithub),
-    ('failed', 'gh failed', MockGitHubProjects.failed),
-    ('old_bridge', 'Older Bridge', MockGitHubProjects.oldBridge),
-  ];
-
-  final _service = MockBridgeService();
-
-  @override
-  void dispose() {
-    _service.dispose();
-    super.dispose();
-  }
-
-  Future<void> _open(String projectPath) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => RepositoryProvider<BridgeService>.value(
-          value: _service,
-          child: GitHubScreen(projectPath: projectPath, sessionId: _sessionId),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final selection = context.read<DraftService>().githubSelection;
-    return Scaffold(
-      appBar: AppBar(title: const Text('GitHub Screen States')),
-      body: ListView(
-        children: [
-          for (final (id, label, projectPath) in _variants)
-            ListTile(
-              key: ValueKey('mock_github_$id'),
-              title: Text(label),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => unawaited(_open(projectPath)),
-            ),
-          GitHubSelectionCards(cubit: selection, sessionId: _sessionId),
-          BlocBuilder<GitHubSelectionCubit, GitHubSelectionState>(
-            bloc: selection,
-            builder: (context, _) => Padding(
-              padding: const EdgeInsets.all(16),
-              child: SelectableText(
-                appendGitHubSelection('/review', selection.items(_sessionId)),
-                key: const ValueKey('mock_github_message_preview'),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _MockImageDiffWrapper extends StatefulWidget {
   const _MockImageDiffWrapper();

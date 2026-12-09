@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,7 +12,6 @@ import '../../../services/photo_library_service.dart';
 import '../file_transfer_downloader.dart';
 import '../state/file_transfer_cubit.dart';
 import '../state/file_transfer_state.dart';
-import '../../../widgets/app_toast.dart';
 
 typedef ShareFileCallback = Future<void> Function(ShareParams params);
 
@@ -109,7 +108,9 @@ class FileTransferDialog extends StatelessWidget {
           isVideo: ready.mimeType.startsWith('video/'),
         );
         if (context.mounted) {
-          AppToast.of(context).show(AppLocalizations.of(context).savedToPhotos);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context).savedToPhotos)),
+          );
         }
       } else if (shareFile != null) {
         await shareFile!(params);

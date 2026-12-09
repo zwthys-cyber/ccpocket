@@ -1,8 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
-import 'package:markdown_kit/markdown_kit.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -10,39 +7,21 @@ import '../../models/messages.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/command_parser.dart';
-import '../../utils/platform_helper.dart';
 import '../adaptive_context_menu.dart';
-import '../app_spinner.dart';
-import '../markdown/ccpocket_markdown.dart';
-import '../../router/open_running_session.dart';
-import '../../utils/session_message.dart';
-import 'handoff_bubble.dart';
-import 'session_message_bubble.dart';
-import '../app_toast.dart';
 
-enum _UserMessageAction { rewind, restoreFiles }
+enum _UserMessageAction { copy, rewind }
 
-class UserBubble extends StatefulWidget {
+class UserBubble extends StatelessWidget {
   final String text;
   final MessageStatus status;
   final VoidCallback? onRetry;
-
-  /// Legacy rewind (Bridges without in-place edit).
   final VoidCallback? onRewind;
-
-  /// Edit and resend this message (Codex App style). Null hides the pencil.
-  final ValueChanged<String>? onEdit;
-
-  /// Claude only: restore files to this message's checkpoint.
-  final VoidCallback? onRestoreFiles;
   final List<String> imageUrls;
   final String? httpBaseUrl;
   final List<Uint8List> imageBytesList;
 
   /// Number of images attached (from history restoration when actual data is unavailable).
   final int imageCount;
-  final String? documentId;
-  final int documentOrder;
 
   const UserBubble({
     super.key,
@@ -50,192 +29,49 @@ class UserBubble extends StatefulWidget {
     this.status = MessageStatus.sent,
     this.onRetry,
     this.onRewind,
-    this.onEdit,
-    this.onRestoreFiles,
     this.imageUrls = const [],
     this.httpBaseUrl,
     this.imageBytesList = const [],
     this.imageCount = 0,
-    this.documentId,
-    this.documentOrder = 0,
   });
 
   @override
-  State<UserBubble> createState() => _UserBubbleState();
-}
-
-class _UserBubbleState extends State<UserBubble> {
-  bool _editing = false;
-  TextEditingController? _editController;
-  bool _hasSelectedText = false;
-  final _selectableTextKey = GlobalKey();
-
-  void _handleSelectionChanged(MarkdownSelection? selection) {
-    final hasSelection = selection != null && !selection.isCollapsed;
-    if (hasSelection == _hasSelectedText) return;
-    setState(() => _hasSelectedText = hasSelection);
-  }
-
-  Rect? _selectableTextGlobalRect() {
-    final renderObject = _selectableTextKey.currentContext?.findRenderObject();
-    if (renderObject is! RenderBox ||
-        !renderObject.attached ||
-        !renderObject.hasSize) {
-      return null;
-    }
-    return renderObject.localToGlobal(Offset.zero) & renderObject.size;
-  }
-
-  void _handleSecondaryTapUp(
-    BuildContext context,
-    TapUpDetails details, {
-    required VoidCallback? onEdit,
-  }) {
-    final global = details.globalPosition;
-    final ancestorScope = MarkdownSelectionScope.maybeStateOf(context);
-    if (ancestorScope != null) {
-      final textRect = _selectableTextGlobalRect();
-      if (textRect != null && textRect.contains(global)) {
-        final ctrl = ancestorScope.controller;
-        final sameDoc =
-            ctrl.hasSelection &&
-            (widget.documentId != null
-                ? ctrl.selection?.base.documentId == widget.documentId
-                : ctrl.globalSelectionRects().any((r) => r.overlaps(textRect)));
-        final insideSelection =
-            sameDoc &&
-            ctrl.globalSelectionRects().any(
-              (r) => r.inflate(4.0).contains(global),
-            );
-        if (insideSelection) {
-          ancestorScope.focusNode.requestFocus();
-          ancestorScope.showToolbar(global);
-          return;
-        }
-        if (isMacOSPlatform && ctrl.hitsSelectableContent(global)) {
-          ancestorScope.focusNode.requestFocus();
-          if (ctrl.selectWordAtGlobal(global)) {
-            ancestorScope.showToolbar(global);
-            return;
-          }
-        }
-      }
-      _showContextMenu(context, position: global, onEdit: onEdit);
-      return;
-    }
-    if (_hasSelectedText) return;
-    _showContextMenu(context, position: global, onEdit: onEdit);
-  }
-
-  @override
-  void didUpdateWidget(covariant UserBubble oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Editing ends when it is no longer allowed (e.g. a turn started).
-    if (_editing && widget.onEdit == null) _stopEditing();
-  }
-
-  @override
-  void dispose() {
-    _editController?.dispose();
-    super.dispose();
-  }
-
-  void _startEditing() {
-    _editController?.dispose();
-    _editController = TextEditingController(text: widget.text);
-    setState(() => _editing = true);
-  }
-
-  void _stopEditing() {
-    setState(() => _editing = false);
-  }
-
-  void _submitEdit() {
-    final text = _editController?.text.trim() ?? '';
-    if (text.isEmpty) return;
-    _stopEditing();
-    widget.onEdit?.call(text);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_editing && _editController != null) {
-      return _EditingBubble(
-        controller: _editController!,
-        onCancel: _stopEditing,
-        onSend: _submitEdit,
-      );
-    }
-    // Written by the Bridge for a session handoff: shown as a compact card.
-    final handoff = HandoffMessage.parse(widget.text);
-    if (handoff != null) {
-      return HandoffBubble(handoff: handoff, text: widget.text);
-    }
-    // Sent by another agent session through the Bridge.
-    final sessionMessages = SessionMessage.parseAll(widget.text);
-    if (sessionMessages != null) {
-      return SessionMessageBubble(
-        messages: sessionMessages,
-        onOpenSender: (message) => openRunningSession(
-          context,
-          sessionId: message.senderSessionId,
-          provider: message.senderProvider,
-        ),
-      );
-    }
-    final onEdit = widget.onEdit == null ? null : _startEditing;
     // Detect command message with XML tags
-    final parsed = parseCommandMessage(widget.text);
+    final parsed = parseCommandMessage(text);
     return _UserMessageActionsScope(
       builder: (actionsButtonKey) {
         if (parsed != null) {
           return _CommandBubble(
             command: parsed,
-            status: widget.status,
-            onRetry: widget.onRetry,
-            onRewind: widget.onRewind,
-            onRestoreFiles: widget.onRestoreFiles,
-            onEdit: null,
-            onCopy: _copyText,
+            status: status,
+            onRetry: onRetry,
+            onRewind: onRewind,
+            onCopy: () => _copyMessage(context),
             actionsButtonKey: actionsButtonKey,
-            selectableTextKey: _selectableTextKey,
-            documentId: widget.documentId,
-            documentOrder: widget.documentOrder,
-            onSelectionChanged: _handleSelectionChanged,
-            onSecondaryTapUp: (details) =>
-                _handleSecondaryTapUp(context, details, onEdit: null),
+            onShowContextMenu: (position) =>
+                _showContextMenu(context, position: position),
           );
         }
 
         return _StandardBubble(
-          displayText: widget.text,
-          status: widget.status,
-          onRetry: widget.onRetry,
-          onRewind: widget.onRewind,
-          onRestoreFiles: widget.onRestoreFiles,
-          onEdit: onEdit,
-          imageBytesList: widget.imageBytesList,
-          imageUrls: widget.imageUrls,
-          httpBaseUrl: widget.httpBaseUrl,
-          onCopy: _copyText,
+          displayText: text,
+          status: status,
+          onRetry: onRetry,
+          onRewind: onRewind,
+          imageBytesList: imageBytesList,
+          imageUrls: imageUrls,
+          httpBaseUrl: httpBaseUrl,
+          onCopy: () => _copyMessage(context),
           actionsButtonKey: actionsButtonKey,
-          selectableTextKey: _selectableTextKey,
-          documentId: widget.documentId,
-          documentOrder: widget.documentOrder,
-          onSelectionChanged: _handleSelectionChanged,
-          onSecondaryTapUp: (details) =>
-              _handleSecondaryTapUp(context, details, onEdit: onEdit),
+          onShowContextMenu: (position) =>
+              _showContextMenu(context, position: position),
         );
       },
     );
   }
 
-  void _showContextMenu(
-    BuildContext context, {
-    Offset? position,
-    VoidCallback? onEdit,
-  }) async {
-    final l = AppLocalizations.of(context);
+  void _showContextMenu(BuildContext context, {Offset? position}) async {
     final action = await showAdaptiveActionMenu<String>(
       context: context,
       position: position,
@@ -243,160 +79,32 @@ class _UserBubbleState extends State<UserBubble> {
         AdaptiveActionMenuItem(
           value: 'copy',
           icon: Icons.copy,
-          label: l.copyEntireMessage,
+          label: AppLocalizations.of(context).copyEntireMessage,
         ),
-        if (onEdit != null)
-          AdaptiveActionMenuItem(
-            value: 'edit',
-            icon: Icons.edit_outlined,
-            label: l.editMessage,
-          ),
-        if (widget.onRewind != null)
+        if (onRewind != null)
           AdaptiveActionMenuItem(
             value: 'rewind',
             icon: Icons.history,
-            label: l.rewindToHere,
-          ),
-        if (widget.onRestoreFiles != null)
-          AdaptiveActionMenuItem(
-            value: 'restoreFiles',
-            icon: Icons.restore_page_outlined,
-            label: l.restoreFilesToHere,
+            label: AppLocalizations.of(context).rewindToHere,
           ),
       ],
     );
     if (!context.mounted || action == null) return;
-    switch (action) {
-      case 'copy':
-        _copyText();
-        AppToast.of(context)
-            .show(l.copied, duration: const Duration(seconds: 1));
-      case 'edit':
-        onEdit?.call();
-      case 'rewind':
-        widget.onRewind?.call();
-      case 'restoreFiles':
-        widget.onRestoreFiles?.call();
+    if (action == 'copy') {
+      _copyMessage(context);
+      return;
+    }
+    if (action == 'rewind') {
+      onRewind?.call();
     }
   }
 
-  void _copyText() {
-    Clipboard.setData(ClipboardData(text: widget.text));
-  }
-}
-
-/// Inline editor shown in place of the bubble while editing (Codex App).
-class _EditingBubble extends StatefulWidget {
-  final TextEditingController controller;
-  final VoidCallback onCancel;
-  final VoidCallback onSend;
-
-  const _EditingBubble({
-    required this.controller,
-    required this.onCancel,
-    required this.onSend,
-  });
-
-  @override
-  State<_EditingBubble> createState() => _EditingBubbleState();
-}
-
-class _EditingBubbleState extends State<_EditingBubble> {
-  late final FocusNode _focusNode;
-
-  @override
-  void initState() {
-    super.initState();
-    _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
-  }
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (!isDesktopPlatform) return KeyEventResult.ignored;
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    final composing = widget.controller.value.composing;
-    final isImeComposing = composing.isValid && !composing.isCollapsed;
-    if (isImeComposing) return KeyEventResult.ignored;
-
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      widget.onCancel();
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.enter) {
-      if (HardwareKeyboard.instance.isShiftPressed) {
-        return KeyEventResult.ignored;
-      }
-      if (widget.controller.text.trim().isNotEmpty) {
-        widget.onSend();
-      }
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final l = AppLocalizations.of(context);
-    return Container(
-      key: const ValueKey('user_message_editor'),
-      margin: const EdgeInsets.symmetric(
-        vertical: AppSpacing.bubbleMarginV,
-        horizontal: AppSpacing.bubbleMarginH,
-      ),
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHigh,
-        border: Border.all(color: cs.outlineVariant),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const ValueKey('user_message_edit_field'),
-            focusNode: _focusNode,
-            controller: widget.controller,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 10,
-            keyboardType: TextInputType.multiline,
-            decoration: InputDecoration.collapsed(hintText: l.editMessage),
-          ),
-          const SizedBox(height: 10),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: widget.controller,
-            builder: (context, value, _) => Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton(
-                  key: const ValueKey('user_message_edit_cancel'),
-                  onPressed: widget.onCancel,
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: Text(l.cancel),
-                ),
-                const SizedBox(width: 6),
-                FilledButton(
-                  key: const ValueKey('user_message_edit_send'),
-                  onPressed: value.text.trim().isEmpty ? null : widget.onSend,
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: Text(l.send),
-                ),
-              ],
-            ),
-          ),
-        ],
+  void _copyMessage(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context).copied),
+        duration: const Duration(seconds: 1),
       ),
     );
   }
@@ -428,36 +136,24 @@ class _StandardBubble extends StatelessWidget {
   final MessageStatus status;
   final VoidCallback? onRetry;
   final VoidCallback? onRewind;
-  final VoidCallback? onRestoreFiles;
-  final VoidCallback? onEdit;
   final List<Uint8List> imageBytesList;
   final List<String> imageUrls;
   final String? httpBaseUrl;
   final VoidCallback onCopy;
   final GlobalKey<_UserMessageActionsButtonState> actionsButtonKey;
-  final GlobalKey selectableTextKey;
-  final String? documentId;
-  final int documentOrder;
-  final ValueChanged<MarkdownSelection?> onSelectionChanged;
-  final ValueChanged<TapUpDetails> onSecondaryTapUp;
+  final ValueChanged<Offset?> onShowContextMenu;
 
   const _StandardBubble({
     required this.displayText,
     required this.status,
     required this.onRetry,
     required this.onRewind,
-    required this.onRestoreFiles,
-    required this.onEdit,
     required this.imageBytesList,
     required this.imageUrls,
     required this.httpBaseUrl,
     required this.onCopy,
     required this.actionsButtonKey,
-    required this.selectableTextKey,
-    required this.documentId,
-    required this.documentOrder,
-    required this.onSelectionChanged,
-    required this.onSecondaryTapUp,
+    required this.onShowContextMenu,
   });
 
   @override
@@ -466,9 +162,9 @@ class _StandardBubble extends StatelessWidget {
 
     return Align(
       alignment: Alignment.centerRight,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onSecondaryTapUp: onSecondaryTapUp,
+      child: AdaptiveContextMenuRegion(
+        onOpen: onShowContextMenu,
+        enableLongPress: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -490,7 +186,7 @@ class _StandardBubble extends StatelessWidget {
                 ),
                 constraints: BoxConstraints(
                   maxWidth:
-                      MediaQuery.sizeOf(context).width *
+                      MediaQuery.of(context).size.width *
                       AppSpacing.maxBubbleWidthFraction,
                 ),
                 decoration: BoxDecoration(
@@ -552,13 +248,11 @@ class _StandardBubble extends StatelessWidget {
                         ),
                       ),
                     if (displayText.isNotEmpty)
-                      CcpocketSelectableText(
-                        displayText,
-                        key: selectableTextKey,
-                        documentId: documentId,
-                        documentOrder: documentOrder,
-                        style: TextStyle(color: appColors.userBubbleText),
-                        onSelectionChanged: onSelectionChanged,
+                      SelectionArea(
+                        child: Text(
+                          displayText,
+                          style: TextStyle(color: appColors.userBubbleText),
+                        ),
                       ),
                   ],
                 ),
@@ -567,9 +261,7 @@ class _StandardBubble extends StatelessWidget {
             _UserMessageFooter(
               status: status,
               onCopy: onCopy,
-              onEdit: onEdit,
               onRewind: onRewind,
-              onRestoreFiles: onRestoreFiles,
               actionsButtonKey: actionsButtonKey,
             ),
           ],
@@ -585,41 +277,30 @@ class _CommandBubble extends StatelessWidget {
   final MessageStatus status;
   final VoidCallback? onRetry;
   final VoidCallback? onRewind;
-  final VoidCallback? onRestoreFiles;
-  final VoidCallback? onEdit;
   final VoidCallback onCopy;
   final GlobalKey<_UserMessageActionsButtonState> actionsButtonKey;
-  final GlobalKey selectableTextKey;
-  final String? documentId;
-  final int documentOrder;
-  final ValueChanged<MarkdownSelection?> onSelectionChanged;
-  final ValueChanged<TapUpDetails> onSecondaryTapUp;
+  final ValueChanged<Offset?> onShowContextMenu;
 
   const _CommandBubble({
     required this.command,
     required this.status,
     required this.onRetry,
     required this.onRewind,
-    required this.onRestoreFiles,
-    required this.onEdit,
     required this.onCopy,
     required this.actionsButtonKey,
-    required this.selectableTextKey,
-    required this.documentId,
-    required this.documentOrder,
-    required this.onSelectionChanged,
-    required this.onSecondaryTapUp,
+    required this.onShowContextMenu,
   });
 
   @override
   Widget build(BuildContext context) {
     final appColors = Theme.of(context).extension<AppColors>()!;
+    final hasArgs = command.args != null && command.args!.isNotEmpty;
 
     return Align(
       alignment: Alignment.centerRight,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onSecondaryTapUp: onSecondaryTapUp,
+      child: AdaptiveContextMenuRegion(
+        onOpen: onShowContextMenu,
+        enableLongPress: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
@@ -641,30 +322,41 @@ class _CommandBubble extends StatelessWidget {
                 ),
                 constraints: BoxConstraints(
                   maxWidth:
-                      MediaQuery.sizeOf(context).width *
+                      MediaQuery.of(context).size.width *
                       AppSpacing.maxBubbleWidthFraction,
                 ),
                 decoration: BoxDecoration(
                   color: appColors.userBubble,
                   borderRadius: AppSpacing.userBubbleBorderRadius,
                 ),
-                child: CcpocketSelectableCommandText(
-                  key: selectableTextKey,
-                  commandName: command.commandName,
-                  args: command.args,
-                  textColor: appColors.userBubbleText,
-                  documentId: documentId,
-                  documentOrder: documentOrder,
-                  onSelectionChanged: onSelectionChanged,
+                child: SelectionArea(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: command.commandName,
+                          style: TextStyle(
+                            color: appColors.userBubbleText,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                        if (hasArgs) ...[
+                          TextSpan(
+                            text: ' ${command.args}',
+                            style: TextStyle(color: appColors.userBubbleText),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
             _UserMessageFooter(
               status: status,
               onCopy: onCopy,
-              onEdit: onEdit,
               onRewind: onRewind,
-              onRestoreFiles: onRestoreFiles,
               actionsButtonKey: actionsButtonKey,
             ),
           ],
@@ -741,43 +433,28 @@ class _MessageRetryTapRegionState extends State<_MessageRetryTapRegion> {
 class _UserMessageFooter extends StatelessWidget {
   final MessageStatus status;
   final VoidCallback onCopy;
-  final VoidCallback? onEdit;
   final VoidCallback? onRewind;
-  final VoidCallback? onRestoreFiles;
   final GlobalKey<_UserMessageActionsButtonState> actionsButtonKey;
 
   const _UserMessageFooter({
     required this.status,
     required this.onCopy,
-    required this.onEdit,
     required this.onRewind,
-    required this.onRestoreFiles,
     required this.actionsButtonKey,
   });
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.bubbleMarginH),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _CopyMessageButton(onCopy: onCopy),
-          if (onEdit != null)
-            _FooterIconButton(
-              key: const ValueKey('user_message_edit_button'),
-              icon: Icons.edit_outlined,
-              tooltip: l.editMessage,
-              onPressed: onEdit!,
-            ),
-          if (onRewind != null || onRestoreFiles != null)
-            _UserMessageActionsButton(
-              key: actionsButtonKey,
-              onRewind: onRewind,
-              onRestoreFiles: onRestoreFiles,
-            ),
-          const SizedBox(width: 2),
+          _UserMessageActionsButton(
+            key: actionsButtonKey,
+            onCopy: onCopy,
+            onRewind: onRewind,
+          ),
           _StatusIndicator(status: status),
         ],
       ),
@@ -785,84 +462,14 @@ class _UserMessageFooter extends StatelessWidget {
   }
 }
 
-class _FooterIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  const _FooterIconButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final appColors = Theme.of(context).extension<AppColors>()!;
-    return IconButton(
-      onPressed: onPressed,
-      tooltip: tooltip,
-      icon: Icon(icon, size: 14, color: appColors.subtleText),
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        minimumSize: const Size(30, 18),
-        maximumSize: const Size(30, 18),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-    );
-  }
-}
-
-/// Copy button that briefly turns into a check mark (Codex App).
-class _CopyMessageButton extends StatefulWidget {
-  final VoidCallback onCopy;
-
-  const _CopyMessageButton({required this.onCopy});
-
-  @override
-  State<_CopyMessageButton> createState() => _CopyMessageButtonState();
-}
-
-class _CopyMessageButtonState extends State<_CopyMessageButton> {
-  Timer? _resetTimer;
-  bool _copied = false;
-
-  @override
-  void dispose() {
-    _resetTimer?.cancel();
-    super.dispose();
-  }
-
-  void _copy() {
-    widget.onCopy();
-    _resetTimer?.cancel();
-    setState(() => _copied = true);
-    _resetTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _copied = false);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    return _FooterIconButton(
-      key: const ValueKey('user_message_copy_button'),
-      icon: _copied ? Icons.check : Icons.copy_outlined,
-      tooltip: _copied ? l.copied : l.copyMessage,
-      onPressed: _copy,
-    );
-  }
-}
-
 class _UserMessageActionsButton extends StatefulWidget {
+  final VoidCallback onCopy;
   final VoidCallback? onRewind;
-  final VoidCallback? onRestoreFiles;
 
   const _UserMessageActionsButton({
     super.key,
+    required this.onCopy,
     this.onRewind,
-    this.onRestoreFiles,
   });
 
   @override
@@ -938,21 +545,20 @@ class _UserMessageActionsButtonState extends State<_UserMessageActionsButton> {
         tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
         onSelected: (action) {
           switch (action) {
+            case _UserMessageAction.copy:
+              widget.onCopy();
             case _UserMessageAction.rewind:
               widget.onRewind?.call();
-            case _UserMessageAction.restoreFiles:
-              widget.onRestoreFiles?.call();
           }
         },
         itemBuilder: (context) => [
-          if (widget.onRestoreFiles != null)
-            PopupMenuItem(
-              value: _UserMessageAction.restoreFiles,
-              child: _UserMessageActionRow(
-                icon: Icons.restore_page_outlined,
-                label: l.restoreFilesToHere,
-              ),
+          PopupMenuItem(
+            value: _UserMessageAction.copy,
+            child: _UserMessageActionRow(
+              icon: Icons.copy,
+              label: l.copyEntireMessage,
             ),
+          ),
           if (widget.onRewind != null)
             PopupMenuItem(
               value: _UserMessageAction.rewind,
@@ -996,10 +602,13 @@ class _StatusIndicator extends StatelessWidget {
     final appColors = Theme.of(context).extension<AppColors>()!;
 
     return switch (status) {
-      MessageStatus.sending => AppSpinner(
-        size: 12,
-        strokeWidth: 1.5,
-        color: appColors.subtleText,
+      MessageStatus.sending => SizedBox(
+        width: 12,
+        height: 12,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.5,
+          color: appColors.subtleText,
+        ),
       ),
       MessageStatus.queued => Icon(
         Icons.schedule,

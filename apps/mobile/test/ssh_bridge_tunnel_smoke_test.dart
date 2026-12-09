@@ -125,7 +125,6 @@ void main() {
         manager.configureBridgeTunnelResolvers(
           wsUrlResolver: tunnelService.buildWsUrl,
           httpBaseUrlResolver: tunnelService.buildHttpBaseUrl,
-          machineIdForLocalPort: tunnelService.machineIdForLocalPort,
         );
 
         await manager.addMachine(
@@ -145,8 +144,6 @@ void main() {
 
         final wsUrl = await manager.buildWsUrl('m1');
         expect(wsUrl, startsWith('ws://127.0.0.1:'));
-        final localPort = Uri.parse(wsUrl).port;
-        expect(manager.findByBridgeEndpoint('127.0.0.1', localPort)?.id, 'm1');
         final httpBaseUrl = wsUrl.replaceFirst('ws://', 'http://');
 
         final health = await _getWithRetry(Uri.parse('$httpBaseUrl/health'));
@@ -169,27 +166,6 @@ void main() {
           jsonDecode(message as String),
           containsPair('type', 'bridge_smoke'),
         );
-
-        // After the jump connection drops (network change, device sleep),
-        // the next request to the same local URL reconnects the jump host.
-        tunnelService.dropJumpConnectionsForTesting();
-        final healthAfterDrop = await http
-            .get(Uri.parse('$httpBaseUrl/health'))
-            .timeout(const Duration(seconds: 15));
-        expect(healthAfterDrop.statusCode, 200);
-        expect(healthAfterDrop.body, 'ok');
-        expect(await manager.buildWsUrl('m1'), wsUrl);
-
-        // Concurrent URL builds (a connect and a health check) share one
-        // tunnel, so the port in use always maps back to the machine.
-        await tunnelService.closeAll();
-        final urls = await Future.wait([
-          manager.buildWsUrl('m1'),
-          manager.buildWsUrl('m1'),
-        ]);
-        expect(urls[1], urls[0]);
-        final sharedPort = Uri.parse(urls[0]).port;
-        expect(manager.findByBridgeEndpoint('127.0.0.1', sharedPort)?.id, 'm1');
       },
     );
   });

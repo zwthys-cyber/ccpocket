@@ -3,69 +3,31 @@ import 'package:ccpocket/models/messages.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('intermediateResultEntryIndices', () {
-    test('hides results followed by an automatic follow-up turn', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('start'),
-        ServerChatEntry(_assistant('a1')),
-        ServerChatEntry(_result()),
-        ServerChatEntry(_assistant('a2')),
-        ServerChatEntry(_result()),
-        ServerChatEntry(_assistant('a3')),
-        ServerChatEntry(_result()),
-      ];
+  test('shows timestamps once for nearby messages and skips result rows', () {
+    final entries = <ChatEntry>[
+      ServerChatEntry(_result(), timestamp: DateTime(2026, 11, 28, 4, 47)),
+      UserChatEntry('next question', timestamp: DateTime(2026, 11, 28, 4, 48)),
+      ServerChatEntry(
+        _assistant('reply'),
+        timestamp: DateTime(2026, 11, 28, 4, 48, 15),
+      ),
+      UserChatEntry(
+        'follow-up',
+        timestamp: DateTime(2026, 11, 28, 4, 48, 40),
+      ),
+      ServerChatEntry(
+        _toolAssistant('call'),
+        timestamp: DateTime(2026, 11, 28, 4, 51),
+      ),
+      ServerChatEntry(
+        _assistant('later answer'),
+        timestamp: DateTime(2026, 11, 28, 4, 52),
+      ),
+      ServerChatEntry(_result(), timestamp: DateTime(2026, 11, 28, 4, 53)),
+      UserChatEntry('another turn', timestamp: DateTime(2026, 11, 28, 4, 54)),
+    ];
 
-      expect(
-        intermediateResultEntryIndices(entries, backgroundAgentsActive: false),
-        {2, 4},
-      );
-    });
-
-    test('keeps results that end a user turn', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('first'),
-        ServerChatEntry(_result()),
-        UserChatEntry('second'),
-        ServerChatEntry(_result()),
-      ];
-
-      expect(
-        intermediateResultEntryIndices(entries, backgroundAgentsActive: false),
-        isEmpty,
-      );
-    });
-
-    test('hides the latest result while background tasks run', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('start'),
-        ServerChatEntry(_result()),
-      ];
-
-      expect(
-        intermediateResultEntryIndices(entries, backgroundAgentsActive: true),
-        {1},
-      );
-      expect(
-        intermediateResultEntryIndices([
-          ...entries,
-          UserChatEntry('next'),
-        ], backgroundAgentsActive: true),
-        isEmpty,
-      );
-    });
-
-    test('never hides error results', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('start'),
-        ServerChatEntry(const ResultMessage(subtype: 'error', error: 'boom')),
-        ServerChatEntry(_result()),
-      ];
-
-      expect(
-        intermediateResultEntryIndices(entries, backgroundAgentsActive: false),
-        isEmpty,
-      );
-    });
+    expect(chatTimestampEntryIndices(entries), {1, 5, 7});
   });
 
   group('shouldShowForkForAssistant', () {
@@ -109,24 +71,6 @@ void main() {
       ];
 
       expect(forkableAssistantEntryIndices(entries), {0, 2});
-    });
-
-    test('answered question cards do not create a new user turn', () {
-      final entries = <ChatEntry>[
-        ServerChatEntry(_assistant('a1')),
-        QuestionAnswerChatEntry(
-          'Question: Which sound?\nAnswer: Birds',
-          toolUseId: 'ask-1',
-          transcript: const QuestionAnswerTranscript(
-            plainText: 'Question: Which sound?\nAnswer: Birds',
-            questions: [AnsweredQuestion(question: 'Which sound?')],
-          ),
-        ),
-        ServerChatEntry(_result()),
-      ];
-
-      expect(shouldShowForkForAssistant(entries, 0), isTrue);
-      expect(forkableAssistantEntryIndices(entries), {0});
     });
   });
 
@@ -191,29 +135,6 @@ void main() {
       ];
 
       expect(successResultFallbackEntryIndices(entries), {0});
-    });
-
-    test('does not show a shown answer when a new turn starts without a user entry', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('inspect this'),
-        ServerChatEntry(_assistantWithText('final', 'Final summary')),
-        ServerChatEntry(_result(result: 'Final summary')),
-        // Background task notification started a new turn (no user entry).
-        ServerChatEntry(_assistantWithText('next', 'Ready. Start the queue.')),
-      ];
-
-      expect(successResultFallbackEntryIndices(entries), isEmpty);
-    });
-
-    test('accepts a late final answer followed by a new turn', () {
-      final entries = <ChatEntry>[
-        UserChatEntry('inspect this'),
-        ServerChatEntry(_result(result: 'Final summary')),
-        ServerChatEntry(_assistantWithText('late', 'Final summary')),
-        ServerChatEntry(_assistantWithText('next', 'Ready. Start the queue.')),
-      ];
-
-      expect(successResultFallbackEntryIndices(entries), isEmpty);
     });
 
     test('uses result text when only a progress update exists', () {

@@ -42,22 +42,6 @@ void main() {
   });
 
   group('Machine JSON', () {
-    test('device kind defaults to laptop and survives unknown values', () {
-      final stored = {'id': 'm3', 'host': 'bridge.example.com', 'port': 8765};
-      expect(Machine.fromJson(stored).deviceKind, MachineDeviceKind.laptop);
-      expect(
-        Machine.fromJson({...stored, 'deviceKind': 'tablet'}).deviceKind,
-        MachineDeviceKind.laptop,
-      );
-
-      final restored = Machine.fromJson(
-        Machine.fromJson(stored)
-            .copyWith(deviceKind: MachineDeviceKind.desktop)
-            .toJson(),
-      );
-      expect(restored.deviceKind, MachineDeviceKind.desktop);
-    });
-
     test('useSsl defaults to false when missing from stored data', () {
       final machine = Machine.fromJson({
         'id': 'm3',

@@ -1,10 +1,5 @@
 import 'package:auto_route/auto_route.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-
-import '../../features/chat_session/state/chat_session_cubit.dart';
-import '../../features/project_setup/widgets/project_setup_action.dart';
-
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -14,8 +9,6 @@ import '../../router/app_router.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/structured_error_inference.dart';
-import '../google_search_text_selection.dart';
-import '../app_toast.dart';
 
 /// Maps errorCode to a localized title for the error bubble header.
 String? _errorTitle(String? errorCode, AppLocalizations l) {
@@ -26,8 +19,6 @@ String? _errorTitle(String? errorCode, AppLocalizations l) {
     'claude_oauth_opt_in_required' => 'Claude Subscription Opt-In Required',
     'codex_auth_required' => 'Codex Authentication Error',
     'codex_cli_not_found' => 'Codex CLI Not Installed',
-    'antigravity_auth_required' => 'Antigravity Sign-In Required',
-    'antigravity_cli_not_found' => 'Antigravity CLI Not Installed',
     'path_not_allowed' => 'Path Not Allowed',
     'git_not_available' => l.gitUnavailableTitle,
     'bridge_update_required' => 'Bridge Update Required',
@@ -46,18 +37,16 @@ String? _errorHint(
 ) {
   return switch (errorCode) {
     'auth_login_required' ||
-    'auth_token_expired' => 'Run "claude auth login" on your Mac or PC',
-    'auth_api_error' => 'Set ANTHROPIC_API_KEY on your Mac or PC',
+    'auth_token_expired' => 'Run "claude auth login" on the Bridge machine',
+    'auth_api_error' => 'Set ANTHROPIC_API_KEY on the Bridge machine',
     'claude_oauth_opt_in_required' =>
       'Set BRIDGE_ALLOW_CLAUDE_OAUTH=1 and restart Bridge',
-    'codex_auth_required' => 'Check OPENAI_API_KEY on your Mac or PC',
+    'codex_auth_required' => 'Check OPENAI_API_KEY on the Bridge machine',
     'codex_cli_not_found' =>
-      'Install Codex CLI on your Mac or PC, then restart Bridge',
-    'antigravity_auth_required' => 'Run "agy" on your Mac or PC and sign in, or set SOZORO_ANTIGRAVITY_API_KEY (CCPOCKET_ANTIGRAVITY_API_KEY for Bridge 1.125.0 and older)',
-    'antigravity_cli_not_found' => 'Install the Antigravity CLI (agy) on your Mac or PC, then start the session again',
+      'Install Codex CLI on the Bridge machine, then restart Bridge',
     'path_not_allowed' => 'Update BRIDGE_ALLOWED_DIRS on the Bridge server',
     'git_not_available' => l.gitUnavailableHint,
-    'bridge_update_required' => 'npm install -g @ccpocket/bridge@latest (or @ccpocket/bridge@latest if you installed it under that name)',
+    'bridge_update_required' => 'npm update -g @ccpocket/bridge',
     'incompatible_protocol' => switch (_protocolUpdateTarget(message)) {
       ProtocolUpdateTarget.app => l.protocolUpdateAppBody,
       ProtocolUpdateTarget.bridge => l.protocolUpdateBridgeBody,
@@ -80,13 +69,12 @@ String? _copyableCommand(String? errorCode, ErrorMessage message) {
   return switch (errorCode) {
     'auth_login_required' || 'auth_token_expired' => 'claude auth login',
     'claude_oauth_opt_in_required' => 'BRIDGE_ALLOW_CLAUDE_OAUTH=1',
-    'bridge_update_required' => 'npm install -g @ccpocket/bridge@latest',
+    'bridge_update_required' => 'npm update -g @ccpocket/bridge',
     'incompatible_protocol'
         when _protocolUpdateTarget(message) != ProtocolUpdateTarget.app =>
       bridgeStableMajorSetupCommand,
     'codex_cli_not_found' =>
       'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
-    'antigravity_auth_required' => 'agy',
     _ => null,
   };
 }
@@ -145,26 +133,24 @@ class ErrorBubble extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: borderColor),
       ),
-      child: GoogleSearchSelectionArea(
-        child: hasStructured
-            ? _isClaudeAuthError(resolvedErrorCode)
-                  ? _ClaudeAuthErrorCard(
-                      textColor: textColor,
-                      title: l.authErrorTitle,
-                      body: l.authErrorBody,
-                      primaryCommandLabel: l.authErrorPrimaryCommandLabel,
-                      primaryCommand: 'claude',
-                      secondaryCommandLabel: l.authErrorSecondaryCommandLabel,
-                      secondaryCommand: '/login',
-                      alternativeLabel: l.authErrorAlternativeLabel,
-                      alternativeCommand: 'claude auth login',
-                      helpLabel: l.authHelpButton,
-                    )
-                  : _isClaudeOAuthOptInRequired(resolvedErrorCode)
-                  ? _ClaudeOAuthOptInCard(textColor: textColor)
-                  : _buildStructured(context, title, hint, textColor, isWarn)
-            : _buildSimple(textColor),
-      ),
+      child: hasStructured
+          ? _isClaudeAuthError(resolvedErrorCode)
+                ? _ClaudeAuthErrorCard(
+                    textColor: textColor,
+                    title: l.authErrorTitle,
+                    body: l.authErrorBody,
+                    primaryCommandLabel: l.authErrorPrimaryCommandLabel,
+                    primaryCommand: 'claude',
+                    secondaryCommandLabel: l.authErrorSecondaryCommandLabel,
+                    secondaryCommand: '/login',
+                    alternativeLabel: l.authErrorAlternativeLabel,
+                    alternativeCommand: 'claude auth login',
+                    helpLabel: l.authHelpButton,
+                  )
+                : _isClaudeOAuthOptInRequired(resolvedErrorCode)
+                ? _ClaudeOAuthOptInCard(textColor: textColor)
+                : _buildStructured(context, title, hint, textColor, isWarn)
+          : _buildSimple(textColor),
     );
   }
 
@@ -221,21 +207,6 @@ class ErrorBubble extends StatelessWidget {
             fontSize: 12,
           ),
         ),
-        if (message.errorCode == 'codex_warning' &&
-            message.message.contains('until the project is trusted'))
-          Builder(
-            builder: (context) {
-              final chat = context.read<ChatSessionCubit>().state;
-              final path = chat.worktreePath ?? chat.projectPath;
-              return path == null
-                  ? const SizedBox.shrink()
-                  : ProjectSetupAction(
-                      projectPath: path,
-                      trust: true,
-                      sessionId: context.read<ChatSessionCubit>().sessionId,
-                    );
-            },
-          ),
         // Remedy hint
         if (hint != null) ...[
           const SizedBox(height: 8),
@@ -286,8 +257,12 @@ class ErrorBubble extends StatelessWidget {
       return GestureDetector(
         onTap: () {
           Clipboard.setData(ClipboardData(text: command));
-          AppToast.of(context)
-              .show('Copied "$command"', duration: const Duration(seconds: 2));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Copied "$command"'),
+              duration: const Duration(seconds: 2),
+            ),
+          );
         },
         child: child,
       );
@@ -468,8 +443,12 @@ class _ClaudeOAuthOptInCard extends StatelessWidget {
                 text: 'https://console.anthropic.com/settings/keys',
               ),
             );
-            AppToast.of(context)
-                .show('Copied URL', duration: Duration(seconds: 2));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Copied URL'),
+                duration: Duration(seconds: 2),
+              ),
+            );
           },
           child: Text(
             'console.anthropic.com/settings/keys',
@@ -584,8 +563,12 @@ class _CommandChip extends StatelessWidget {
     return GestureDetector(
       onTap: () {
         Clipboard.setData(ClipboardData(text: copyValue));
-        AppToast.of(context)
-            .show('Copied "$copyValue"', duration: const Duration(seconds: 2));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Copied "$copyValue"'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
       },
       child: Container(
         width: double.infinity,

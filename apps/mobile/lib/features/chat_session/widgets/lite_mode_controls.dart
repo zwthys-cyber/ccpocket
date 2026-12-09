@@ -1,14 +1,11 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../l10n/app_localizations.dart';
-import '../../../models/chat_display_filter.dart';
 import '../../../models/messages.dart';
-import '../../settings/chat_display_settings_screen.dart';
 import '../../settings/state/settings_cubit.dart';
-import '../../settings/state/settings_state.dart';
 import '../state/chat_session_cubit.dart';
 import '../state/chat_session_state.dart';
 
@@ -32,10 +29,6 @@ class _DisplayModeSheet extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final settings = context.watch<SettingsCubit>();
     final selected = settings.state.sessionLiteModes[sessionId];
-    final defaultSummary = chatDisplayPresetLabel(
-      l,
-      settings.state.chatDisplayFilter.preset,
-    );
     return SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -48,9 +41,13 @@ class _DisplayModeSheet extends StatelessWidget {
             ),
           ),
           for (final option in <(bool?, String, String)>[
-            (null, '${l.followDefaultMode} ($defaultSummary)', 'default'),
-            (false, l.displayPresetAll, 'standard'),
-            (true, l.displayPresetRecommended, 'lite'),
+            (
+              null,
+              '${l.followDefaultMode} (${settings.state.liteMode ? l.liteMode : l.standardMode})',
+              'default',
+            ),
+            (false, l.standardMode, 'standard'),
+            (true, l.liteMode, 'lite'),
           ])
             ListTile(
               key: ValueKey('display_mode_${option.$3}'),
@@ -63,7 +60,7 @@ class _DisplayModeSheet extends StatelessWidget {
             ),
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(l.displayPresetRecommendedDescription),
+            child: Text(l.liteModeDescription),
           ),
         ],
       ),
@@ -71,28 +68,53 @@ class _DisplayModeSheet extends StatelessWidget {
   }
 }
 
-/// Kept outside the transcript: ticking must never rebuild the message list.
-class LiteModeActivityBar extends StatelessWidget {
-  const LiteModeActivityBar({super.key, required this.sessionId});
-  final String sessionId;
+/// Live activity is kept outside the transcript so its clock never reflows it.
+class SessionActivityBar extends StatelessWidget {
+  const SessionActivityBar({
+    super.key,
+    required this.sessionId,
+    this.isConnected = true,
+  });
 
-  @visibleForTesting
-  static int debugActiveTimerCount = 0;
+  final String sessionId;
+  final bool isConnected;
 
   @override
   Widget build(BuildContext context) {
-    return BlocSelector<SettingsCubit, SettingsState, ChatDisplayFilter>(
-      selector: (state) => state.displayFilterForSession(sessionId),
-      builder: (context, filter) => filter.isFiltered
-          ? _ActivityStatus(filter: filter)
-          : const SizedBox.shrink(),
+    final liteMode = context.select<SettingsCubit, bool>(
+      (settings) => settings.state.liteModeForSession(sessionId),
+    );
+    return BlocSelector<ChatSessionCubit, ChatSessionState, (ProcessStatus, bool)>(
+      selector: (state) => (state.status, state.approval is! ApprovalNone),
+      builder: (context, activity) {
+        final (status, hasApproval) = activity;
+        if (!liteMode &&
+            (!isConnected ||
+                hasApproval ||
+                status == ProcessStatus.idle ||
+                status == ProcessStatus.waitingApproval)) {
+          return const SizedBox.shrink();
+        }
+        return _ActivityStatus(
+          status: status,
+          liteMode: liteMode,
+          hasApproval: hasApproval,
+        );
+      },
     );
   }
 }
 
 class _ActivityStatus extends StatefulWidget {
-  const _ActivityStatus({required this.filter});
-  final ChatDisplayFilter filter;
+  const _ActivityStatus({
+    required this.status,
+    required this.liteMode,
+    required this.hasApproval,
+  });
+
+  final ProcessStatus status;
+  final bool liteMode;
+  final bool hasApproval;
 
   @override
   State<_ActivityStatus> createState() => _ActivityStatusState();
@@ -100,153 +122,122 @@ class _ActivityStatus extends StatefulWidget {
 
 class _ActivityStatusState extends State<_ActivityStatus> {
   Timer? _timer;
-  late final AppLifecycleListener _lifecycleListener;
-  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
-    final initialLifecycle = WidgetsBinding.instance.lifecycleState;
-    _appResumed =
-        initialLifecycle == null ||
-        initialLifecycle == AppLifecycleState.resumed;
-    _lifecycleListener = AppLifecycleListener(
-      onStateChange: _handleLifecycleState,
-    );
+    _updateTimer();
   }
 
-  void _handleLifecycleState(AppLifecycleState state) {
-    final resumed = state == AppLifecycleState.resumed;
-    if (_appResumed == resumed) return;
-    _appResumed = resumed;
-    if (!mounted) return;
-    final status = context.read<ChatSessionCubit>().state.status;
-    _syncTimer(status);
-    if (resumed && status != ProcessStatus.idle) {
-      setState(() {});
-    }
+  @override
+  void didUpdateWidget(covariant _ActivityStatus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status != widget.status) _updateTimer();
   }
 
-  void _cancelTimer() {
-    if (_timer != null) {
-      _timer!.cancel();
-      _timer = null;
-      LiteModeActivityBar.debugActiveTimerCount--;
-    }
-  }
-
-  void _syncTimer(ProcessStatus status) {
-    final shouldTick = _appResumed && status != ProcessStatus.idle;
-    if (shouldTick && _timer == null) {
-      LiteModeActivityBar.debugActiveTimerCount++;
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        final currentStatus = context.read<ChatSessionCubit>().state.status;
-        if (!_appResumed || currentStatus == ProcessStatus.idle) {
-          _cancelTimer();
-          return;
-        }
-        setState(() {});
-      });
-    } else if (!shouldTick && _timer != null) {
-      _cancelTimer();
-    }
+  void _updateTimer() {
+    _timer?.cancel();
+    _timer = widget.status == ProcessStatus.idle
+        ? null
+        : Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
-    _cancelTimer();
-    _lifecycleListener.dispose();
+    _timer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final cubit = context.watch<ChatSessionCubit>();
+    final cubit = context.read<ChatSessionCubit>();
     final l = AppLocalizations.of(context);
-    final status = cubit.state.status;
-    _syncTimer(status);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final status = widget.status;
     final active = status != ProcessStatus.idle;
     final label = switch (status) {
       ProcessStatus.running => l.liteModeRunning,
       ProcessStatus.starting => l.liteModeStarting,
       ProcessStatus.compacting => l.liteModeCompacting,
       ProcessStatus.waitingApproval => l.liteModeWaiting,
-      ProcessStatus.idle =>
-        cubit.state.backgroundTasks.isNotEmpty
-            ? l.liteModeBackground
-            : l.liteModeIdle,
+      ProcessStatus.idle => l.liteModeIdle,
     };
     final now = DateTime.now();
-    final summary = [
-      label,
-      if (active && cubit.activityObservedSince != null)
-        l.liteModeObserved(
-          formatLiteModeDuration(
-            now.difference(cubit.activityObservedSince!),
-            l,
-          ),
-        ),
-      if (active && cubit.lastAgentActivityAt != null)
-        l.liteModeLastActivity(
-          formatLiteModeDuration(now.difference(cubit.lastAgentActivityAt!), l),
-        ),
-      if (active && cubit.latestActivityTool != null) cubit.latestActivityTool!,
+    final observedSince = cubit.activityObservedSince;
+    final lastActivity = cubit.lastAgentActivityAt;
+    final tool = status == ProcessStatus.running ? cubit.latestActivityTool : null;
+    final details = [
+      if (tool != null && tool.summary.isNotEmpty)
+        '${tool.name} · ${tool.summary}'
+      else if (tool != null)
+        tool.name,
+      if (active && observedSince != null)
+        l.liteModeObserved(formatLiteModeDuration(now.difference(observedSince), l)),
+      if (active && lastActivity != null)
+        l.liteModeLastActivity(formatLiteModeDuration(now.difference(lastActivity), l)),
     ].join(' · ');
-    final cs = Theme.of(context).colorScheme;
+
     return Padding(
-      key: const ValueKey('lite_mode_activity_indicator'),
-      padding: EdgeInsets.fromLTRB(
-        10,
-        4,
-        10,
-        4 +
-            (cubit.state.approval is ApprovalNone
-                ? 0
-                : MediaQuery.paddingOf(context).bottom),
+      key: ValueKey<String>(
+        widget.liteMode
+            ? 'lite_mode_activity_indicator'
+            : 'session_activity_indicator',
       ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        // The chat scrolls behind the bars; a translucent pill behind the
-        // text keeps it readable without covering the whole width.
-        child: DecoratedBox(
-          key: const ValueKey('lite_mode_activity_pill'),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerHigh.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.bolt_outlined, size: 16),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: DefaultTextStyle(
-                    style: Theme.of(context).textTheme.bodySmall!,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Tooltip(
-                          message: summary,
-                          child: Text(
-                            summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        2,
+        12,
+        6 + (widget.hasApproval ? MediaQuery.paddingOf(context).bottom : 0),
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          border: Border.all(color: colors.outlineVariant),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                widget.liteMode ? Icons.bolt_outlined : Icons.sensors_rounded,
+                size: 18,
+                color: colors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Tooltip(
+                  message: details.isEmpty ? label : '$label · $details',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w600,
                         ),
-                        if (!cubit.supportsPerformanceDeliveryFor(
-                          widget.filter,
-                        ))
-                          Text(l.performanceModeBridgeUpdate),
-                      ],
-                    ),
+                      ),
+                      if (details.isNotEmpty)
+                        Text(
+                          details,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (widget.liteMode && !cubit.supportsPerformanceMode)
+                        Text(
+                          l.performanceModeBridgeUpdate,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

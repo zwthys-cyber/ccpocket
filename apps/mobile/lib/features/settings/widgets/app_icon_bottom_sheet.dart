@@ -1,16 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../models/app_icon.dart';
 import '../../../widgets/workspace_pane_chrome.dart';
-
-String appIconLabel(AppLocalizations l, AppIconVariant icon) => switch (icon) {
-  AppIconVariant.defaultIcon => l.appIconOptionDefaultTitle,
-  AppIconVariant.lightTheme => l.appIconOptionLightThemeTitle,
-  AppIconVariant.darkTheme => l.appIconOptionDarkThemeTitle,
-  AppIconVariant.lightMono => l.appIconOptionLightMonoTitle,
-  AppIconVariant.darkMono => l.appIconOptionDarkMonoTitle,
-};
 
 Future<void> showAppIconBottomSheet({
   required BuildContext context,
@@ -51,7 +43,7 @@ class _AppIconBottomSheetContent extends StatelessWidget {
     final l = AppLocalizations.of(context);
 
     return SafeArea(
-      child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -74,7 +66,8 @@ class _AppIconBottomSheetContent extends StatelessWidget {
               key: const ValueKey('app_icon_option_default'),
               option: AppIconVariant.defaultIcon,
               isSelected: current == AppIconVariant.defaultIcon,
-              title: appIconLabel(l, AppIconVariant.defaultIcon),
+              title: _titleForOption(l, AppIconVariant.defaultIcon),
+              subtitle: _subtitleForOption(l, AppIconVariant.defaultIcon),
               onTap: () {
                 Navigator.of(context).pop();
                 onChanged(AppIconVariant.defaultIcon);
@@ -92,7 +85,8 @@ class _AppIconBottomSheetContent extends StatelessWidget {
                 key: ValueKey('app_icon_option_${option.id}'),
                 option: option,
                 isSelected: option == current,
-                title: appIconLabel(l, option),
+                title: _titleForOption(l, option),
+                subtitle: _subtitleForOption(l, option),
                 locked: !isSupporter,
                 onTap: () {
                   Navigator.of(context).pop();
@@ -104,12 +98,28 @@ class _AppIconBottomSheetContent extends StatelessWidget {
                 },
               ),
               if (option != AppIconVariant.values.last)
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
             ],
           ],
         ),
       ),
     );
+  }
+
+  String _titleForOption(AppLocalizations l, AppIconVariant option) {
+    return switch (option) {
+      AppIconVariant.defaultIcon => l.appIconOptionDefaultTitle,
+      AppIconVariant.lightOutline => l.appIconOptionLightOutlineTitle,
+      AppIconVariant.proCopperEmerald => l.appIconOptionCopperEmeraldTitle,
+    };
+  }
+
+  String _subtitleForOption(AppLocalizations l, AppIconVariant option) {
+    return switch (option) {
+      AppIconVariant.defaultIcon => l.appIconOptionDefaultSubtitle,
+      AppIconVariant.lightOutline => l.appIconOptionLightOutlineSubtitle,
+      AppIconVariant.proCopperEmerald => l.appIconOptionCopperEmeraldSubtitle,
+    };
   }
 }
 
@@ -119,6 +129,7 @@ class _AppIconOptionTile extends StatelessWidget {
     required this.option,
     required this.isSelected,
     required this.title,
+    required this.subtitle,
     required this.onTap,
     this.locked = false,
   });
@@ -126,6 +137,7 @@ class _AppIconOptionTile extends StatelessWidget {
   final AppIconVariant option;
   final bool isSelected;
   final String title;
+  final String subtitle;
   final VoidCallback onTap;
   final bool locked;
 
@@ -142,31 +154,35 @@ class _AppIconOptionTile extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              // The outline keeps a black or white icon apart from the sheet.
-              Container(
-                foregroundDecoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: cs.outlineVariant),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    option.previewAssetPath,
-                    width: 52,
-                    height: 52,
-                    fit: BoxFit.cover,
-                  ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: Image.asset(
+                  option.previewAssetPath,
+                  width: 64,
+                  height: 64,
+                  fit: BoxFit.cover,
                 ),
               ),
               const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
                 ),
               ),
               Icon(

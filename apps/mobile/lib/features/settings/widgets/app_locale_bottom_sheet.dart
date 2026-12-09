@@ -1,6 +1,6 @@
 // ignore_for_file: altive_lints_plugin/avoid_hardcoded_japanese
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../theme/app_theme.dart';

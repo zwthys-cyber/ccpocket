@@ -1,8 +1,5 @@
-import 'package:flutter/rendering.dart' show RenderProxyBox;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
-import '../features/chat_session/widgets/context_compaction_card.dart';
-import '../features/chat_session/widgets/session_recap_card.dart';
 import '../l10n/app_localizations.dart';
 import '../models/messages.dart';
 import '../features/chat_session/permission_transcript.dart';
@@ -13,12 +10,9 @@ import 'bubbles/assistant_bubble.dart';
 import 'bubbles/error_bubble.dart';
 import 'bubbles/guardian_approval_notice.dart';
 import 'bubbles/permission_request_bubble.dart';
-import 'bubbles/question_answer_transcript_bubble.dart';
 import 'bubbles/result_chip.dart';
 import 'bubbles/status_chip.dart';
 import 'bubbles/streaming_bubble.dart';
-import 'bubbles/swarm_post_card.dart';
-import '../utils/session_tools.dart';
 import 'bubbles/system_chip.dart';
 import 'bubbles/tip_chip.dart';
 import 'bubbles/tool_result_bubble.dart';
@@ -27,22 +21,12 @@ import 'bubbles/user_bubble.dart';
 
 export 'bubbles/ask_user_question_widget.dart';
 
-/// Result text the Bridge gives the Orchestrator's plan hand-off
-/// (`exit_plan_mode`); the plan card already shows the plan.
-const antigravityPlanHandOffResult = 'Plan handed to the executor';
-
 class ChatEntryWidget extends StatelessWidget {
   final ChatEntry entry;
-  final ChatEntry? previous;
+  final bool showTimestamp;
   final String? httpBaseUrl;
   final void Function(UserChatEntry)? onRetryMessage;
   final void Function(UserChatEntry)? onRewindMessage;
-
-  /// Edit and resend a sent message (in-place rewind).
-  final void Function(UserChatEntry, String)? onEditMessage;
-
-  /// Claude: restore files to a message's checkpoint.
-  final void Function(UserChatEntry)? onRestoreFilesMessage;
   final void Function(AssistantServerMessage)? onForkMessage;
   final ValueNotifier<int>? collapseToolResults;
   final String? resolvedPlanText;
@@ -60,25 +44,13 @@ class ChatEntryWidget extends StatelessWidget {
   final VoidCallback? onBeforeStreamingTextUpdate;
   final bool isCodex;
 
-  /// Whether a mounted [StreamingBubble] should animate its live cursor and
-  /// thinking pulse. Paused while context compaction is active so stale
-  /// streams stay readable without driving extra frames.
-  final bool animateStreaming;
-
-  /// Opens the full transcript from a compaction or older-history card.
-  final VoidCallback? onOpenTranscript;
-  final String? documentId;
-  final int documentOrder;
-
   const ChatEntryWidget({
     super.key,
     required this.entry,
-    this.previous,
+    this.showTimestamp = false,
     this.httpBaseUrl,
     this.onRetryMessage,
     this.onRewindMessage,
-    this.onEditMessage,
-    this.onRestoreFilesMessage,
     this.onForkMessage,
     this.collapseToolResults,
     this.resolvedPlanText,
@@ -89,77 +61,46 @@ class ChatEntryWidget extends StatelessWidget {
     this.onFileTap,
     this.onBeforeStreamingTextUpdate,
     this.isCodex = false,
-    this.animateStreaming = true,
-    this.onOpenTranscript,
-    this.documentId,
-    this.documentOrder = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        if (_shouldShowTimestamp())
-          _TimestampWidget(timestamp: entry.timestamp),
-        // Marks the message itself, below the optional timestamp, so the
-        // chat list can keep it in place when the timestamp comes or goes.
-        ChatEntryBody(
-          child: switch (entry) {
-            ServerChatEntry(:final message) => ServerMessageWidget(
-              message: message,
-              httpBaseUrl: httpBaseUrl,
-              collapseToolResults: collapseToolResults,
-              resolvedPlanText: resolvedPlanText,
-              showSuccessResultText: showSuccessResultText,
-              permissionTranscriptStatus: permissionTranscriptStatus,
-              hiddenToolUseIds: hiddenToolUseIds,
-              onFileTap: onFileTap,
-              onForkMessage: onForkMessage,
-              isCodex: isCodex,
-              onOpenTranscript: onOpenTranscript,
-              documentId: documentId,
-              documentOrder: documentOrder,
-            ),
-            QuestionAnswerChatEntry(:final transcript) =>
-              QuestionAnswerTranscriptBubble(transcript: transcript),
-            final UserChatEntry user => UserBubble(
-              text: user.text,
-              status: user.status,
-              onRetry: onRetryMessage != null
-                  ? () => onRetryMessage!(user)
-                  : null,
-              onRewind: onRewindMessage != null && user.messageUuid != null
-                  ? () => onRewindMessage!(user)
-                  : null,
-              onEdit:
-                  onEditMessage != null &&
-                      user.messageUuid != null &&
-                      user.imageCount == 0 &&
-                      user.status == MessageStatus.sent
-                  ? (text) => onEditMessage!(user, text)
-                  : null,
-              onRestoreFiles:
-                  onRestoreFilesMessage != null && user.messageUuid != null
-                  ? () => onRestoreFilesMessage!(user)
-                  : null,
-              imageUrls: user.imageUrls,
-              httpBaseUrl: httpBaseUrl,
-              imageBytesList: user.imageBytesList,
-              imageCount: user.imageCount,
-              documentId: documentId,
-              documentOrder: documentOrder,
-            ),
-            StreamingChatEntry(:final text, :final thinking) => StreamingBubble(
-              text: text,
-              thinking: thinking,
-              animate: animateStreaming,
-              onFileTap: onFileTap,
-              onBeforeTextUpdate: onBeforeStreamingTextUpdate,
-              documentId: documentId,
-              documentOrder: documentOrder,
-            ),
-          },
-        ),
+        if (showTimestamp) _TimestampWidget(timestamp: entry.timestamp),
+        switch (entry) {
+          ServerChatEntry(:final message) => ServerMessageWidget(
+            message: message,
+            httpBaseUrl: httpBaseUrl,
+            collapseToolResults: collapseToolResults,
+            resolvedPlanText: resolvedPlanText,
+            showSuccessResultText: showSuccessResultText,
+            permissionTranscriptStatus: permissionTranscriptStatus,
+            hiddenToolUseIds: hiddenToolUseIds,
+            onFileTap: onFileTap,
+            onForkMessage: onForkMessage,
+            isCodex: isCodex,
+          ),
+          final UserChatEntry user => UserBubble(
+            text: user.text,
+            status: user.status,
+            onRetry: onRetryMessage != null
+                ? () => onRetryMessage!(user)
+                : null,
+            onRewind: onRewindMessage != null && user.messageUuid != null
+                ? () => onRewindMessage!(user)
+                : null,
+            imageUrls: user.imageUrls,
+            httpBaseUrl: httpBaseUrl,
+            imageBytesList: user.imageBytesList,
+            imageCount: user.imageCount,
+          ),
+          StreamingChatEntry(:final text) => StreamingBubble(
+            text: text,
+            onFileTap: onFileTap,
+            onBeforeTextUpdate: onBeforeStreamingTextUpdate,
+          ),
+        },
         // Image attachment tap button — placed below the bubble to avoid
         // gesture conflicts with the bubble's GestureDetector.
         if (entry case final UserChatEntry user
@@ -174,45 +115,6 @@ class ChatEntryWidget extends StatelessWidget {
           ),
       ],
     );
-  }
-
-  bool _shouldShowTimestamp() {
-    // Status, ack and other metadata entries render nothing; a timestamp
-    // above them would show as an empty time chip.
-    if (entry case ServerChatEntry(:final message)
-        when !ServerMessageWidget.isVisible(
-          message,
-          hiddenToolUseIds: hiddenToolUseIds,
-        )) {
-      return false;
-    }
-    if (previous == null) return true;
-    // Show if sender type changed
-    if (entry.runtimeType != previous.runtimeType) return true;
-    // Show if more than 2 minutes apart
-    final diff = entry.timestamp.difference(previous!.timestamp);
-    return diff.inMinutes >= 2;
-  }
-}
-
-/// Wraps the message part of a [ChatEntryWidget] and remembers its height.
-class ChatEntryBody extends SingleChildRenderObjectWidget {
-  const ChatEntryBody({super.key, required super.child});
-
-  @override
-  RenderChatEntryBody createRenderObject(BuildContext context) =>
-      RenderChatEntryBody();
-}
-
-class RenderChatEntryBody extends RenderProxyBox {
-  /// Height from the last layout. Unlike [size], this may be read while an
-  /// ancestor viewport is still laying out.
-  double? laidOutHeight;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    laidOutHeight = size.height;
   }
 }
 
@@ -259,9 +161,6 @@ class ServerMessageWidget extends StatelessWidget {
   final FilePathTapCallback? onFileTap;
   final void Function(AssistantServerMessage)? onForkMessage;
   final bool isCodex;
-  final VoidCallback? onOpenTranscript;
-  final String? documentId;
-  final int documentOrder;
 
   const ServerMessageWidget({
     super.key,
@@ -275,56 +174,7 @@ class ServerMessageWidget extends StatelessWidget {
     this.onFileTap,
     this.onForkMessage,
     this.isCodex = false,
-    this.onOpenTranscript,
-    this.documentId,
-    this.documentOrder = 0,
   });
-
-  /// Whether [build] renders anything for [message]. Keep in sync with the
-  /// non-`SizedBox.shrink()` cases below.
-  static bool isVisible(
-    ServerMessage message, {
-    Set<String> hiddenToolUseIds = const {},
-  }) {
-    return switch (message) {
-      SystemMessage() ||
-      AssistantServerMessage() ||
-      ResultMessage() ||
-      GuardianApprovalMessage() ||
-      ErrorMessage() ||
-      ContextCompactionMessage() ||
-      SessionRecapMessage() ||
-      OlderHistoryMarkerMessage() ||
-      ContextCompactingMessage() ||
-      ToolUseSummaryMessage() => true,
-      ToolResultMessage(
-        :final toolUseId,
-        :final toolName,
-        :final content,
-        :final images,
-        :final permissionOutcome,
-      ) =>
-        !hiddenToolUseIds.contains(toolUseId) &&
-            // The post is the card itself; its result only repeats the text.
-            toolName != swarmPostToolName &&
-            // A delivered message is the card; held or refused ones say why.
-            !isRoutineSessionToolResult(toolName, content) &&
-            // Antigravity's step checklist is the card; it has no output.
-            !((toolName == 'Read' || toolName == 'TodoWrite') &&
-                content.trim() == 'Done' &&
-                images.isEmpty &&
-                permissionOutcome == null) &&
-            // The Orchestrator's hand-off is the plan card above it.
-            !(toolName == 'ExitPlanMode' &&
-                content.trim() == antigravityPlanHandOffResult),
-      PermissionRequestMessage(:final toolName) =>
-        toolName != 'ExitPlanMode' &&
-            toolName != 'AskUserQuestion' &&
-            toolName != 'McpElicitation' &&
-            toolName != 'ToolSuggestion',
-      _ => false,
-    };
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -336,14 +186,11 @@ class ServerMessageWidget extends StatelessWidget {
         resolvedPlanText: resolvedPlanText,
         hiddenToolUseIds: hiddenToolUseIds,
         onFileTap: onFileTap,
-        httpBaseUrl: httpBaseUrl,
         onFork: onForkMessage != null ? () => onForkMessage!(msg) : null,
-        documentId: documentId,
-        documentOrder: documentOrder,
       ),
-      // Hide tool results that are summarized by a tool_use_summary or are redundant
+      // Hide tool results that are summarized by a tool_use_summary
       final ToolResultMessage msg =>
-        !ServerMessageWidget.isVisible(msg, hiddenToolUseIds: hiddenToolUseIds)
+        hiddenToolUseIds.contains(msg.toolUseId)
             ? const SizedBox.shrink()
             : ToolResultBubble(
                 message: msg,
@@ -354,12 +201,9 @@ class ServerMessageWidget extends StatelessWidget {
         message: msg,
         onFileTap: onFileTap,
         showSuccessResultText: showSuccessResultText,
-        documentId: documentId,
-        documentOrder: documentOrder,
       ),
       final GuardianApprovalMessage msg => GuardianApprovalNotice(message: msg),
       final ErrorMessage msg => ErrorBubble(message: msg),
-      ProjectSetupResultMessage() => const SizedBox.shrink(),
       PushRegistrationResultMessage() => const SizedBox.shrink(),
       SessionLinkResolutionMessage() => const SizedBox.shrink(),
       SessionContextMessage() => const SizedBox.shrink(),
@@ -367,19 +211,6 @@ class ServerMessageWidget extends StatelessWidget {
       HistoryMessage() => const SizedBox.shrink(),
       HistoryDeltaMessage() => const SizedBox.shrink(),
       HistorySnapshotMessage() => const SizedBox.shrink(),
-      final ContextCompactionMessage msg => ContextCompactionCard(
-        message: msg,
-        onOpenTranscript: onOpenTranscript,
-        documentId: documentId,
-        documentOrder: documentOrder,
-      ),
-      final SessionRecapMessage msg => SessionRecapCard(message: msg),
-      AgentActivityMessage() => const SizedBox.shrink(),
-      OlderHistoryMarkerMessage() => OlderHistoryCard(
-        onOpenTranscript: onOpenTranscript,
-      ),
-      ContextCompactingMessage() => const CompactingIndicatorRow(),
-      SessionTranscriptMessage() => const SizedBox.shrink(),
       final PermissionRequestMessage msg =>
         msg.toolName == 'ExitPlanMode' ||
                 msg.toolName == 'AskUserQuestion' ||
@@ -415,15 +246,6 @@ class ServerMessageWidget extends StatelessWidget {
       DiffResultMessage() => const SizedBox.shrink(),
       DiffImageResultMessage() => const SizedBox.shrink(),
       WorktreeListMessage() => const SizedBox.shrink(),
-      GitHubListResultMessage() => const SizedBox.shrink(),
-      GitLogResultMessage() => const SizedBox.shrink(),
-      GitCommitDiffResultMessage() => const SizedBox.shrink(),
-      FileEditContentMessage() => const SizedBox.shrink(),
-      WriteFileResultMessage() => const SizedBox.shrink(),
-      AiSettingsListMessage() => const SizedBox.shrink(),
-      GitHubItemResultMessage() => const SizedBox.shrink(),
-      GitHubRunsResultMessage() => const SizedBox.shrink(),
-      GitHubRunResultMessage() => const SizedBox.shrink(),
       WorktreeRemovedMessage() => const SizedBox.shrink(),
       WindowListMessage() => const SizedBox.shrink(),
       ScreenshotResultMessage() => const SizedBox.shrink(),
@@ -431,18 +253,14 @@ class ServerMessageWidget extends StatelessWidget {
       final ToolUseSummaryMessage msg => ToolUseSummaryBubble(message: msg),
       RewindPreviewMessage() => const SizedBox.shrink(),
       RewindResultMessage() => const SizedBox.shrink(),
-      InputRetractedMessage() => const SizedBox.shrink(),
-      ConversationRewoundMessage() => const SizedBox.shrink(),
       UserInputMessage() => const SizedBox.shrink(),
       InputAckMessage() => const SizedBox.shrink(),
       InputRejectedMessage() => const SizedBox.shrink(),
       ConversationQueueMessage() => const SizedBox.shrink(),
-      BackgroundTasksMessage() => const SizedBox.shrink(),
       GoalStateMessage() => const SizedBox.shrink(),
       CodexRecoveryStateMessage() => const SizedBox.shrink(),
       UsageResultMessage() => const SizedBox.shrink(),
       UsageResetResultMessage() => const SizedBox.shrink(),
-      AntigravityCatalogMessage() => const SizedBox.shrink(),
       RecordingListMessage() => const SizedBox.shrink(),
       RecordingContentMessage() => const SizedBox.shrink(),
       MessageImagesResultMessage() => const SizedBox.shrink(),
@@ -452,10 +270,6 @@ class ServerMessageWidget extends StatelessWidget {
       PromptHistorySyncResultMessage() => const SizedBox.shrink(),
       PromptHistoryMutationResultMessage() => const SizedBox.shrink(),
       PromptHistoryStatusMessage() => const SizedBox.shrink(),
-      PinsMessage() => const SizedBox.shrink(),
-      SharedStateMessage() => const SizedBox.shrink(),
-      SharedStateChangedMessage() => const SizedBox.shrink(),
-      SharedStateSeededMessage() => const SizedBox.shrink(),
       RenameResultMessage() => const SizedBox.shrink(),
       ArchiveResultMessage() => const SizedBox.shrink(),
       BranchUpdateMessage() => const SizedBox.shrink(),
@@ -474,13 +288,6 @@ class ServerMessageWidget extends StatelessWidget {
       GitPullResultMessage() => const SizedBox.shrink(),
       GitStatusResultMessage() => const SizedBox.shrink(),
       GitRemoteStatusResultMessage() => const SizedBox.shrink(),
-      // Remote Terminal — routed via BridgeService messages stream to TerminalCubit
-      TerminalListResultMessage() => const SizedBox.shrink(),
-      TerminalOpenResultMessage() => const SizedBox.shrink(),
-      TerminalAttachResultMessage() => const SizedBox.shrink(),
-      TerminalOutputMessage() => const SizedBox.shrink(),
-      TerminalExitMessage() => const SizedBox.shrink(),
-      TerminalCloseResultMessage() => const SizedBox.shrink(),
     };
   }
 }

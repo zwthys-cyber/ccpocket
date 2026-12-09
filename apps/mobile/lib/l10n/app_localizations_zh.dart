@@ -25,22 +25,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notifyGoalUsageLimited => '已停止：达到使用上限';
 
   @override
-  String get appTitle => 'Sozoro';
+  String get appTitle => 'CC Pocket';
 
   @override
-  String get projects => '多项目';
+  String get projects => '项目';
 
   @override
   String get manageProjects => '管理';
 
   @override
-  String get createProject => '创建多项目';
+  String get createProject => '创建项目';
 
   @override
-  String get editProject => '编辑多项目';
+  String get editProject => '编辑项目';
 
   @override
-  String get projectName => '多项目名称';
+  String get projectName => '项目名称';
 
   @override
   String get sourceFolders => '源文件夹';
@@ -58,10 +58,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get addFolder => '添加文件夹';
 
   @override
-  String get removeWorkspaceProject => '移除多项目';
+  String get removeWorkspaceProject => '移除项目';
 
   @override
-  String get noProjectsYet => '还没有多项目';
+  String get noProjectsYet => '还没有项目';
 
   @override
   String get unavailable => '不可用';
@@ -93,9 +93,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get renameSession => '重命名会话';
 
   @override
-  String get unnamedSession => '未命名';
-
-  @override
   String get pin => '置顶会话';
 
   @override
@@ -120,28 +117,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get protocolIncompatibleTitle => 'App 与 Bridge 版本不兼容';
 
   @override
-  String get protocolUpdateAppBody => '请从原安装来源更新 Sozoro，然后重新连接。';
-
-  @override
-  String get bridgeAuthRequiredTitle => '连接需要 API 密钥';
-
-  @override
-  String bridgeAuthRequiredBody(String host) {
-    return '连接 $host 需要 API 密钥。请在要连接的 Mac 或 PC 上执行下面的命令，然后扫描显示的二维码或输入 API 密钥。';
-  }
-
-  @override
-  String get machineApiKeyRequired => '需要 API 密钥。请重新扫描 Bridge 二维码';
-
-  @override
-  String get bridgeAuthEnterApiKey => '输入 API 密钥';
+  String get protocolUpdateAppBody => '请从原安装来源更新 CC Pocket，然后重新连接。';
 
   @override
   String get protocolUpdateBridgeBody => '请将 Bridge 更新到兼容版本，然后重新连接。';
 
   @override
   String get protocolUpdateBothBody =>
-      '协议信息无效或不完整。请同时更新 Sozoro 和 Bridge 后再重新连接。';
+      '协议信息无效或不完整。请同时更新 CC Pocket 和 Bridge 后再重新连接。';
 
   @override
   String protocolRangeDetails(
@@ -322,7 +305,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fileTransferOpeningShareSheet => '正在打开分享菜单…';
 
   @override
-  String get fileTransferErrorNotAllowed => '此文件不在允许的文件夹中或不允许访问。';
+  String get fileTransferErrorNotAllowed => '此文件不在当前项目中或不允许访问。';
 
   @override
   String get fileTransferErrorNotFound => '文件已不存在。';
@@ -427,13 +410,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serverUnreachable => '无法连接服务器';
 
   @override
-  String get serverUnreachableBody => '无法访问 Mac 或 PC：';
+  String get serverUnreachableBody => '无法访问以下 Bridge 服务器：';
 
   @override
   String get setupSteps => '设置步骤：';
 
   @override
-  String get setupStep1Title => '在 Mac / PC 上启动 Bridge';
+  String get setupStep1Title => '启动 Bridge 服务器';
 
   @override
   String get setupStep1Command => 'npx --yes @ccpocket/bridge@latest';
@@ -478,10 +461,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bridgeServerUpdated => 'Bridge 服务已更新';
 
   @override
-  String get bridgeUpdateStarted => '正在更新 Bridge。将关闭此连接并返回 Mac / PC 列表。';
+  String get bridgeUpdateStarted => '正在更新 Bridge。将关闭此连接并返回机器列表。';
 
   @override
-  String get bridgeUpdateReconnectHint => 'Bridge 已更新。请从 Mac / PC 列表重新连接。';
+  String get bridgeUpdateReconnectHint => 'Bridge 服务已更新。请从机器列表重新连接。';
 
   @override
   String get failedToUpdateServer => '更新服务器失败';
@@ -510,22 +493,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get password => '密码';
 
   @override
-  String get machineDeviceKindLabel => '图标';
+  String get machineEditAddTitle => '添加机器';
 
   @override
-  String get machineDeviceKindLaptop => '笔记本';
-
-  @override
-  String get machineDeviceKindDesktop => '台式机';
-
-  @override
-  String get machineDeviceKindServer => '服务器';
-
-  @override
-  String get machineEditAddTitle => '添加 Mac / PC';
-
-  @override
-  String get machineEditEditTitle => '编辑 Mac / PC';
+  String get machineEditEditTitle => '编辑机器';
 
   @override
   String get machineEditDismissKeyboardTooltip => '收起键盘';
@@ -594,7 +565,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get machineErrorBridgeNotFound =>
-      '找不到 Mac 或 PC。请确认 Bridge 正在运行，且此设备已连接到同一网络或 VPN。';
+      '找不到 Bridge。请确认它正在运行，且此设备已连接到同一网络或 VPN。';
 
   @override
   String get machineErrorSecureConnectionUnavailable =>
@@ -605,7 +576,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get machineAutomaticWsApiKeyWarningBody =>
-      '此 Mac 或 PC 通过未加密的 WS 找到。API 密钥将在没有传输加密的情况下发送。请仅在可信的本地网络或 VPN 中继续。';
+      '此 Bridge 通过未加密的 WS 找到。API 密钥将在没有传输加密的情况下发送。请仅在可信的本地网络或 VPN 中继续。';
 
   @override
   String get machineAutomaticWsApiKeyWarningConnect => '使用 WS 连接';
@@ -621,13 +592,13 @@ class AppLocalizationsZh extends AppLocalizations {
       '离线时远程启动 Bridge Server';
 
   @override
-  String get machineEditSshUsername => 'SSH Username';
+  String get machineEditSshUsername => 'SSH 用户名';
 
   @override
   String get machineEditSshUsernameHint => 'myuser';
 
   @override
-  String get machineEditSshPort => 'SSH Port';
+  String get machineEditSshPort => 'SSH 端口';
 
   @override
   String get machineEditSshPortHint => '22';
@@ -636,62 +607,60 @@ class AppLocalizationsZh extends AppLocalizations {
   String get machineEditTargetAuthentication => '目标认证';
 
   @override
-  String get machineEditPrivateKey => 'Private Key';
+  String get machineEditPrivateKey => '私钥';
 
   @override
-  String get machineEditSshPrivateKeyPem => 'SSH Private Key (PEM)';
+  String get machineEditSshPrivateKeyPem => 'SSH 私钥（PEM）';
 
   @override
   String get machineEditOpenSshPrivateKeyHint =>
       '-----BEGIN OPENSSH PRIVATE KEY-----';
 
   @override
-  String get machineEditSavedPrivateKeyIndicator =>
-      'Private Key 已保存。输入新内容会替换它。';
+  String get machineEditSavedPrivateKeyIndicator => '已保存私钥。输入新私钥可替换。';
 
   @override
-  String get machineEditUseSshJumpHost => '使用 SSH Jump Host';
+  String get machineEditUseSshJumpHost => '使用 SSH 跳板机';
 
   @override
-  String get machineEditUseSshJumpHostSubtitle => '通过 bastion 或中间 SSH 主机连接';
+  String get machineEditUseSshJumpHostSubtitle => '通过堡垒机或中间 SSH 主机连接';
 
   @override
-  String get machineEditSshJumpHost => 'SSH Jump Host';
+  String get machineEditSshJumpHost => 'SSH 跳板机';
 
   @override
-  String get machineEditJumpHost => 'Jump Host';
+  String get machineEditJumpHost => '跳板机地址';
 
   @override
   String get machineEditJumpHostHint => 'bastion.example.com';
 
   @override
-  String get machineEditJumpPort => 'Jump Port';
+  String get machineEditJumpPort => '跳板机端口';
 
   @override
-  String get machineEditJumpUsername => 'Jump Username';
+  String get machineEditJumpUsername => '跳板机用户名';
 
   @override
-  String get machineEditJumpUsernameHint => '留空则使用 SSH Username';
+  String get machineEditJumpUsernameHint => '留空则沿用目标主机的 SSH 用户名';
 
   @override
-  String get machineEditJumpHostAuthentication => 'Jump Host 认证';
+  String get machineEditJumpHostAuthentication => '跳板机认证';
 
   @override
   String get machineEditJumpHostAuthenticationSubtitle => '留空则复用目标 SSH 认证信息';
 
   @override
-  String get machineEditJumpPassword => 'Jump Password';
+  String get machineEditJumpPassword => '跳板机密码';
 
   @override
-  String get machineEditSavedJumpHostPasswordIndicator =>
-      'Jump Host 密码已保存。输入新内容会替换它。';
+  String get machineEditSavedJumpHostPasswordIndicator => '已保存跳板机密码。输入新密码可替换。';
 
   @override
-  String get machineEditJumpPrivateKeyPem => 'Jump Private Key (PEM)';
+  String get machineEditJumpPrivateKeyPem => '跳板机私钥（PEM）';
 
   @override
   String get machineEditSavedJumpHostPrivateKeyIndicator =>
-      'Jump Host Private Key 已保存。输入新内容会替换它。';
+      '已保存跳板机私钥。输入新私钥可替换。';
 
   @override
   String get machineEditTesting => '正在测试...';
@@ -709,7 +678,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get machineEditAddAndConnect => '添加并连接';
 
   @override
-  String get deleteMachine => '删除 Mac / PC';
+  String get deleteMachine => '删除机器';
 
   @override
   String deleteMachineConfirm(String displayName) {
@@ -717,7 +686,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get connectToBridgeServer => '连接到 Mac 或 PC';
+  String get connectToBridgeServer => '连接到 Bridge 服务';
 
   @override
   String get orConnectManually => '或手动连接';
@@ -754,7 +723,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get workspaceLandingDisconnectedMessage =>
-      '尚未连接 Mac 或 PC。请从左侧面板进行连接，或打开设置指南进行配置。';
+      'Bridge 尚未连接。请从左侧面板进行连接，或打开设置指南来配置机器。';
 
   @override
   String get running => '进行中';
@@ -787,7 +756,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get named => '已命名';
 
   @override
-  String get machines => 'Mac / PC';
+  String get machines => '机器';
 
   @override
   String get refreshStatus => '刷新状态';
@@ -797,7 +766,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noSavedMachinesDescription =>
-      '还没有已保存的 Mac / PC。\n添加后即可快速连接或远程启动 Bridge。';
+      '还没有已保存的机器。\n添加后即可快速连接或远程启动 Bridge Server。';
 
   @override
   String get readyToStart => '准备就绪';
@@ -874,59 +843,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bridgeUpdateSetupDescription =>
-      '要在这台 Mac 或 PC 上使用 Bridge 更新功能，需要启用 SSH 连接并完成 Bridge 自动启动设置。';
+      '要从应用更新 Bridge，需要为这台机器启用 SSH 连接并完成 Bridge 自动启动设置。';
 
   @override
   String get bridgeUpdateSetupEnableSsh => '在 Bridge 连接设置中启用 SSH。';
 
   @override
-  String get bridgeUpdateSetupRunCommand => '在目标 Mac 或 PC 上运行设置命令。';
+  String get bridgeUpdateSetupRunCommand => '在目标机器上运行设置命令。';
 
   @override
   String get bridgeUpdateSetupCommand => 'npx @ccpocket/bridge@1 setup';
-
-  @override
-  String get bridgeUpdateFromDesktopApp => '在 Mac 上的 Sozoro 中重启即可更新';
-
-  @override
-  String get bridgeUpdateRestartHere => '在“这台 Mac 的 Bridge”中重启即可更新';
-
-  @override
-  String bridgeUpdateVersionRestartHint(String current, String target) {
-    return 'v$current → v$target（重启即可更新）';
-  }
-
-  @override
-  String bridgeUpdateVersionManualRestartHint(String current, String target) {
-    return 'v$current → v$target（手动重启即可更新）';
-  }
-
-  @override
-  String bridgeUpdateShortRestartHint(String version) {
-    return '有 v$version 可用 · 重启即可更新';
-  }
-
-  @override
-  String get bridgeUpdateDesktopTitle => '从桌面版更新';
-
-  @override
-  String get bridgeUpdateDesktopDescription =>
-      '此 Bridge 由 Mac 上的 Sozoro 启动。在那里重启即可更新到最新版。';
-
-  @override
-  String get bridgeUpdateDesktopStepOpen => '在运行 Bridge 的 Mac 上打开 Sozoro。';
-
-  @override
-  String get bridgeUpdateDesktopStepRestart =>
-      '在设置中打开“这台 Mac 的 Bridge”，然后点按“重启”。';
-
-  @override
-  String get bridgeUpdateDesktopNoSetup =>
-      '请不要为此 Bridge 运行设置命令，否则会在同一端口再启动一个 Bridge。';
-
-  @override
-  String get bridgeUpdateSetupDesktopNote =>
-      '如果 Bridge 是由 Mac 上的 Sozoro（桌面版）启动的，则无需这些准备。请不要运行设置命令，在 Mac 应用的“这台 Mac 的 Bridge”中重启即可更新。';
 
   @override
   String get stopServer => '停止服务器';
@@ -947,7 +873,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get macosNativeAppBannerSubtitle =>
-      '在 Mac 上，Sozoro 原生桌面版针对 macOS 做了优化。可前往 sozoro.k9i.app/mac 下载。';
+      '在 Mac 上，CC Pocket 原生桌面版针对 macOS 做了优化。可从 GitHub Releases 安装。';
 
   @override
   String get openGitHubReleases => '打开 GitHub Releases';
@@ -959,7 +885,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get macosNativeAppSettingsSubtitle => '在 Mac 上推荐使用针对 macOS 优化的原生版。';
 
   @override
-  String get supportBannerTitle => '如果 Sozoro 对你有帮助';
+  String get supportBannerTitle => '如果 CC Pocket 对你有帮助';
 
   @override
   String get supportBannerSubtitle => '你的支持可以帮助持续开发。';
@@ -1007,14 +933,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get modelOptional => '模型（可选）';
 
   @override
-  String get effort => 'Effort';
+  String get effort => '推理强度';
 
   @override
   String get defaultLabel => '默认';
 
   @override
-  String get codexProfilePrecedenceNote =>
-      '如果所选 profile 定义了相同设置，则 profile 设置会优先于下方选项。';
+  String get codexProfilePrecedenceNote => '如果所选配置中定义了相同的设置，则优先使用该配置。';
 
   @override
   String get maxTurns => '最大轮数';
@@ -1050,20 +975,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sandbox => '沙箱';
 
   @override
-  String get reasoning => 'Reasoning';
+  String get reasoning => '推理';
 
   @override
-  String get webSearch => 'Web Search';
+  String get webSearch => '联网搜索';
 
   @override
   String get networkAccess => '网络访问';
 
   @override
-  String get additionalWritableRootsTitle => '额外可用文件夹';
+  String get additionalWritableRootsTitle => '额外可用目录';
 
   @override
   String get additionalWritableRootsDescription =>
-      '此会话会在 Codex config.toml 的 writable_roots 之外追加这些文件夹。';
+      '此会话会在 Codex config.toml 的 writable_roots 之外追加这些目录。';
 
   @override
   String get additionalWritableRootsTooltip =>
@@ -1073,31 +998,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get additionalWritableRootsSuggestions => '最近项目';
 
   @override
-  String get addDirectory => '添加文件夹';
+  String get addDirectory => '添加目录';
 
   @override
-  String get directoryPath => '文件夹路径';
+  String get directoryPath => '目录路径';
 
   @override
-  String get directoryPathOutsideAllowedRoots => '文件夹路径不在允许的范围内';
+  String get directoryPathOutsideAllowedRoots => '目录路径不在允许的目录范围内';
 
   @override
-  String get browseDirectory => '浏览文件夹';
+  String get browseDirectory => '浏览目录';
 
   @override
-  String get selectDirectory => '选择';
+  String get selectDirectory => '选择目录';
 
   @override
-  String get noSubdirectories => '没有子文件夹';
+  String get noSubdirectories => '没有子目录';
 
   @override
-  String get directoryBrowserRoots => '允许的文件夹';
-
-  @override
-  String get directoryBrowserFilterHint => '筛选文件夹';
-
-  @override
-  String get directoryBrowserNoMatches => '没有匹配的文件夹';
+  String get directoryBrowserRoots => '允许的目录';
 
   @override
   String get directoryBrowserBridgeUpdateRequired =>
@@ -1205,27 +1124,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get permissionAutoDescription => '让 Claude 通过内置安全检查自动处理审批';
 
   @override
-  String get permissionAutoDescriptionAntigravity =>
-      '让 Antigravity 自动判断哪些操作需要审批';
-
-  @override
-  String get antigravityModelAfterStartNote => '会话开始后可以切换模型。';
-
-  @override
-  String get antigravityUsagePlanNote =>
-      '请在 Antigravity 中查看套餐剩余额度。上下文用量会显示在各会话中。';
-
-  @override
-  String get antigravityUsageRefreshHint => '点按刷新即可获取套餐剩余用量（5 小时和每周）。';
-
-  @override
-  String get antigravityUsageApiKeyNote => '使用 API 密钥时没有套餐额度。上下文用量会显示在各会话中。';
-
-  @override
-  String get showAntigravityTabSubtitle =>
-      '仅当已连接的 Mac 或 PC 上装有 Antigravity CLI（agy）时显示';
-
-  @override
   String get permissionAcceptEditsDescription => '自动批准文件编辑';
 
   @override
@@ -1284,15 +1182,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get claudeEffortMaxDesc => '最深入，最慢';
-
-  @override
-  String get claudeUltracodeDesc => '所有任务都以多代理工作流执行，令牌用量会大幅增加';
-
-  @override
-  String get claudeUltracodeOn => '开启';
-
-  @override
-  String get claudeUltracodeOff => '关闭';
 
   @override
   String get reasoningEffortNoneDesc => '无推理';
@@ -1390,16 +1279,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get enablePlanModeTitle => '启用 Plan Mode';
+  String get enablePlanModeTitle => '开启计划模式';
 
   @override
-  String get disablePlanModeTitle => '关闭 Plan Mode';
+  String get disablePlanModeTitle => '关闭计划模式';
 
   @override
-  String get enablePlanModeBody => '启用 Plan Mode 会重启当前会话。你的对话会被保留。';
+  String get enablePlanModeBody => '开启计划模式会重启当前会话并保留对话。';
 
   @override
-  String get disablePlanModeBody => '关闭 Plan Mode 会重启当前会话。你的对话会被保留。';
+  String get disablePlanModeBody => '关闭计划模式会重启当前会话并保留对话。';
 
   @override
   String get changeSandboxModeTitle => '更改沙箱模式';
@@ -1416,21 +1305,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get codexMessagePlaceholder => '给 Codex 发消息...';
 
   @override
-  String get antigravityMessagePlaceholder => '给 Antigravity 发消息...';
-
-  @override
   String get queuedInputForReconnect => '已加入重连队列';
 
   @override
   String get queuedInputPendingDelivery => '等待发送确认';
-
-  @override
-  String get queuedInputWaitingForUsageLimit => '等待用量限制解除 · 正在确认重置时间';
-
-  @override
-  String queuedInputForUsageLimit(String time) {
-    return '等待用量限制解除 · 计划于 $time 发送';
-  }
 
   @override
   String get queuedInputForNextTurn => '已排队到下一轮';
@@ -1458,14 +1336,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tooltipCancelQueuedMessage => '取消排队消息';
 
   @override
-  String get reconnecting => '与 Mac 或 PC 的连接暂时中断。正在自动重新连接...';
+  String get reconnecting => 'Bridge 连接暂时中断。正在自动重新连接...';
 
   @override
-  String get reconnectingQueuedMessages =>
-      '与 Mac 或 PC 的连接暂时中断。正在自动重新连接；排队消息已保留。';
+  String get reconnectingQueuedMessages => 'Bridge 连接暂时中断。正在自动重新连接；排队消息已安全保留。';
 
   @override
-  String get disconnectedMessagesQueued => '无法连接到 Mac 或 PC。操作会保存在此设备上，并在重连后发送。';
+  String get disconnectedMessagesQueued => 'Bridge 当前不可用。操作会保存在此设备上，并在重连后发送。';
 
   @override
   String get sessionQueuedForReconnect => '会话已加入重连队列';
@@ -1477,10 +1354,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get resumeQueuedForReconnect => '恢复已加入重连队列';
 
   @override
-  String get pendingActionWillCreateOnReconnect => '重连后将创建';
+  String get pendingActionWillCreateOnReconnect => 'Bridge 重连后将创建';
 
   @override
-  String get pendingActionWillResumeOnReconnect => '重连后将恢复';
+  String get pendingActionWillResumeOnReconnect => 'Bridge 重连后将恢复';
 
   @override
   String get pendingActionStatus => '等待中';
@@ -1492,7 +1369,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pendingActionProcessingStartStatus => '准备中';
 
   @override
-  String get pendingActionProcessingStartDescription => '正在 Mac 或 PC 上准备会话';
+  String get pendingActionProcessingStartDescription => 'Bridge 正在准备会话';
 
   @override
   String get pendingActionProcessingResumeDescription => '包含大量图片的会话可能需要更长时间';
@@ -1510,7 +1387,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get queuedLocally => '已在本地排队';
 
   @override
-  String get processingOnBridge => '正在 Mac / PC 上处理';
+  String get processingOnBridge => 'Bridge 正在处理';
 
   @override
   String get offlinePendingNewSessionTitle => '新会话等待中';
@@ -1548,15 +1425,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rewindToHere => '回退到这里';
 
   @override
-  String get editMessage => '编辑消息';
-
-  @override
-  String get restoreFilesToHere => '将文件恢复到此时';
-
-  @override
-  String get copyMessage => '复制消息';
-
-  @override
   String get rewindModeConversationAndCode => '恢复对话和代码';
 
   @override
@@ -1592,7 +1460,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get forkConversationTitle => '分叉对话？';
 
   @override
-  String get forkConversationBody => '从此回复创建一个新会话。当前会话不会改变。';
+  String get forkConversationBody => '从此回复创建一个新的 Codex 会话。当前会话不会改变。';
 
   @override
   String get forkTargetNotFound => '找不到可用于分叉的用户消息';
@@ -1640,12 +1508,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get otherAnswer => '其他回答...';
-
-  @override
-  String get questionLabel => '问题';
-
-  @override
-  String get answerHidden => '为保护隐私已隐藏';
 
   @override
   String get selectAllThatApply => '选择所有适用项';
@@ -1725,11 +1587,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get setupGuideTitle => '设置指南';
 
   @override
-  String get guideAboutTitle => '把电脑上的代理，\n装进口袋。';
+  String get guideAboutTitle => '什么是 CC Pocket？';
 
   @override
   String get guideAboutDescription =>
-      '在手机上与运行于自己 Mac / PC 上的 Codex、Claude、Antigravity 对话、审批步骤并查看变更。';
+      '一款可让你通过 Bridge 服务在智能手机上使用 Codex 和 Claude 的移动客户端。';
 
   @override
   String get guideAboutSdkNoteTitle => '关于 Claude Agent SDK';
@@ -1742,36 +1604,37 @@ class AppLocalizationsZh extends AppLocalizations {
   String get guideAboutDiagramTitle => '工作方式';
 
   @override
-  String get guideAboutDiagramPhone => '当前设备';
+  String get guideAboutDiagramPhone => 'iPhone';
 
   @override
   String get guideAboutDiagramBridge => 'Bridge 服务';
 
   @override
-  String get guideAboutDiagramClaude => 'Codex · Claude\nAntigravity';
+  String get guideAboutDiagramClaude => 'Codex CLI\n/ Claude Agent SDK';
 
   @override
   String get guideAboutDiagramCaption =>
-      '你的代码和配置始终留在自己的 Mac 或 PC 上，Bridge 负责连接应用与本地代理。';
+      '电脑上的 Bridge 服务会连接到 Codex CLI 和 Claude Agent SDK，\n然后你的手机再连接到 Bridge。';
 
   @override
-  String get guideBridgeTitle => '在 Mac / PC 上\n启动 Bridge';
+  String get guideBridgeTitle => 'Bridge 服务\n设置';
 
   @override
-  String get guideBridgeDescription => '在 Mac 或 PC 的终端中启动 Bridge，即可从本应用或手机连接。';
+  String get guideBridgeDescription =>
+      '先在你的电脑上启动 Bridge 服务。Claude 需要 API 密钥，或明确启用订阅认证。';
 
   @override
   String get guideBridgePrerequisites => '前置条件';
 
   @override
-  String get guideBridgePrereq1 => '已安装 Node.js 22.19+ 的 Mac / PC';
+  String get guideBridgePrereq1 => '已安装 Node.js 的 Mac / PC';
 
   @override
   String get guideBridgePrereq2 =>
       'Claude 需要设置 ANTHROPIC_API_KEY 或 BRIDGE_ALLOW_CLAUDE_OAUTH=1';
 
   @override
-  String get guideBridgePrereq3 => '使用 Codex 或 Antigravity 时请先完成 CLI 登录';
+  String get guideBridgePrereq3 => '如果使用 Codex，请先完成 Codex 认证';
 
   @override
   String get guideBridgeStep1 => '使用 npx 运行（推荐）';
@@ -1784,30 +1647,35 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get guideBridgeStep2Command =>
-      'npm install -g @ccpocket/bridge\n@ccpocket/bridge';
+      'npm install -g @ccpocket/bridge\nccpocket-bridge';
 
   @override
-  String get guideBridgeQrNote => '启动后，终端中会显示二维码和连接地址';
+  String get guideBridgeQrNote => '启动后，终端中会显示二维码';
 
   @override
-  String get guideConnectionTitle => '连接设备';
+  String get guideConnectionTitle => '连接方式';
 
   @override
-  String get guideConnectionDescription => '启动 Bridge 后，只需扫描二维码即可立即开始使用。';
+  String get guideConnectionDescription => '如果处于同一个 Wi-Fi 网络下，你可以立即连接。';
 
   @override
   String get guideConnectionQr => '扫描二维码';
 
   @override
-  String get guideConnectionQrDescription =>
-      '扫描 macOS 应用或终端中的二维码，会自动填入地址和 API 密钥。';
+  String get guideConnectionQrDescription => '只需扫描终端中显示的二维码。最简单的方法。';
 
   @override
-  String get guideConnectionManual => '手动输入 / SSH';
+  String get guideConnectionMdns => '自动发现（mDNS）';
+
+  @override
+  String get guideConnectionMdnsDescription => '自动查找同一局域网中的 Bridge 服务。';
+
+  @override
+  String get guideConnectionManual => '手动输入';
 
   @override
   String get guideConnectionManualDescription =>
-      '可手动输入 ws://<IP 地址>:8765 与 API 密钥，也支持通过 SSH 远程启动 Bridge。';
+      '直接输入 `ws://<IP 地址>:8765` 格式的地址。';
 
   @override
   String get guideConnectionRecommended => '推荐';
@@ -1820,14 +1688,14 @@ class AppLocalizationsZh extends AppLocalizations {
       '如果要在家外使用，Tailscale（VPN）可以帮助你安全地远程连接。';
 
   @override
-  String get guideTailscaleStep1 => '在 Mac / 电脑和手机上都安装 Tailscale';
+  String get guideTailscaleStep1 => '在 Mac 和 iPhone 上都安装 Tailscale';
 
   @override
   String get guideTailscaleStep2 => '使用同一个账号登录';
 
   @override
   String get guideTailscaleStep3 =>
-      '使用 Tailscale IP（ws://100.x.x.x:8765）或对应二维码连接';
+      '在 Bridge URL 中使用 Tailscale IP\n（例如：ws://100.x.x.x:8765）';
 
   @override
   String get guideTailscaleWebsite => 'Tailscale 官网';
@@ -1840,7 +1708,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get guideLaunchdDescription =>
-      '如果每次手动启动 Bridge 太麻烦，你可以将它配置为 Mac 或 PC 开机时自动启动。';
+      '如果每次手动启动 Bridge 服务太麻烦，你可以将它配置为设备开机时自动启动。';
 
   @override
   String get guideLaunchdCommand => '设置命令';
@@ -1863,8 +1731,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get guideReadyTitle => '全部就绪！';
 
   @override
-  String get guideReadyDescription =>
-      '在 Mac 或电脑上启动 Bridge 后，扫描二维码即可开始首个会话。如果电脑不在身边，也可以先体验演示模式。';
+  String get guideReadyDescription => '启动 Bridge 服务并\n扫描二维码，\n马上开始。';
 
   @override
   String get guideReadyStart => '开始使用';
@@ -1886,7 +1753,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sessionUnavailableDescription =>
-      '已连接的 Mac 或 PC 上没有此会话。请从最近的会话中打开。';
+      '当前 Bridge 上没有此会话。请从最近的会话中选择其他会话。';
 
   @override
   String get openRecentSessions => '打开最近的会话';
@@ -1919,6 +1786,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get viewMockChatScenarios => '查看 Mock 聊天场景';
 
   @override
+  String get updateTrack => '更新轨道';
+
+  @override
+  String get updateTrackDescription => '更改后重启应用以生效';
+
+  @override
+  String get updateTrackStable => '稳定版';
+
+  @override
+  String get updateTrackStaging => '预发布版';
+
+  @override
+  String get updateDownloaded => '更新已下载。请重启应用以生效。';
+
+  @override
   String get promptHistory => '提示词历史';
 
   @override
@@ -1946,7 +1828,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get promptHistoryFilterThisProject => '当前打开的项目';
 
   @override
-  String get promptHistoryFilterThisBridge => '已连接的 Mac / PC';
+  String get promptHistoryFilterThisBridge => '已连接的 Bridge';
 
   @override
   String get promptHistoryFilterFavorites => '收藏';
@@ -1964,6 +1846,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get promptHistorySyncTitle => '同步提示词历史';
 
   @override
+  String get promptHistoryReplaceTitle => '用旧格式历史覆盖 Bridge';
+
+  @override
+  String get promptHistoryReplaceSubtitle =>
+      '旧格式历史由应用管理。新格式由 Bridge 管理历史。如果你已在主设备上迁移，通常不需要此操作。仅在备用设备误初始化 Bridge 历史时使用：它会用此设备的旧格式历史覆盖已连接 Bridge 的历史。';
+
+  @override
+  String get promptHistoryReplaceConfirmAction => '覆盖';
+
+  @override
+  String get promptHistoryReplaceDismissAction => '已迁移，隐藏';
+
+  @override
   String get promptHistoryNotSyncedYet => '尚未同步';
 
   @override
@@ -1973,7 +1868,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String promptHistorySyncedBridges(int count) {
-    return '已同步 $count 台 Mac / PC';
+    return '已同步 $count 个 Bridge';
   }
 
   @override
@@ -2050,106 +1945,62 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noActiveSessions => '没有活动中的会话';
 
   @override
+  String get statusWorking => '运行中';
+
+  @override
+  String get statusNeedsYou => '需要你处理';
+
+  @override
+  String get statusReady => '就绪';
+
+  @override
+  String get sessionNewActivity => '有新动态';
+
+  @override
+  String get chatResultStopped => '已停止';
+
+  @override
+  String get chatResultFailed => '任务失败';
+
+  @override
+  String get chatResultTruncated => '输出已截断';
+
+  @override
+  String chatResultToolCalls(int count) {
+    return '$count 次工具调用';
+  }
+
+  @override
+  String chatResultFileEdits(int count) {
+    return '$count 次文件编辑';
+  }
+
+  @override
+  String get sessionOpenSessions => '已打开的会话';
+
+  @override
+  String get bridgeConnected => '已连接';
+
+  @override
+  String get clearSessionSearch => '清除搜索';
+
+  @override
   String get startSessionToBegin => '启动一个会话后，即可开始接收审批请求。';
 
   @override
   String get settingsTitle => '设置';
 
   @override
-  String get settingsCategoryConnection => '连接';
-
-  @override
-  String get settingsCategoryAppearance => '外观';
-
-  @override
-  String get settingsCategoryInput => '聊天';
-
-  @override
-  String get settingsCategoryAgents => '智能体';
-
-  @override
-  String get settingsCategoryGit => 'Git 与 Diff';
-
-  @override
-  String get settingsCategoryNotifications => '通知';
-
-  @override
-  String get settingsCategoryUsage => '用量';
-
-  @override
-  String get settingsCategoryUsageSummary => 'Claude 与 Codex 套餐用量';
-
-  @override
-  String get settingsCategorySupport => '支持与分享';
-
-  @override
-  String get settingsCategorySupportSummary => '支持者、评价与分享';
-
-  @override
-  String get settingsCategoryAbout => '关于';
-
-  @override
-  String get settingsCategoryAboutSummary => '版本、更新日志与许可';
-
-  @override
-  String get settingsGroupDisplay => '显示';
-
-  @override
-  String get settingsGroupCode => '代码';
-
-  @override
-  String get settingsGroupSending => '发送消息';
-
-  @override
-  String get settingsGroupAttachments => '附件';
-
-  @override
-  String get settingsGroupPerformance => '性能';
-
-  @override
-  String get settingsGroupSessions => '会话';
-
-  @override
-  String get settingsGroupFilesAndApps => '文件与应用';
-
-  @override
-  String get settingsGroupDiffView => '差异视图';
-
-  @override
-  String get settingsEnabledAgents => '启用的智能体';
-
-  @override
-  String get settingsBridgeMachine => '已连接的 Mac / PC';
+  String get settingsBridgeMachine => 'Bridge 主机';
 
   @override
   String get settingsNotConnected => '未连接';
 
   @override
-  String get settingsStatusOnline => '在线';
+  String get sectionAgents => '智能体';
 
   @override
-  String get settingsStatusOffline => '离线';
-
-  @override
-  String get settingsStatusChecking => '检查中';
-
-  @override
-  String get settingsStatusDisconnectedTitle => '未连接 Mac / PC';
-
-  @override
-  String get settingsStatusDisconnectedBody => '连接到 Mac 或 PC 后，此处会显示状态和用量。';
-
-  @override
-  String get settingsSearchHint => '搜索设置';
-
-  @override
-  String get settingsSearchNoResults => '没有匹配的设置';
-
-  @override
-  String get settingsOn => '开';
-
-  @override
-  String get settingsOff => '关';
+  String get settingsBothAgents => '全部';
 
   @override
   String get sectionGeneral => '通用';
@@ -2171,34 +2022,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get textDensityDescription => '在系统文字大小的基础上再应用此应用倍率。100% 保持系统设置不变。';
-
-  @override
-  String get multiPaneBreakpoint => '分栏显示宽度';
-
-  @override
-  String multiPaneBreakpointDescription(int threePaneWidth) {
-    return '窗口宽度不小于此值时，会话列表与对话并排显示。宽度小于 ${threePaneWidth}pt 时打开工具，会显示在列表的位置。';
-  }
-
-  @override
-  String multiPaneBreakpointCurrentSplit(int width) {
-    return '当前宽度 ${width}pt · 分栏显示';
-  }
-
-  @override
-  String multiPaneBreakpointCurrentSingle(int width) {
-    return '当前宽度 ${width}pt · 单栏显示';
-  }
-
-  @override
-  String multiPaneBreakpointMatchCurrent(int width) {
-    return '按当前宽度分栏（${width}pt）';
-  }
-
-  @override
-  String multiPaneBreakpointReset(int width) {
-    return '恢复默认（${width}pt）';
-  }
 
   @override
   String get codeFontSize => '代码字体大小';
@@ -2279,21 +2102,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get themeDark => '深色';
 
   @override
-  String get logoStyleTitle => '标志';
-
-  @override
-  String get logoStyleDescription => '列表页左上角标志的显示样式。';
-
-  @override
-  String get logoStyleStandard => '标准';
-
-  @override
-  String get logoStyleThemeColor => '主题色';
-
-  @override
-  String get logoStyleMono => '单色';
-
-  @override
   String get appIconTitle => '应用图标';
 
   @override
@@ -2317,19 +2125,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appIconPickerSubtitle => '可以选择主屏幕上显示的图标。';
 
   @override
-  String get appIconOptionDefaultTitle => '深色 · 发光';
+  String get appIconOptionDefaultTitle => '深色';
 
   @override
-  String get appIconOptionLightThemeTitle => '浅色 · 主题色';
+  String get appIconOptionDefaultSubtitle => '标准的 CC Pocket 图标。';
 
   @override
-  String get appIconOptionDarkThemeTitle => '深色 · 主题色';
+  String get appIconOptionLightOutlineTitle => '浅色';
 
   @override
-  String get appIconOptionLightMonoTitle => '浅色 · 单色';
+  String get appIconOptionLightOutlineSubtitle => '线条更轻盈、更明亮的版本。';
 
   @override
-  String get appIconOptionDarkMonoTitle => '深色 · 单色';
+  String get appIconOptionCopperEmeraldTitle => '金属感';
+
+  @override
+  String get appIconOptionCopperEmeraldSubtitle => '带有光泽感的特别版。';
 
   @override
   String get language => '语言';
@@ -2344,7 +2155,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pushNotifications => '推送通知';
 
   @override
-  String get pushNotificationsSubtitle => '接收 Mac 或 PC 上运行的会话的通知';
+  String get pushNotificationsSubtitle => '通过 Bridge 接收会话通知';
 
   @override
   String get pushNotificationsUnavailable => '完成 Firebase 设置后可用';
@@ -2386,19 +2197,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fcmTokenFailed => '获取 FCM Token 失败';
 
   @override
-  String get fcmRegistrationFailed => '注册通知失败';
+  String get fcmRegistrationFailed => '向 Bridge 注册通知失败';
 
   @override
   String get fcmEnabled => '通知已启用';
 
   @override
-  String get fcmEnabledPending => '重新连接后将注册通知';
+  String get fcmEnabledPending => 'Bridge 重新连接后将自动注册';
 
   @override
   String get fcmDisabled => '通知已禁用';
 
   @override
-  String get fcmDisabledPending => '重新连接后将取消注册通知';
+  String get fcmDisabledPending => 'Bridge 重新连接后将自动取消注册';
 
   @override
   String get pushPrivacyMode => '隐私模式';
@@ -2419,7 +2230,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get imageAttached => '图片已附加';
 
   @override
-  String get usageConnectToView => '连接到 Mac 或 PC 后查看用量';
+  String get usageConnectToView => '连接到 Bridge 后查看用量';
 
   @override
   String get usageFetchFailed => '获取失败';
@@ -2434,37 +2245,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsUsageSectionTitle => '用量';
 
   @override
-  String get settingsUsageNoData => '未找到用量数据。';
-
-  @override
-  String get settingsUsageAllHidden => '所有用量项目均已隐藏。';
-
-  @override
-  String get usageVisibilityTitle => '显示的用量项目';
-
-  @override
-  String get usageVisibilityDescription => '选择在会话列表和设置页面中显示的工具与配额分组。';
-
-  @override
-  String get usageVisibilityButtonTooltip => '配置显示项目';
-
-  @override
-  String get usageSummaryItemsTitle => '会话列表的用量项目';
-
-  @override
-  String get usageSummaryItemsDescription => '选择在会话列表标题中显示的额度。工具顺序与新建会话面板一致。';
-
-  @override
-  String get usageSummaryPreviewLabel => '预览';
-
-  @override
-  String get usageSummaryItemsReset => '恢复默认';
-
-  @override
-  String get usageSummarySmartTitle => '智能显示';
-
-  @override
-  String get usageSummarySmartDescription => '每周额度用完的工具只显示 1w。';
+  String get settingsUsageNoCodexData => '未找到 Codex 的用量数据。';
 
   @override
   String get usageDisplayModeRemaining => '剩余';
@@ -2513,58 +2294,32 @@ class AppLocalizationsZh extends AppLocalizations {
   String get usagePaceAtLimit => '已达到上限';
 
   @override
-  String usageCompactResetIn(String duration) {
-    return '$duration后重置';
-  }
+  String get settingsClaudeUsageDescription => '在浏览器中打开 Claude 的官方计费页面。';
 
   @override
-  String usageCompactRunsOutIn(String duration) {
-    return '$duration后达到上限';
-  }
+  String get settingsClaudeApiBilling => 'API Key 计费';
+
+  @override
+  String get settingsClaudeSubscriptionUsage => '订阅用量';
 
   @override
   String get settingsNewSessionTabs => '新建会话标签页';
 
   @override
-  String get settingsNewSessionTabsDescription => '更改新建会话时显示的 AI 工具顺序。';
+  String get settingsNewSessionTabsDescription => '可修改新建会话时显示的 AI 工具选项及其排列顺序。';
 
   @override
-  String get showHiddenDirectories => '显示隐藏文件夹';
+  String get showHiddenDirectories => '显示隐藏目录';
 
   @override
-  String get showHiddenDirectoriesSubtitle => '在新建会话的文件夹浏览器中显示以 . 开头的文件夹。';
+  String get showHiddenDirectoriesSubtitle => '在新建会话目录浏览器中显示以 . 开头的文件夹。';
 
   @override
-  String get bridgeStatusLocal => '已连接到本机';
-
-  @override
-  String get bridgeStatusLan => '通过局域网连接';
-
-  @override
-  String get bridgeStatusTailscale => '通过 Tailscale 连接';
-
-  @override
-  String get bridgeStatusSsh => '通过 SSH 连接';
-
-  @override
-  String get bridgeStatusConnected => '已连接';
-
-  @override
-  String get bridgeStatusReconnecting => '正在重新连接…';
-
-  @override
-  String get showBridgeNameInSessionList => '显示 Mac / PC 名称';
+  String get showBridgeNameInSessionList => '显示 Bridge 名称';
 
   @override
   String get showBridgeNameInSessionListSubtitle =>
-      '在会话列表顶部显示当前连接的 Mac 或 PC 的名称。';
-
-  @override
-  String get prioritizePinnedRunningSessions => '置顶的运行中会话优先显示';
-
-  @override
-  String get prioritizePinnedRunningSessionsSubtitle =>
-      '将置顶的会话以及置顶项目的会话排在运行中会话列表的最前面。关闭后，置顶不会改变排列顺序。';
+      '注册多个 Bridge 时，在会话列表中显示当前连接的 Bridge 名称。';
 
   @override
   String get autoRenameCodexSessions => '自动 Rename (Codex)';
@@ -2578,6 +2333,13 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get showExtendedCodexEffortsSubtitle =>
       '当所选 Codex 模型支持时，在滑块中添加 Max 和 Ultra';
+
+  @override
+  String get autoRenameClaudeSessions => '自动 Rename (Claude)';
+
+  @override
+  String get autoRenameClaudeSessionsSubtitle =>
+      '在首次智能体回复后自动为 Claude 会话命名。使用 API Key 计费时会产生额外按量费用。';
 
   @override
   String get newSessionTabCodex => 'Codex';
@@ -2618,11 +2380,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get codexWriterConflictGuidance =>
       '请关闭 Codex Desktop 或 Codex App，然后重试。';
-
-  @override
-  String resumePathNotAllowed(String path) {
-    return '“$path”不在 Bridge 允许的文件夹内。请将其加入 BRIDGE_ALLOWED_DIRS（以英文逗号分隔）并重启 Bridge。';
-  }
 
   @override
   String get clipboardNotAvailable => '无法访问剪贴板';
@@ -2741,6 +2498,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tooltipIndent => '增加缩进';
 
   @override
+  String get composerMoreActions => '更多输入操作';
+
+  @override
   String get tooltipDedent => '减少缩进';
 
   @override
@@ -2753,40 +2513,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tooltipDollarMention => '输入技能或应用';
 
   @override
-  String get tooltipSkill => '输入技能';
-
-  @override
   String get tooltipPermissionMode => '权限模式';
 
   @override
   String get tooltipAttachImage => '附加图片';
-
-  @override
-  String get promptHistorySearchHint => '搜索历史';
-
-  @override
-  String get promptHistoryNoSearchResults => '没有匹配的提示词';
-
-  @override
-  String get promptHistoryKeyboardHint => '↑↓ 选择 · Enter 插入 · Esc 关闭';
-
-  @override
-  String get promptHistoryUndo => '撤销';
-
-  @override
-  String get promptHistoryDeleted => '已删除提示词';
-
-  @override
-  String get promptHistoryClearFilters => '清除筛选';
-
-  @override
-  String get promptHistoryClearSearch => '清除搜索';
-
-  @override
-  String get optionPaletteKeyboardHint => '数字键直接选择 · ↑↓ 选择 · Enter 确认 · Esc 关闭';
-
-  @override
-  String get shortcutRecallPrompt => '调出之前的提示词（输入框为空时）';
 
   @override
   String get tooltipPromptHistory => '打开提示词历史';
@@ -2796,9 +2526,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tooltipStopRecording => '停止录音';
-
-  @override
-  String get voiceInputUnavailable => '无法使用语音输入。请在设置中允许访问麦克风和语音识别。';
 
   @override
   String get tooltipSendMessage => '发送消息';
@@ -2819,7 +2546,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authErrorTitle => '需要重新登录 Claude';
 
   @override
-  String get authErrorBody => '请在已连接的 Mac 或 PC 上重新登录 Claude。';
+  String get authErrorBody => 'Bridge 机器上的 Claude 需要重新登录。';
 
   @override
   String get authErrorPrimaryCommandLabel => '步骤 1';
@@ -2835,11 +2562,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get claudeOAuthOptInBody =>
-      'Anthropic 允许用户登录托管平台上未经修改的 Claude Code，但 Agent SDK 指南仍要求第三方产品使用 API 密钥。因此 Sozoro 默认关闭订阅认证。';
+      'Anthropic 允许用户登录托管平台上未经修改的 Claude Code，但 Agent SDK 指南仍要求第三方产品使用 API 密钥。因此 CC Pocket 默认关闭订阅认证。';
 
   @override
   String get claudeOAuthOptInHint =>
-      '请阅读详情，在已连接的 Mac 或 PC 上完成设置并重启。若要避免不确定性，可以改用 API 密钥：';
+      '请阅读详情，在 Bridge 机器上设置该选项并重启。若要避免政策不确定性，请改用 API 密钥：';
 
   @override
   String get authHelpTitle => '认证故障排查';
@@ -2887,7 +2614,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get terminalSshUser => 'SSH 用户';
 
   @override
-  String get terminalSshUserHint => '留空时使用 Mac / PC 的 SSH 用户';
+  String get terminalSshUserHint => '默认使用机器的 SSH 用户';
 
   @override
   String get openInTerminal => '在终端中打开';
@@ -2903,11 +2630,11 @@ class AppLocalizationsZh extends AppLocalizations {
       '此功能仍为实验性功能。预设不一定适用于所有应用或配置。欢迎在 GitHub 上贡献新的预设！';
 
   @override
-  String get sectionSpread => '喜欢 SOZORO 吗？';
+  String get sectionSpread => '喜欢 CC POCKET 吗？';
 
   @override
   String get spreadAppealMessage =>
-      'Sozoro 的用户还不多，继续开发需要更多人支持。如果你喜欢它，给商店评分（只点星也可以）或推荐给朋友都会很有帮助。';
+      'CC Pocket 的用户还不多，继续开发需要更多人支持。如果你喜欢它，给商店评分（只点星也可以）或推荐给朋友都会很有帮助。';
 
   @override
   String get shareApp => '分享给朋友';
@@ -2917,7 +2644,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String shareText(String url) {
-    return 'Sozoro: Claude & Codex\n用手机控制你的编程 Agent 📱\n#Sozoro\n$url';
+    return 'CC Pocket: Claude & Codex\n用手机控制你的编程 Agent 📱\n#ccpocket\n$url';
   }
 
   @override
@@ -2948,7 +2675,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get supporterLunchTitle => '请吃顿午餐';
 
   @override
-  String get supporterStatusActive => '感谢你在支持 Sozoro。';
+  String get supporterStatusActive => '感谢你在支持 CC Pocket。';
 
   @override
   String get supporterStatusInactive => '应用会继续免费开放使用。你可以在这里支持持续开发。';
@@ -2960,7 +2687,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get supportEntryInactiveTitle => '支持一下';
 
   @override
-  String get supportEntryInactiveSubtitle => '如果你喜欢 Sozoro，愿意支持持续开发的话我会很开心。';
+  String get supportEntryInactiveSubtitle => '如果你喜欢 CC Pocket，愿意支持持续开发的话我会很开心。';
 
   @override
   String get supportEntryOneTimeTitle => '感谢支持';
@@ -2973,7 +2700,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String supportEntryActiveSubtitle(String date) {
-    return '感谢支持。你从 $date 开始支持 Sozoro。';
+    return '感谢支持。你从 $date 开始支持 CC Pocket。';
   }
 
   @override
@@ -3074,7 +2801,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get supporterImpactBody =>
-      '如果你喜欢 Sozoro，愿意支持持续开发的话我会很开心。这个应用会继续作为免费的 OSS 提供。';
+      '如果你喜欢 CC Pocket，愿意支持持续开发的话我会很开心。这个应用会继续作为免费的 OSS 提供。';
 
   @override
   String get supporterImpactAiTitle => '开发与维护成本';
@@ -3129,13 +2856,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get supporterLearnMoreTitle => '关于购买与支持';
 
   @override
-  String get supporterLearnMoreBody => '了解为什么 Sozoro 保持免费，以及恢复购买与隐私设计的方式。';
+  String get supporterLearnMoreBody => '了解为什么 CC Pocket 保持免费，以及恢复购买与隐私设计的方式。';
 
   @override
   String get supporterOpenLinkFailed => '无法打开说明页面。';
 
   @override
-  String get supporterPurchaseSuccess => '感谢你支持 Sozoro！';
+  String get supporterPurchaseSuccess => '感谢你支持 CC Pocket！';
 
   @override
   String get supporterPurchaseCancelled => '已取消购买。';
@@ -3172,13 +2899,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get googleSearchSelectionAction => '用 Google 搜索';
 
   @override
-  String get copyAsMarkdownSelectionAction => '复制为 Markdown';
+  String get approvalQuestionNotificationTitle => '有一个问题 - ccpocket';
 
   @override
-  String get approvalQuestionNotificationTitle => '有一个问题 - Sozoro';
-
-  @override
-  String get approvalRequiredNotificationTitle => '等待审批 - Sozoro';
+  String get approvalRequiredNotificationTitle => '等待审批 - ccpocket';
 
   @override
   String get exitPlanModeNotificationBody => '生成的计划需要你确认';
@@ -3325,15 +3049,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get photosPermissionDenied => '请在设置中允许添加照片，以保存图片和视频。';
 
   @override
-  String get saveToFile => '保存到文件';
-
-  @override
-  String get savedToFile => '已保存';
-
-  @override
-  String get saveToFileFailed => '无法保存文件。';
-
-  @override
   String get browserTitle => '文件';
 
   @override
@@ -3406,10 +3121,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get finderRevealFailed => '无法在 Finder 中显示文件。请检查文件和 Bridge 连接。';
 
   @override
-  String get finderRevealNotAllowed =>
-      '此位置不在 Bridge 允许的文件夹内。将其添加到 Bridge 设置的“仅允许查看的文件夹”后即可显示。';
-
-  @override
   String get performanceModeBridgeUpdate => '请更新Bridge以减少网络流量。当前仅在界面上隐藏详情。';
 
   @override
@@ -3456,7 +3167,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get demoTry => '无需连接即可体验';
 
   @override
-  String get demoTitle => '体验 Sozoro';
+  String get demoTitle => '体验 CC Pocket';
 
   @override
   String get demoExit => '退出体验';
@@ -3508,10 +3219,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get demoDiffSummary => '示例差异 · 新增 1 行，删除 1 行';
 
   @override
-  String get demoFinish => '连接自己的 Mac 或 PC 后，即可使用真实项目和 AI 智能体开展工作。';
+  String get demoFinish => '连接自己的 Bridge 后，即可使用真实项目和 AI 智能体开展工作。';
 
   @override
-  String get demoConnect => '设置我的 Mac / PC';
+  String get demoConnect => '设置我的 Bridge';
 
   @override
   String liteModeDurationSeconds(int seconds) {
@@ -3531,2100 +3242,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String liteModeDurationDays(int days, int hours) {
     return '$days天$hours小时';
-  }
-
-  @override
-  String get mediaFeedbackComments => '素材指令';
-
-  @override
-  String get mediaFeedbackAtTime => '在此时刻评论';
-
-  @override
-  String get mediaFeedbackWhole => '整体';
-
-  @override
-  String get mediaFeedbackVideoHint => '对此视频的指令…';
-
-  @override
-  String get mediaFeedbackImageHint => '对此图片的指令…';
-
-  @override
-  String get mediaFeedbackDone => '完成';
-
-  @override
-  String get mediaFeedbackSendHint => '自动保存 · 发送聊天时附加到末尾';
-
-  @override
-  String get mediaFeedbackSendError => '无法附加素材。请检查连接和图片数量（最多5张）。指令已保存在草稿中。';
-
-  @override
-  String get mediaFeedbackSourceChanged => '评论后素材已更新。请检查内容和时间。';
-
-  @override
-  String get mediaFeedbackConfirmSource => '应用于更新后的素材';
-
-  @override
-  String diffCommentHint(String line) {
-    return '对 $line 的评论…';
-  }
-
-  @override
-  String get diffCommentOutdated => '已过时 — 评论的代码行已更改';
-
-  @override
-  String get newProject => 'Create a new project';
-
-  @override
-  String get existingProject => 'Start in an existing project';
-
-  @override
-  String get multiProjectStart => 'Start in a multi-project';
-
-  @override
-  String get multiProjectHint =>
-      'Work with multiple projects, such as an app and its API, in one AI session. Folders and Git repositories remain separate.';
-
-  @override
-  String get newProjectName => 'Folder name';
-
-  @override
-  String get newProjectParent => 'Parent folder';
-
-  @override
-  String get newProjectDescription =>
-      'What would you like to build? (optional)';
-
-  @override
-  String get newProjectGit => 'Track changes with Git';
-
-  @override
-  String get newProjectSettingsSource => 'Copy AI settings from';
-
-  @override
-  String get newProjectNoSource => 'None';
-
-  @override
-  String get newProjectSettingsHint =>
-      'Copies instructions, shared AI settings and skills as drafts. Excludes credentials, local-only settings and history. The first message asks the AI to adapt them to this project.';
-
-  @override
-  String get newProjectCreate => '创建项目';
-
-  @override
-  String get projectSetupWorking => 'Preparing…';
-
-  @override
-  String get projectSetupCreated => 'Created';
-
-  @override
-  String get projectSetupUpdateHint =>
-      'No response. Check the Bridge connection and version; older Bridges need an update. If the folder was created, open it as an existing project.';
-
-  @override
-  String get projectSetupAdaptPrompt =>
-      'First inspect the AI configuration drafts in .ccpocket-bootstrap and adapt them to this new project. Remove source-specific paths, architecture and release instructions; place useful development rules and skills in their appropriate locations. Do not modify the source project. Explain executable settings such as hooks, external commands and MCP servers and obtain confirmation before enabling them. Explain the adaptations, then proceed with the requested project.';
-
-  @override
-  String get trustProject => 'Trust this project in Codex';
-
-  @override
-  String get trustProjectHint =>
-      'Allows Codex to load this folder’s configuration, hooks and rules. This is separate from command execution permissions.';
-
-  @override
-  String get initializeGit => 'Initialize Git';
-
-  @override
-  String get projectSetupDone => 'Settings saved';
-
-  @override
-  String get gitNoCommits => '尚无提交';
-
-  @override
-  String get gitHistoryTitle => '历史';
-
-  @override
-  String get gitHistoryTooltip => '提交历史';
-
-  @override
-  String get gitHistoryErrorTitle => '无法加载历史';
-
-  @override
-  String get gitHistoryErrorUnsupportedBody =>
-      '此 Bridge 尚不支持提交历史。请将 Bridge 更新到最新版本后重试。';
-
-  @override
-  String get gitHistoryErrorTooLargeBody => '此提交的差异过大，无法显示。';
-
-  @override
-  String get gitHistoryCopyHash => '复制哈希';
-
-  @override
-  String get sessionProject => '项目';
-
-  @override
-  String get createProjectShort => '创建';
-
-  @override
-  String get multiProjectShort => '多项目';
-
-  @override
-  String get changeProjectLocation => '更改';
-
-  @override
-  String get chooseExistingFolder => '选择现有文件夹';
-
-  @override
-  String get defaultInputDelivery => '运行中发送的消息';
-
-  @override
-  String get defaultInputDeliverySubtitle => '发送按钮的默认操作。长按发送可使用另一种方式。';
-
-  @override
-  String get skillTriggerStyle => '技能调用符号';
-
-  @override
-  String get skillTriggerStyleSubtitle =>
-      '/ 和 \$ 都可以打开技能候选。发送时会自动转换为 Claude 的 / 或 Codex 的 \$。';
-
-  @override
-  String get skillTriggerStyleBoth => '两者';
-
-  @override
-  String get skillTriggerStyleSlash => '始终 /';
-
-  @override
-  String get skillTriggerStyleDollar => '始终 \$';
-
-  @override
-  String get inputDeliverySteer => '插入';
-
-  @override
-  String get inputDeliveryQueue => '排队';
-
-  @override
-  String get inputDeliverySteerDescription => '在不停止当前回合的情况下追加指令';
-
-  @override
-  String get inputDeliveryQueueDescription => '当前回合结束后发送';
-
-  @override
-  String get sendAsSteer => '插入当前回合';
-
-  @override
-  String get sendAsQueue => '排队到下一回合';
-
-  @override
-  String get backgroundTasksRunning => '正在后台运行';
-
-  @override
-  String backgroundTasksMore(int count) {
-    return '另有$count项';
-  }
-
-  @override
-  String sessionCardBackgroundTasks(int count) {
-    return '后台 $count';
-  }
-
-  @override
-  String sessionCardTerminals(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count 个终端运行中',
-      one: '终端运行中',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String get liteModeBackground => '后台运行中';
-
-  @override
-  String sessionCardBackgroundAgents(int count) {
-    return '子代理 $count';
-  }
-
-  @override
-  String get backgroundTasksStop => '停止后台任务';
-
-  @override
-  String get recentFilterPinnedOnly => '已置顶';
-
-  @override
-  String recentFilterProjectsSummary(String name, int count) {
-    return '$name +$count';
-  }
-
-  @override
-  String get recentFilterPeriod => '时间';
-
-  @override
-  String get recentDateToday => '今天';
-
-  @override
-  String get recentDateYesterday => '昨天';
-
-  @override
-  String get recentDateDayBeforeYesterday => '前天';
-
-  @override
-  String get recentDateLast7Days => '最近 7 天';
-
-  @override
-  String get recentDateLast30Days => '最近 30 天';
-
-  @override
-  String get recentDateCustom => '自定义范围…';
-
-  @override
-  String get recentDateAnyTime => '全部时间';
-
-  @override
-  String get recentFilterClear => '清除';
-
-  @override
-  String get recentAdvancedSearch => '高级搜索';
-
-  @override
-  String recentAdvancedConditions(int count) {
-    return '高级条件 $count';
-  }
-
-  @override
-  String get recentDisplaySettings => '显示设置';
-
-  @override
-  String get recentLayout => '布局';
-
-  @override
-  String get recentLayoutList => '列表';
-
-  @override
-  String get recentLayoutGrouped => '按项目';
-
-  @override
-  String get recentCardText => '卡片显示内容';
-
-  @override
-  String get recentPinnedSection => '已置顶';
-
-  @override
-  String get recentFavoriteProjects => '收藏';
-
-  @override
-  String get recentOtherProjects => '其他项目';
-
-  @override
-  String get recentSelectFavorites => '全选收藏';
-
-  @override
-  String get recentNoFavoriteProjects => '点按 ☆ 添加收藏';
-
-  @override
-  String get recentProjectPickerTitle => '按项目筛选';
-
-  @override
-  String get recentApply => '应用';
-
-  @override
-  String get recentReset => '重置';
-
-  @override
-  String get recentKeywords => '关键词';
-
-  @override
-  String get recentKeywordsHint => '名称、提示、摘要、项目、分支';
-
-  @override
-  String get recentSearchContent => '同时搜索对话正文';
-
-  @override
-  String get recentSearchContentHint => '较慢。搜索用户与 AI 的消息';
-
-  @override
-  String get recentDateField => '比较时间';
-
-  @override
-  String get recentDateFieldModified => '最后更新';
-
-  @override
-  String get recentDateFieldCreated => '创建';
-
-  @override
-  String get recentNamedOnly => '仅已命名';
-
-  @override
-  String get recentPinnedOnly => '仅已置顶';
-
-  @override
-  String get recentAiTool => 'AI 工具';
-
-  @override
-  String get recentRequiresBridgeUpdate => '更新 Bridge 后可用';
-
-  @override
-  String recentMatchedIn(String field) {
-    return '匹配：$field';
-  }
-
-  @override
-  String get recentMatchName => '名称';
-
-  @override
-  String get recentMatchFirstPrompt => '首条提示';
-
-  @override
-  String get recentMatchLastPrompt => '最后提示';
-
-  @override
-  String get recentMatchSummary => '摘要';
-
-  @override
-  String get recentMatchProject => '项目';
-
-  @override
-  String get recentMatchBranch => '分支';
-
-  @override
-  String get recentMatchContent => '正文';
-
-  @override
-  String get recentFavoriteTooltip => '收藏';
-
-  @override
-  String get contextCompactionTitle => '上下文已压缩';
-
-  @override
-  String get contextCompactionManual => '手动';
-
-  @override
-  String get contextCompactionAuto => '自动';
-
-  @override
-  String contextCompactionTokens(String before, String after) {
-    return '$before → $after tokens';
-  }
-
-  @override
-  String get contextCompactionShowSummary => '显示摘要';
-
-  @override
-  String get contextCompactionHideSummary => '隐藏摘要';
-
-  @override
-  String get contextCompactionOpenTranscript => '查看之前的消息';
-
-  @override
-  String get contextCompactionInProgress => '正在压缩上下文…';
-
-  @override
-  String get olderHistoryTitle => '较早的消息已省略';
-
-  @override
-  String get transcriptTitle => '之前的消息';
-
-  @override
-  String get transcriptLoadOlder => '加载更早的消息';
-
-  @override
-  String get transcriptEmpty => '没有可显示的消息';
-
-  @override
-  String get transcriptLoadFailed => '无法加载消息';
-
-  @override
-  String get transcriptBridgeUpdate => '需要更新 Bridge 才能查看之前的消息。';
-
-  @override
-  String get githubIssuesAndPrs => 'Issue / PR';
-
-  @override
-  String get githubTabIssues => 'Issue';
-
-  @override
-  String get githubTabPrs => 'PR';
-
-  @override
-  String get githubDraft => 'Draft';
-
-  @override
-  String get githubFilterHideDrafts => '隐藏 Draft';
-
-  @override
-  String get githubFilterDependabotOnly => '仅 dependabot';
-
-  @override
-  String get githubFilterLabel => '标签';
-
-  @override
-  String get githubFilterAllLabels => '全部标签';
-
-  @override
-  String get githubEmptyPrs => '没有打开的 PR';
-
-  @override
-  String get githubEmptyIssues => '没有打开的 Issue';
-
-  @override
-  String get githubEmptyFiltered => '没有符合筛选条件的项目';
-
-  @override
-  String get githubOpenOnGitHub => '在 GitHub 中打开';
-
-  @override
-  String get githubRecentComments => '最近的评论';
-
-  @override
-  String get githubNoComments => '暂无评论';
-
-  @override
-  String get githubNoDescription => '没有描述';
-
-  @override
-  String get githubSelectAll => '全选';
-
-  @override
-  String get githubStartFromIssueOrPr => '从 Issue / PR 开始';
-
-  @override
-  String get githubSelect => '选择';
-
-  @override
-  String get githubDeselect => '取消选择';
-
-  @override
-  String get githubClearSelection => '清除全部选择';
-
-  @override
-  String get githubSelectAllSkipsDrafts => 'Draft 会被跳过。点按即可单独加入。';
-
-  @override
-  String githubSelectedCount(int count) {
-    return '已选择 $count 项';
-  }
-
-  @override
-  String get githubErrorGhMissingTitle => '未找到 GitHub CLI';
-
-  @override
-  String get githubErrorGhMissingBody =>
-      '请在已连接的 Mac 或 PC 上安装 GitHub CLI（gh），然后重试。';
-
-  @override
-  String get githubErrorUnauthenticatedTitle => 'GitHub CLI 未登录';
-
-  @override
-  String get githubErrorUnauthenticatedBody => '请在已连接的 Mac 或 PC 上执行以下命令，然后重试。';
-
-  @override
-  String get githubErrorNotGithubTitle => '不是 GitHub 仓库';
-
-  @override
-  String get githubErrorNotGithubBody => '此项目的 origin 远程仓库不是 GitHub。';
-
-  @override
-  String get githubErrorFailedTitle => '无法从 GitHub 加载';
-
-  @override
-  String get githubErrorTimeoutBody => 'Mac 或 PC 没有响应。请检查连接后重试。';
-
-  @override
-  String get githubErrorUnsupportedTitle => '需要更新 Bridge';
-
-  @override
-  String get githubErrorUnsupportedBody =>
-      '此 Bridge 尚不支持 Issue / PR。请将 Bridge 更新到最新版本后重试。';
-
-  @override
-  String get githubChecksSuccess => 'CI 通过';
-
-  @override
-  String get githubChecksFailure => 'CI 失败';
-
-  @override
-  String get githubChecksPending => 'CI 运行中';
-
-  @override
-  String get githubScreenTitle => 'GitHub';
-
-  @override
-  String get githubTabActions => 'Actions';
-
-  @override
-  String get githubOpen => 'Open';
-
-  @override
-  String get githubAuthorBadge => 'Author';
-
-  @override
-  String githubCommentsCount(int count) {
-    return '$count 条评论';
-  }
-
-  @override
-  String githubLatestCommentsShown(int shown, int total) {
-    return '显示最近 $shown 条（共 $total 条）';
-  }
-
-  @override
-  String githubFilesChanged(int count) {
-    return '$count 个文件';
-  }
-
-  @override
-  String get githubFilterWorkflow => '工作流';
-
-  @override
-  String get githubFilterAllWorkflows => '所有工作流';
-
-  @override
-  String get githubEmptyRuns => '暂无工作流运行记录';
-
-  @override
-  String get githubAutoRefreshing => '自动刷新中';
-
-  @override
-  String get githubRunJobs => '作业';
-
-  @override
-  String get githubNoJobs => '暂无作业记录';
-
-  @override
-  String get githubRunStatusQueued => '排队中';
-
-  @override
-  String get githubRunStatusInProgress => '运行中';
-
-  @override
-  String get githubRunStatusSuccess => '成功';
-
-  @override
-  String get githubRunStatusFailure => '失败';
-
-  @override
-  String get githubRunStatusCancelled => '已取消';
-
-  @override
-  String get githubRunStatusSkipped => '已跳过';
-
-  @override
-  String get settingsEnabledModels => '显示的模型';
-
-  @override
-  String get settingsEnabledModelsDescription => '筛选模型选择器中显示的模型。全选时将显示所有可用模型。';
-
-  @override
-  String get settingsEnabledModelsAll => '全部模型';
-
-  @override
-  String get settingsEnabledModelsSelectAll => '全选';
-
-  @override
-  String get settingsEnabledModelsClearAll => '全部取消';
-
-  @override
-  String get settingsEnabledModelsAtLeastOne => '请至少选择一个模型';
-
-  @override
-  String get settingsEnabledModelsLoading => '正在加载模型列表…';
-
-  @override
-  String get settingsEnabledModelsUnavailable => '连接到 Mac 或 PC 后可加载可用模型列表';
-
-  @override
-  String get settingsModelPickerStyle => '模型选择方式';
-
-  @override
-  String get settingsModelPickerStyleSubtitle =>
-      '点击模型名称时的显示方式。选择弹出菜单可在原地直接选择，无需再弹出底部弹窗。';
-
-  @override
-  String get modelPickerStyleBottomSheet => '底部弹窗';
-
-  @override
-  String get modelPickerStylePopupMenu => '弹出菜单';
-
-  @override
-  String handoffTo(String agent) {
-    return '移交给 $agent';
-  }
-
-  @override
-  String handoffConfirmBody(String source, String agent) {
-    return '$source 会先写一份交接说明，然后此会话停止，由 $agent 在同一目录继续。正在运行的回合会被中断。';
-  }
-
-  @override
-  String handoffInstructionLabel(String agent) {
-    return '给 $agent 的指示（可选）';
-  }
-
-  @override
-  String get handoffInstructionHint => '留空则继续当前任务';
-
-  @override
-  String get handoffConfirmAction => '移交';
-
-  @override
-  String handoffStarted(String agent) {
-    return '已开始移交给 $agent';
-  }
-
-  @override
-  String handoffCardFrom(String source) {
-    return '从 $source 移交';
-  }
-
-  @override
-  String handoffCardNoteRequest(String agent) {
-    return '已请求给 $agent 的交接说明';
-  }
-
-  @override
-  String sessionMessageFrom(String name) {
-    return '来自 $name 的消息';
-  }
-
-  @override
-  String sessionMessageNoticeFrom(String name) {
-    return '来自 $name 的通知';
-  }
-
-  @override
-  String sessionMessageReplyFrom(String name) {
-    return '来自 $name 的回复';
-  }
-
-  @override
-  String sessionMessageFailureFrom(String name) {
-    return '$name 未回复';
-  }
-
-  @override
-  String get sessionMessageOpenSender => '打开发送方会话';
-
-  @override
-  String get sessionMessageSenderGone => '发送方会话已结束';
-
-  @override
-  String sessionSendTo(String name) {
-    return '已发送给 $name';
-  }
-
-  @override
-  String get sessionSendNoReply => '无需回复';
-
-  @override
-  String get sessionListChecked => '已查看其他会话';
-
-  @override
-  String get sessionReplyPostponed => '已推迟回复';
-
-  @override
-  String sessionReadChecked(String name) {
-    return '已查看 $name 的最新消息';
-  }
-
-  @override
-  String sessionInboxWaiting(int count) {
-    return '来自其他会话的消息正在等待（$count 条）';
-  }
-
-  @override
-  String get sessionInboxHeldByLimit => '已达到其他会话可自动开始回合的上限。在此会话中输入后即可送达';
-
-  @override
-  String get sessionInboxWaitingForIdle => '此会话空闲后送达';
-
-  @override
-  String get sessionInboxOpen => '查看等待中的消息';
-
-  @override
-  String get sessionInboxSheetTitle => '等待中的消息';
-
-  @override
-  String get sessionInboxDiscard => '丢弃';
-
-  @override
-  String get sessionInboxDiscardAll => '全部丢弃';
-
-  @override
-  String sessionInboxBadge(int count) {
-    return '收件 $count';
-  }
-
-  @override
-  String get localBridgeTitle => '这台 Mac 的 Bridge';
-
-  @override
-  String get localBridgeSettingsSubtitle => '状态、配对与设置';
-
-  @override
-  String get localBridgeStatusRunning => '运行中';
-
-  @override
-  String localBridgeStatusDetail(String version, int port) {
-    return 'v$version · 端口 $port';
-  }
-
-  @override
-  String localBridgeStatusCounts(int sessions, int clients) {
-    return '会话 $sessions · 已连接设备 $clients';
-  }
-
-  @override
-  String get localBridgeNotRunningTitle => 'Bridge 未运行';
-
-  @override
-  String localBridgeNotRunningBody(int port) {
-    return '端口 $port 没有响应。请在终端运行以下命令启动。';
-  }
-
-  @override
-  String get localBridgeSecretUnavailableTitle => '无法管理此 Bridge';
-
-  @override
-  String get localBridgeSecretUnavailableBody =>
-      'Bridge 正在运行，但无法读取配对信息。可能由其他用户启动，或版本过旧。';
-
-  @override
-  String get localBridgeUpdateRequiredTitle => '需要更新 Bridge';
-
-  @override
-  String get localBridgeUpdateRequiredBody =>
-      '此 Bridge 尚不支持从应用管理。请更新到最新版本并重新启动。';
-
-  @override
-  String get localBridgeErrorTitle => '无法获取 Bridge 信息';
-
-  @override
-  String get localBridgeRestartRequired => '部分更改将在重新启动后生效';
-
-  @override
-  String get localBridgeRestartNow => '重新启动以应用';
-
-  @override
-  String get localBridgeRestarting => '正在重新启动…';
-
-  @override
-  String get localBridgeRestartToUpdate => '重启并更新';
-
-  @override
-  String get localBridgeRestartingToUpdate => '正在重启并更新…';
-
-  @override
-  String get localBridgeRestartConfirmTitle => '要重新启动 Bridge 吗？';
-
-  @override
-  String get localBridgeRestartToUpdateConfirmTitle => '要重启 Bridge 以更新吗？';
-
-  @override
-  String localBridgeRestartToUpdateConfirmVersion(
-    String current,
-    String target,
-  ) {
-    return '将从 v$current 更新到 v$target。';
-  }
-
-  @override
-  String localBridgeUpdateRestartBanner(String version) {
-    return '有 v$version 可用。重启后将更新至最新版本';
-  }
-
-  @override
-  String localBridgeUpdateManualRestartBanner(String version) {
-    return '有 v$version 可用。手动重启后将更新至最新版本';
-  }
-
-  @override
-  String get localBridgeRestartConfirmBody => '已连接的设备会自动重新连接。';
-
-  @override
-  String localBridgeRestartConfirmSessions(int count) {
-    return '$count 个运行中的会话将被中断。';
-  }
-
-  @override
-  String get localBridgeNotSupervised =>
-      '此 Bridge 是手动启动的，应用无法重新启动它。请在运行它的终端中重新启动。';
-
-  @override
-  String get localBridgeRestartFailed => 'Bridge 未能重新启动';
-
-  @override
-  String get localBridgeActionFailed => '操作失败';
-
-  @override
-  String get localBridgeInvalidSettings => '部分设置无法保存';
-
-  @override
-  String get localBridgeChangePort => '管理其他端口的 Bridge';
-
-  @override
-  String get localBridgePairingTitle => '连接手机';
-
-  @override
-  String get localBridgePairingBody => '用手机上的 Sozoro 扫描二维码即可连接。';
-
-  @override
-  String get localBridgePairingSensitive => '二维码包含 API 密钥，共享屏幕时请注意。';
-
-  @override
-  String get localBridgePairingNoAddress =>
-      '未找到其他设备可访问的地址。请连接 Wi-Fi 或 Tailscale。';
-
-  @override
-  String get localBridgeCopyLink => '复制连接链接';
-
-  @override
-  String get localBridgeShowQr => '显示二维码';
-
-  @override
-  String get localBridgeHideQr => '隐藏二维码';
-
-  @override
-  String get localBridgeRotateKey => '重新生成 API 密钥';
-
-  @override
-  String get localBridgeRotateKeyConfirmBody => '重新启动后，已配对的设备需要重新扫描二维码。';
-
-  @override
-  String get localBridgeRotateKeyDone => '已重新生成 API 密钥，重新启动后生效。';
-
-  @override
-  String get localBridgeAuthDisabled => '认证已关闭。任何能访问此端口的人都可以操作你的代理。';
-
-  @override
-  String get localBridgeToolsTitle => '所需工具';
-
-  @override
-  String get localBridgeToolsReady => '一切就绪';
-
-  @override
-  String get localBridgeToolsNotReady => '需要 Node.js、Git 以及至少一个代理';
-
-  @override
-  String get localBridgeToolsUnsupported => '需要更新 Bridge 才能检查工具';
-
-  @override
-  String get localBridgeToolReady => '可用';
-
-  @override
-  String get localBridgeToolNotInstalled => '未安装';
-
-  @override
-  String get localBridgeToolNeedsSetup => '需要设置';
-
-  @override
-  String get localBridgeToolInstall => '安装';
-
-  @override
-  String get localBridgeToolSetup => '设置';
-
-  @override
-  String get localBridgeToolDocs => '打开官方指南';
-
-  @override
-  String get localBridgeToolRecheck => '重新检查';
-
-  @override
-  String get localBridgeToolRunInTerminal => '请在终端运行后重新检查。';
-
-  @override
-  String get localBridgeToolRequired => '必需';
-
-  @override
-  String get localBridgeToolAgent => '代理';
-
-  @override
-  String get localBridgeToolOptional => '可选';
-
-  @override
-  String get localBridgeToolDescNode => '运行 Bridge 所需';
-
-  @override
-  String get localBridgeToolDescGit => '用于查看差异和分支操作';
-
-  @override
-  String get localBridgeToolDescClaude => '用于 Claude Code 会话';
-
-  @override
-  String get localBridgeToolDescCodex => '用于 Codex 会话';
-
-  @override
-  String get localBridgeToolDescAntigravity => '用于 Antigravity 会话';
-
-  @override
-  String get localBridgeToolDescGh => '用于显示 GitHub Issue 和 PR';
-
-  @override
-  String get localBridgeToolDescTailscale => '可在外安全连接';
-
-  @override
-  String get localBridgeGroupNetwork => '网络';
-
-  @override
-  String get localBridgeGroupAccess => '访问范围';
-
-  @override
-  String get localBridgeGroupAgents => '代理';
-
-  @override
-  String get localBridgeGroupSecurity => '安全';
-
-  @override
-  String get localBridgeSettingPort => '端口';
-
-  @override
-  String get localBridgeSettingHost => '监听地址';
-
-  @override
-  String get localBridgeSettingPublicWsUrl => '公开 URL';
-
-  @override
-  String get localBridgeSettingPublicWsUrlDesc => '二维码中使用的 ws:// 或 wss:// URL';
-
-  @override
-  String get localBridgeSettingAllowedDirs => '可打开项目的文件夹';
-
-  @override
-  String get localBridgeSettingReadOnlyDirs => '仅允许查看的文件夹';
-
-  @override
-  String get localBridgeSettingFileDownloadAllowAllPaths => '允许共享任何文件';
-
-  @override
-  String get localBridgeSettingFileDownloadAllowAllPathsDesc => '项目之外的文件也可以下载';
-
-  @override
-  String get localBridgeSettingInsecureNoAuth => '关闭认证';
-
-  @override
-  String get localBridgeSettingInsecureNoAuthDesc => '不推荐。任何能访问端口的人都可以操作';
-
-  @override
-  String get localBridgeSettingAllowClaudeOAuth => '使用 Claude 订阅登录';
-
-  @override
-  String get localBridgeSettingCodexAppServerMode => 'Codex app-server 共享';
-
-  @override
-  String get localBridgeSettingCodexSharedAppServerUrl => '共享 app-server URL';
-
-  @override
-  String get localBridgeSettingCodexAssistModel => 'Codex 辅助模型';
-
-  @override
-  String get localBridgeSettingCodexAssistReasoningEffort => 'Codex 辅助推理强度';
-
-  @override
-  String get localBridgeSettingNotifyGoalTurnCompleted => '同时通知 Goal 的中间回合';
-
-  @override
-  String get localBridgeSettingSessionMessaging => '会话间消息（实验性）';
-
-  @override
-  String get localBridgeSettingSessionMessagingDesc =>
-      '让同一项目中各会话的代理互相发送消息。来自其他会话的请求可能会在你未操作的会话中开始一个回合。启用后新开始的会话可以使用。关闭需要重新启动';
-
-  @override
-  String get localBridgeSettingAntigravityApiKey => 'Antigravity API 密钥';
-
-  @override
-  String get localBridgeCodexModePrivate => '不共享';
-
-  @override
-  String get localBridgeCodexModeManaged => '由 Bridge 启动';
-
-  @override
-  String get localBridgeCodexModeExternal => '使用外部 app-server';
-
-  @override
-  String localBridgeSettingLockedByEnv(String env) {
-    return '由环境变量 $env 指定';
-  }
-
-  @override
-  String get localBridgeSettingNotSet => '未设置';
-
-  @override
-  String get localBridgeSettingNeedsRestart => '保存并重新启动后生效';
-
-  @override
-  String get localBridgeSettingsApplied => '已保存并生效';
-
-  @override
-  String get localBridgeSettingConfigured => '已设置';
-
-  @override
-  String get localBridgeSettingResetToDefault => '恢复默认';
-
-  @override
-  String get localBridgeAllowedDirsAll => '所有文件夹（不限制）';
-
-  @override
-  String get localBridgeAddFolder => '添加文件夹';
-
-  @override
-  String get localBridgePermissionsTitle => 'macOS 权限';
-
-  @override
-  String get localBridgePermissionsFooter =>
-      '在“完全磁盘访问权限”和“屏幕录制”列表中显示为“Sozoro”。更改在重新启动 Bridge 后生效。';
-
-  @override
-  String get localBridgePermissionsDialogTitle => '检查 macOS 权限';
-
-  @override
-  String get localBridgePermissionsDialogBody =>
-      'Bridge 已启动。为了让 Sozoro 在后台持续运行，并让代理顺畅访问你的项目文件夹和会话记录，请在系统设置中允许以下权限。之后也可以随时更改。';
-
-  @override
-  String get localBridgePermissionLoginItem => '后台运行';
-
-  @override
-  String get localBridgePermissionLoginItemDesc => '登录时启动 Bridge，关闭应用后仍继续运行';
-
-  @override
-  String get localBridgePermissionFullDisk => '完全磁盘访问权限';
-
-  @override
-  String get localBridgePermissionFullDiskDesc =>
-      '让代理处理“文稿”“桌面”“下载”或外置磁盘中的项目时，不再在 Mac 上弹出确认对话框';
-
-  @override
-  String get localBridgePermissionScreenCapture => '屏幕录制';
-
-  @override
-  String get localBridgePermissionScreenCaptureDesc => '用于从手机截取这台 Mac 的屏幕';
-
-  @override
-  String get localBridgePermissionLocalNetwork => '本地网络';
-
-  @override
-  String get localBridgePermissionLocalNetworkDesc =>
-      '代理连接同一网络中的设备（开发服务器、测试设备等）时使用';
-
-  @override
-  String get localBridgePermissionRequired => '必需';
-
-  @override
-  String get localBridgePermissionRecommended => '推荐';
-
-  @override
-  String get localBridgePermissionOptional => '可选';
-
-  @override
-  String get localBridgePermissionGranted => '已允许';
-
-  @override
-  String get localBridgePermissionMissing => '未允许';
-
-  @override
-  String get localBridgePermissionUnknown => '请在系统设置中查看状态';
-
-  @override
-  String get localBridgePermissionOpenSettings => '打开设置';
-
-  @override
-  String get localBridgePermissionsDialogLater => '稍后设置';
-
-  @override
-  String get localBridgePermissionsDialogFooter =>
-      '在“完全磁盘访问权限”列表中显示为“Sozoro”。更改在重新启动 Bridge 后生效。';
-
-  @override
-  String get localBridgeOptionalPermissionsToggle => '可选权限';
-
-  @override
-  String get localBridgeOptionalPermissionsSubtitle => '屏幕录制、本地网络';
-
-  @override
-  String get localBridgeFirstRunReadyTitle => '这台 Mac 的 Bridge 已就绪';
-
-  @override
-  String get localBridgeFirstRunReadyBody =>
-      '立即连接这台 Mac 开始会话，或用手机上的 Sozoro 扫描下方二维码。';
-
-  @override
-  String get localBridgeFirstRunConnectHere => '在这台 Mac 上使用';
-
-  @override
-  String get localBridgeDownloadNodeInstaller => '下载 Node.js 安装包 (.pkg)';
-
-  @override
-  String get localBridgeDownloadNodeInstallerHint =>
-      '无需 Homebrew 或终端，直接使用官方 macOS 安装包即可安装 Node.js。';
-
-  @override
-  String get guideLocalBridgeStepPermissions => '允许 macOS 权限';
-
-  @override
-  String get guideLocalBridgeStepPermissionsDetail =>
-      '启动后会出现提示，引导你在系统设置中开启完全磁盘访问权限等。之后可随时在 Bridge 管理页面查看。';
-
-  @override
-  String get localBridgeSettingPortDesc => '手机等设备连接的端口号（默认：8765）';
-
-  @override
-  String get localBridgeSettingHostDesc =>
-      '接受连接的地址。0.0.0.0 表示所有网络，127.0.0.1 表示仅限这台 Mac（默认：0.0.0.0）';
-
-  @override
-  String get localBridgeSettingAllowedDirsDesc =>
-      '只有这些文件夹内的文件夹可以作为项目打开（默认：主文件夹）';
-
-  @override
-  String get localBridgeSettingReadOnlyDirsDesc =>
-      '即使在项目之外，也只允许预览、下载文件以及在 Finder 中显示';
-
-  @override
-  String get localBridgeSettingAllowClaudeOAuthDesc =>
-      '使用 Claude 订阅而不是 API 密钥运行 Claude Code。请先确认服务条款方面的风险再开启';
-
-  @override
-  String get localBridgeSettingAntigravityApiKeyDesc =>
-      'Antigravity 使用的 Gemini API 密钥。未设置时使用 agy 的 Google 登录';
-
-  @override
-  String get localBridgeSettingCodexAppServerModeDesc =>
-      '是否与终端中的 Codex 共享 Codex app-server（实验性）';
-
-  @override
-  String get localBridgeSettingCodexSharedAppServerUrlDesc =>
-      '共享 app-server 的 ws:// URL。使用外部 app-server 时必填';
-
-  @override
-  String get localBridgeSettingCodexAssistModelDesc => '用于自动生成会话名称和撰写提交信息的模型';
-
-  @override
-  String get localBridgeSettingCodexAssistReasoningEffortDesc =>
-      '上述辅助功能的推理强度（默认：none）';
-
-  @override
-  String get localBridgeSettingNotifyGoalTurnCompletedDesc =>
-      '即使 Codex Goal 仍在进行，也会在每个回合结束时通知';
-
-  @override
-  String get localBridgeChooseFolder => '选择文件夹…';
-
-  @override
-  String get localBridgeFolderPathLabel => '输入路径添加';
-
-  @override
-  String get localBridgeFoldersEmpty => '尚未添加文件夹';
-
-  @override
-  String get localBridgeFolderSuggestionsTitle => '常用文件夹';
-
-  @override
-  String get localBridgeFolderSuggestionAdded => '已添加';
-
-  @override
-  String get localBridgeFolderSuggestionTmpTitle => '临时文件夹';
-
-  @override
-  String get localBridgeFolderSuggestionTmpDesc => '代理经常把截图和生成的文件放在这里';
-
-  @override
-  String get localBridgeFolderSuggestionAntigravityTitle => 'Antigravity 产物';
-
-  @override
-  String get localBridgeFolderSuggestionAntigravityDesc =>
-      'Antigravity 在这里保存计划文档和生成的图片';
-
-  @override
-  String get localBridgeUnsavedChanges => '有未保存的更改';
-
-  @override
-  String get localBridgeDiscard => '放弃';
-
-  @override
-  String get localBridgeSaved => '已保存';
-
-  @override
-  String get localBridgeLogsTitle => '日志';
-
-  @override
-  String get localBridgeLogsSubtitle => 'Bridge 的最近输出';
-
-  @override
-  String get localBridgeLogsEmpty => '没有日志';
-
-  @override
-  String get localBridgeConnectHere => '从此应用连接';
-
-  @override
-  String get localBridgeStart => '启动 Bridge';
-
-  @override
-  String get localBridgeStop => '停止';
-
-  @override
-  String get localBridgeStarting => '正在启动…（首次启动可能需要约 1 分钟）';
-
-  @override
-  String get localBridgeStopping => '正在停止…';
-
-  @override
-  String get localBridgeStartBody => '点击按钮即可在这台 Mac 上启动 Bridge。';
-
-  @override
-  String get localBridgeManagedNote => '关闭应用后 Bridge 仍会继续运行，并在登录时自动启动。';
-
-  @override
-  String get localBridgeManualStartHint => '也可以从终端启动。';
-
-  @override
-  String get localBridgeStopConfirmTitle => '要停止 Bridge 吗？';
-
-  @override
-  String get localBridgeStopConfirmBody => '已连接的设备将断开，并取消登录时自动启动。';
-
-  @override
-  String get localBridgeRequiresApproval =>
-      '请在系统设置的“通用 > 登录项与扩展”中允许“CC Pocket Bridge”。';
-
-  @override
-  String get localBridgeNodeMissing => '未找到 Node.js。安装后会自动启动。';
-
-  @override
-  String localBridgeNodeTooOld(String version) {
-    return 'Node.js $version 版本过旧。更新到 22.19 或更高版本后会自动启动。';
-  }
-
-  @override
-  String localBridgePortInUse(int port) {
-    return '端口 $port 正被其他程序占用。';
-  }
-
-  @override
-  String get localBridgeStartFailed => '未能确认 Bridge 已启动';
-
-  @override
-  String get localBridgeInstallFailed =>
-      '无法通过 npm 下载 Bridge。将自动重试，请检查网络连接。详情见 ~/.ccpocket/logs/bridge.log。';
-
-  @override
-  String get localBridgeSafeMode => '保存的设置导致无法启动，目前以默认设置运行。请检查设置后重新启动。';
-
-  @override
-  String get guideLocalBridgeTitle => '在这台 Mac 上\n运行 Bridge';
-
-  @override
-  String get guideLocalBridgeDescription =>
-      'Bridge 是连接手机与这台 Mac 上代理的小型服务器。在 macOS 上可以由应用启动和管理。';
-
-  @override
-  String get guideLocalBridgeStep1 => '点击“启动 Bridge”';
-
-  @override
-  String get guideLocalBridgeStep1Detail => '关闭应用后仍会继续运行，并在登录时自动启动。';
-
-  @override
-  String get guideLocalBridgeStep2 => '检查所需工具';
-
-  @override
-  String get guideLocalBridgeStep2Detail =>
-      '查看 Node.js、Git 以及 Codex、Claude Code、Antigravity 等的安装状态和可复制的安装命令。';
-
-  @override
-  String get guideLocalBridgeStep3 => '在本机连接或用手机扫码';
-
-  @override
-  String get guideLocalBridgeStep3Detail => '点击“从此应用连接”即可立即使用，或用手机扫描同一界面的二维码。';
-
-  @override
-  String get guideLocalBridgeOpen => '打开 Bridge 管理';
-
-  @override
-  String get guideBridgeMacAppNote =>
-      '如果使用 Mac，安装 macOS 版 Sozoro 后可由应用启动 Bridge，无需下面的命令。';
-
-  @override
-  String bridgeAuthRequiredLocalBody(String host) {
-    return '$host 的 Bridge 需要 API 密钥。可以在这台 Mac 的 Bridge 管理界面中连接此应用。';
-  }
-
-  @override
-  String get localBridgeUnregister => '取消自动启动';
-
-  @override
-  String guideStepProgress(int current, int total) {
-    return 'STEP $current / $total';
-  }
-
-  @override
-  String get guideCopyLink => '复制链接';
-
-  @override
-  String get guideSendToMac => '发送到 Mac';
-
-  @override
-  String get guideSendToPc => '发送到电脑';
-
-  @override
-  String get guideOpenWebsite => '打开页面';
-
-  @override
-  String guideShareMacDownloadMessage(String url) {
-    return 'Sozoro for macOS: $url';
-  }
-
-  @override
-  String guideShareBridgeCommandMessage(String command) {
-    return 'Sozoro Bridge:\n$command';
-  }
-
-  @override
-  String get guideAboutDesktopTitle => '欢迎使用 Sozoro';
-
-  @override
-  String get guideAboutMacDescription =>
-      '在这台 Mac 上使用 Codex、Claude 和 Antigravity，并在手机上无缝接续同一会话。';
-
-  @override
-  String get guideAboutDesktopDescription =>
-      '通过本应用或手机控制运行在你自己的 Mac 或 PC 上的 Codex、Claude 和 Antigravity。';
-
-  @override
-  String get guideAboutDiagramDesktop => 'Mac 与手机';
-
-  @override
-  String get guideAboutHighlightLocal => '代码与凭证始终保留在自己的 Mac / PC 上';
-
-  @override
-  String get guideAboutHighlightMac => 'Mac 用户只需安装 macOS 应用，无需终端配置';
-
-  @override
-  String get guideAboutHighlightMacLocal => '直接在此 Mac 应用中启动并管理 Bridge';
-
-  @override
-  String get guideAboutHighlightHandoff => '在 CLI、桌面端和手机间无缝继续同一会话';
-
-  @override
-  String get guideHostSetupTitle => '准备你的 Mac 或电脑';
-
-  @override
-  String get guideHostSetupDescription =>
-      '选择你的使用环境。如果你使用 Mac，安装 macOS 应用是最省心的方式。';
-
-  @override
-  String get guideHostTabMac => 'Mac（推荐）';
-
-  @override
-  String get guideHostTabCli => 'Linux / Windows / CLI';
-
-  @override
-  String get guideMacRecommendTitle => 'macOS 版 Sozoro';
-
-  @override
-  String get guideMacRecommendSubtitle =>
-      '无需终端命令或守护进程配置，在 Mac 上安装应用即可一键启动 Bridge。';
-
-  @override
-  String get guideMacBenefit1 => '一键启动 Bridge，并支持登录时自动启动';
-
-  @override
-  String get guideMacBenefit2 => '自动检测 Node.js、Git 及各代理 CLI 安装状态';
-
-  @override
-  String get guideMacBenefit3 => '应用内直接显示配对二维码，扫码即连';
-
-  @override
-  String get guideMacInstallMethodDownload => '下载页面（.dmg）';
-
-  @override
-  String get guideMacInstallMethodHomebrew => '使用 Homebrew 安装';
-
-  @override
-  String get guideMacAppleSiliconNote =>
-      '支持 Apple Silicon Mac（macOS 13 及以上）。若使用 Intel Mac 或偏好终端，请切换至 Linux / Windows / CLI 标签页。';
-
-  @override
-  String get guideMacAfterInstallTitle => '安装后的 3 个步骤';
-
-  @override
-  String get guideMacAfterInstallStep1 =>
-      '在 Mac 上打开 Sozoro，点击“此 Mac 上的 Bridge”';
-
-  @override
-  String get guideMacAfterInstallStep2 => '点击“启动 Bridge”，按提示检查所需工具';
-
-  @override
-  String get guideMacAfterInstallStep3 => '用这部手机扫描显示的二维码';
-
-  @override
-  String get guideCliPrerequisitesNote =>
-      '需要 Node.js 22.19+ 以及至少一个代理 CLI（Codex、Claude 或 Antigravity）。';
-
-  @override
-  String get guideCliRunTitle => '在终端中启动 Bridge';
-
-  @override
-  String get guideCliAutostartToggle => '可选：配置开机后台自动启动';
-
-  @override
-  String get guideCliAuthToggle => '各代理认证说明';
-
-  @override
-  String get guideCliAuthCodex => 'Codex：提前通过 codex CLI 登录（或设置 OPENAI_API_KEY）';
-
-  @override
-  String get guideCliAuthClaude =>
-      'Claude：设置 ANTHROPIC_API_KEY（订阅登录需显式设置 BRIDGE_ALLOW_CLAUDE_OAUTH=1）';
-
-  @override
-  String get guideCliAuthAntigravity =>
-      'Antigravity：提前通过 agy CLI 登录（或设置 Gemini API 密钥）';
-
-  @override
-  String get guideTailscaleSectionTitle => '想在外出时远程使用？（Tailscale）';
-
-  @override
-  String get guideReadyScanQr => '扫描二维码并连接';
-
-  @override
-  String get guideReadyLater => '稍后连接并返回首页';
-
-  @override
-  String get guideReadyDesktopTitle => '在手机上继续协作';
-
-  @override
-  String get guideReadyDesktopDescription =>
-      '一切就绪！在 iOS 或 Android 上安装 Sozoro 并扫码配对，随时随地继续同一会话。';
-
-  @override
-  String get guideMobileAppCardTitle => 'Sozoro 手机版（iOS / Android）';
-
-  @override
-  String get guideMobileAppCardBody => '打开安装页面即可前往 App Store / Google Play 下载。';
-
-  @override
-  String get guideDesktopLocalConnectTip =>
-      '连接本机 Bridge 时，请使用 ws://127.0.0.1:8765 以及启动时显示的 API 密钥。';
-
-  @override
-  String get settingsCategoryLocalBridge => '此 Mac 上的 Bridge';
-
-  @override
-  String get settingsCategoryShortcuts => '键盘快捷键';
-
-  @override
-  String get settingsCategoryShortcutsSummary => '导航、会话与视图快捷键';
-
-  @override
-  String get settingsConnectedBridgeSectionTitle => '已连接的 Mac / PC';
-
-  @override
-  String get settingsEditBridgeMachine => '编辑连接设置';
-
-  @override
-  String get settingsReconnectBridge => '重新连接';
-
-  @override
-  String get settingsCopyBridgeUrl => '复制 URL';
-
-  @override
-  String get settingsSwitchBridge => '切换 Mac / PC';
-
-  @override
-  String get settingsBridgeDiagnosticsTitle => '已连接的 Bridge 信息';
-
-  @override
-  String get settingsBridgeEndpointLabel => '端点';
-
-  @override
-  String get settingsBridgeTransportLabel => '传输方式';
-
-  @override
-  String get settingsBridgeTransportSecure => 'WSS（加密）';
-
-  @override
-  String get settingsBridgeTransportStandard => 'WS（标准）';
-
-  @override
-  String get settingsBridgeTransportSshTunnel => 'SSH 隧道';
-
-  @override
-  String get settingsBridgeProtocolLabel => '协议';
-
-  @override
-  String get settingsBridgeAllowedDirsLabel => '允许的目录';
-
-  @override
-  String get settingsBridgeAllowedDirsAll => '无限制 (*)';
-
-  @override
-  String get settingsConnectedBridgeToolsTitle => '已连接的 Mac / PC 的工具';
-
-  @override
-  String get settingsConnectedBridgeToolsError => '无法从已连接的 Mac 或 PC 获取工具状态';
-
-  @override
-  String get settingsCheckForUpdates => '检查更新…';
-
-  @override
-  String get settingsCheckingForUpdates => '正在检查更新…';
-
-  @override
-  String get settingsUpToDate => '已是最新版本';
-
-  @override
-  String get settingsUpdateCheckFailed => '检查更新失败';
-
-  @override
-  String get shortcutsDialogTitle => '键盘快捷键';
-
-  @override
-  String get shortcutsGroupApplication => '应用程序';
-
-  @override
-  String get shortcutsGroupNavigation => '导航';
-
-  @override
-  String get shortcutsGroupSession => '会话';
-
-  @override
-  String get shortcutsGroupViewPanes => '视图与面板';
-
-  @override
-  String get shortcutsGroupComposer => '输入框与编辑';
-
-  @override
-  String get shortcutOpenSettings => '打开设置';
-
-  @override
-  String get shortcutOpenLocalBridge => '此 Mac 上的 Bridge 设置';
-
-  @override
-  String get shortcutShowShortcuts => '显示键盘快捷键';
-
-  @override
-  String get shortcutNewSession => '新建会话';
-
-  @override
-  String get shortcutQuickSearch => '快速搜索 / 切换会话';
-
-  @override
-  String get shortcutSwitchSessionNumber => '切换到第 1–9 个会话';
-
-  @override
-  String get shortcutCloseActive => '关闭当前浮层、会话或窗口';
-
-  @override
-  String get shortcutRefresh => '刷新会话列表 / 历史记录';
-
-  @override
-  String get shortcutApproveTool => '批准待处理的工具调用';
-
-  @override
-  String get shortcutPermissionMode => '打开权限模式菜单';
-
-  @override
-  String get shortcutStopGeneration => '停止生成';
-
-  @override
-  String get shortcutToggleSidebar => '切换侧边栏';
-
-  @override
-  String get shortcutToggleGitPane => '切换 Git 差异面板';
-
-  @override
-  String get shortcutToggleExplorerPane => '切换文件浏览器面板';
-
-  @override
-  String get shortcutToggleGalleryPane => '切换图库面板';
-
-  @override
-  String get shortcutToggleTerminalPane => '切换终端面板';
-
-  @override
-  String get shortcutZoomIn => '放大文字';
-
-  @override
-  String get shortcutZoomOut => '缩小文字';
-
-  @override
-  String get shortcutZoomReset => '实际大小';
-
-  @override
-  String get shortcutSendMessage => '发送消息';
-
-  @override
-  String get shortcutInsertNewline => '插入换行';
-
-  @override
-  String get shortcutFindInBrowser => '在文件浏览器中查找';
-
-  @override
-  String get shortcutDismissOverlay => '关闭弹窗或面板';
-
-  @override
-  String get menuFile => '文件';
-
-  @override
-  String get menuView => '视图';
-
-  @override
-  String get menuSession => '会话';
-
-  @override
-  String get menuNewSession => '新建会话';
-
-  @override
-  String get menuCloseWindow => '关闭窗口';
-
-  @override
-  String get menuCloseSession => '关闭会话';
-
-  @override
-  String get menuCloseSettings => '关闭设置';
-
-  @override
-  String get menuReconnect => '重新连接 / 刷新';
-
-  @override
-  String get menuDisconnect => '断开连接';
-
-  @override
-  String get menuToggleSidebar => '切换侧边栏';
-
-  @override
-  String get menuQuickSearch => '快速搜索';
-
-  @override
-  String get menuGitDiff => 'Git 差异';
-
-  @override
-  String get menuFileExplorer => '文件浏览器';
-
-  @override
-  String get menuGallery => '图库';
-
-  @override
-  String get menuActualSize => '实际大小';
-
-  @override
-  String get menuZoomIn => '放大';
-
-  @override
-  String get menuZoomOut => '缩小';
-
-  @override
-  String get menuStopGeneration => '停止生成';
-
-  @override
-  String get menuPermissionMode => '权限模式…';
-
-  @override
-  String get menuLocalBridgeSettings => '此 Mac 上的 Bridge…';
-
-  @override
-  String get menuCheckForUpdates => '检查更新…';
-
-  @override
-  String get menuKeyboardShortcuts => '键盘快捷键';
-
-  @override
-  String get menuSetupGuide => '设置指南';
-
-  @override
-  String get menuChangelog => '更新日志';
-
-  @override
-  String get menuGitHubRepo => 'GitHub 仓库';
-
-  @override
-  String get plainText => '纯文本';
-
-  @override
-  String get resizeSidebar => '调整侧边栏宽度';
-
-  @override
-  String get resizeRightPane => '调整右侧面板宽度';
-
-  @override
-  String get displayPresetAll => '全部';
-
-  @override
-  String get displayPresetRecommended => '推荐';
-
-  @override
-  String get displayPresetCustom => '自定义';
-
-  @override
-  String displayPresetCustomSummary(int enabled, int total) {
-    return '自定义 ($enabled/$total)';
-  }
-
-  @override
-  String get displayPresetAllDescription => '显示所有工具调用、代码差异和执行结果。';
-
-  @override
-  String get displayPresetRecommendedDescription =>
-      '保留任务、思考和子代理进度，同时减少 Bridge 发送的工具日志和过程图片。';
-
-  @override
-  String get displayPresetCustomDescription => '已自定义要接收和显示的对话项目。';
-
-  @override
-  String get displayItemsSectionTitle => '显示项目';
-
-  @override
-  String get displayItemsAlwaysVisibleNote => '消息正文、计划、审批、提问、生成的图片和错误始终显示。';
-
-  @override
-  String get displayItemTasks => '任务 / TODO';
-
-  @override
-  String get displayItemTasksSubtitle => '任务列表与进度清单';
-
-  @override
-  String get displayItemThinking => 'Thinking（思考）';
-
-  @override
-  String get displayItemThinkingSubtitle => '思考过程与流式显示';
-
-  @override
-  String get displayItemSubagents => '子代理 / Swarm';
-
-  @override
-  String get displayItemSubagentsSubtitle => '子代理启动、摘要和 Swarm 对话';
-
-  @override
-  String get displayItemCodeEdits => '代码编辑与差异';
-
-  @override
-  String get displayItemCodeEditsSubtitle => '文件创建、编辑及行内差异';
-
-  @override
-  String get displayItemOtherTools => '其他工具调用';
-
-  @override
-  String get displayItemOtherToolsSubtitle => '命令执行、文件读取、搜索、MCP 等';
-
-  @override
-  String get displayItemToolResults => '工具输出与附带图片';
-
-  @override
-  String get displayItemToolResultsSubtitle => '工具输出正文及截图等过程图片';
-
-  @override
-  String get stopSessionConfirmActive => '此会话当前正在运行。确定要停止吗？';
-
-  @override
-  String get stopSessionConfirmBackground => '此会话仍有正在运行的后台任务。确定要停止吗？';
-
-  @override
-  String get stopSessionConfirmActiveAndBackground =>
-      '此会话当前正在运行，且仍有正在运行的后台任务。确定要停止吗？';
-
-  @override
-  String get settingsCategoryGallerySummary => '已保存的图片和截图';
-
-  @override
-  String get addMachine => '添加 Mac / PC';
-
-  @override
-  String get openMacDownloadPage => '打开 Mac 下载页面';
-
-  @override
-  String get onboardingWelcomeTitle => '欢迎使用 Sozoro';
-
-  @override
-  String get onboardingWelcomeSubtitle =>
-      '在手机上随时操控运行在 Mac 或 PC 上的 Codex、Claude 和 Antigravity。';
-
-  @override
-  String get onboardingMacRecommendedBadge => '推荐使用 Mac 版';
-
-  @override
-  String get onboardingSetupHostTitle => '准备你的 Mac / PC';
-
-  @override
-  String get onboardingSetupHostSubtitle =>
-      '第一次使用？在 Mac 上安装应用即可（无需终端），Linux / Windows 可通过 CLI 启动。';
-
-  @override
-  String get onboardingOpenSetupGuide => '查看设置指南';
-
-  @override
-  String get onboardingAlreadyReadyLabel => 'Mac / PC 已经准备好了吗？';
-
-  @override
-  String get onboardingAddMachineManually => '手动添加（IP / SSH）';
-
-  @override
-  String get onboardingMacWelcomeSubtitle =>
-      '在这台 Mac 上启动 Bridge，即可在本地或手机上操控 Codex、Claude 和 Antigravity。';
-
-  @override
-  String get onboardingMacHeroTitle => '在这台 Mac 上快速开始';
-
-  @override
-  String get onboardingMacHeroSubtitle => '一键启动内置 Bridge，并显示用于配对手机的二维码。';
-
-  @override
-  String get clipboardConnectButton => '从已复制的链接连接';
-
-  @override
-  String get clipboardConnectEmpty =>
-      '剪贴板为空。请先在 Mac 版 Sozoro（或 Bridge 终端）中复制配对链接，然后再试。';
-
-  @override
-  String get clipboardConnectInvalid =>
-      '剪贴板中未找到 Sozoro 连接链接。请从 Mac 版 Sozoro 复制配对链接（ccpocket://connect?...）或 Bridge 连接地址。';
-
-  @override
-  String get guideMacHomebrewToggle => '使用 Homebrew 安装';
-
-  @override
-  String get guideClipboardHint => '在 Mac 上复制配对链接后，可通过通用剪贴板一键连接。';
-
-  @override
-  String get guideManualConnectToggle => '手动输入或 SSH 连接';
-
-  @override
-  String get guideOpenDocs => '打开官方文档';
-
-  @override
-  String get guideOpenDocsSubtitle => '安装指南、代理配置、远程访问与故障排查';
-
-  @override
-  String get serverUnreachableMacStepTitle => '使用 macOS 版 Sozoro？';
-
-  @override
-  String get serverUnreachableMacStepBody =>
-      '在 Mac 应用中打开“此 Mac 上的 Bridge”，确认 Bridge 正在运行。';
-
-  @override
-  String get openTroubleshootingDocs => '故障排查';
-
-  @override
-  String get fileEditorDiscardTitle => '放弃更改？';
-
-  @override
-  String get fileEditorDiscardBody => '对此文件的编辑尚未保存。';
-
-  @override
-  String get fileEditorDiscard => '放弃';
-
-  @override
-  String get fileEditorConflictTitle => '文件已被更改';
-
-  @override
-  String get fileEditorConflictBody => '打开后此文件已被更改。可以重新加载并放弃你的编辑，或用你的编辑覆盖它。';
-
-  @override
-  String get fileEditorReload => '重新加载';
-
-  @override
-  String get fileEditorOverwrite => '覆盖';
-
-  @override
-  String get fileEditorSaveFailed => '无法保存文件';
-
-  @override
-  String get fileEditorErrorTitle => '无法编辑此文件';
-
-  @override
-  String get fileEditorErrorUnsupportedBody =>
-      '此 Bridge 尚不支持编辑文件。请将 Bridge 更新到最新版本后重试。';
-
-  @override
-  String get fileEditorErrorNotAllowedBody => '此 Bridge 不允许编辑此文件。';
-
-  @override
-  String get fileEditorErrorTooLargeBody => '超过 1 MB 的文件无法在此编辑。';
-
-  @override
-  String get fileEditorErrorNotTextBody => '只能编辑 UTF-8 文本文件。';
-
-  @override
-  String get fileEditorErrorReadOnlyBody => '此文件在已连接的 Mac 或 PC 上是只读的。';
-
-  @override
-  String get aiSettingsFilesTitle => 'AI 设置文件';
-
-  @override
-  String get aiSettingsFilesSubtitle => '编辑 Claude Code 和 Codex 的全局设置与技能';
-
-  @override
-  String get aiSettingsFilesHostNote => '这些文件位于已连接的 Mac 或 PC 上。';
-
-  @override
-  String get aiSettingsFilesEmpty => '未找到设置文件。';
-
-  @override
-  String get aiSettingsFilesTruncated => '部分文件未列出。';
-
-  @override
-  String get aiSettingsFilesErrorTitle => '无法加载设置文件';
-
-  @override
-  String get aiSettingsFilesUnsupportedBody =>
-      '此 Bridge 尚不支持编辑 AI 设置。请将 Bridge 更新到最新版本后重试。';
-
-  @override
-  String get aiSettingsFilesDisconnectedBody => '请连接 Mac 或 PC 以编辑 AI 设置。';
-
-  @override
-  String get quickConnectTitle => '连接到 Mac / PC';
-
-  @override
-  String get quickConnectDescription => '输入要连接的 Mac 或 PC 的连接链接、URL 或地址。';
-
-  @override
-  String get quickConnectFieldLabel => '连接链接或地址';
-
-  @override
-  String get quickConnectPaste => '粘贴';
-
-  @override
-  String get quickConnectLinkWithKey => '包含 API 密钥的链接';
-
-  @override
-  String get quickConnectClear => '清除输入';
-
-  @override
-  String get quickConnectInvalid => '无法识别连接目标。请输入连接链接、URL 或“主机:端口”。';
-
-  @override
-  String quickConnectUnreachable(String target) {
-    return '无法连接到 $target。请确认 Bridge 已启动且地址正确。';
-  }
-
-  @override
-  String get quickConnectKeyRequired => '此 Mac 或 PC 需要 API 密钥。请输入密钥后重新连接。';
-
-  @override
-  String get quickConnectLinkHint =>
-      '链接会在 Bridge 启动时显示在终端中。在 Mac 版 Sozoro 中可通过“复制连接链接”获取。';
-
-  @override
-  String get quickConnectAdvanced => '设置 SSH 启动等详细选项';
-
-  @override
-  String get quickConnectChecking => '正在检查…';
-
-  @override
-  String get terminalTitle => '终端';
-
-  @override
-  String get terminalNewTab => '新建终端';
-
-  @override
-  String get terminalCloseTab => '关闭终端';
-
-  @override
-  String get terminalRestart => '重新启动';
-
-  @override
-  String get terminalClear => '清屏';
-
-  @override
-  String get terminalPaste => '粘贴';
-
-  @override
-  String get terminalHideKeyboard => '隐藏键盘';
-
-  @override
-  String get terminalCopyCommand => '复制命令';
-
-  @override
-  String get terminalCommandCopied => '已复制命令';
-
-  @override
-  String get terminalErrorUnsupportedTitle => '需要更新 Bridge';
-
-  @override
-  String get terminalErrorUnsupportedBody =>
-      '此 Bridge 尚不支持远程终端。请将 Bridge 更新到最新版本后重新连接。';
-
-  @override
-  String get terminalErrorDisabledTitle => '终端已禁用';
-
-  @override
-  String get terminalErrorDisabledBody =>
-      '此 Bridge 已禁用远程终端（BRIDGE_DISABLE_TERMINAL=1）。请移除该标志并重启 Bridge。';
-
-  @override
-  String get terminalErrorUnavailableTitle => '此 Bridge 无法使用终端';
-
-  @override
-  String get terminalErrorUnavailableBody =>
-      '无法在 Bridge 主机上加载 PTY 后端。请在主机上运行 doctor 检查安装情况。';
-
-  @override
-  String get terminalErrorNotAllowedTitle => '目录未获允许';
-
-  @override
-  String get terminalErrorNotAllowedBody =>
-      '目标目录不在 BRIDGE_ALLOWED_DIRS 范围内或不存在。';
-
-  @override
-  String get terminalErrorLimitTitle => '已达到终端数量上限';
-
-  @override
-  String get terminalErrorLimitBody => '请先关闭现有终端，再打开新终端。';
-
-  @override
-  String get terminalErrorDisconnectedTitle => '已与 Bridge 断开连接';
-
-  @override
-  String get terminalErrorDisconnectedBody => '请重新连接 Bridge 以恢复终端。';
-
-  @override
-  String get terminalErrorFailedTitle => '无法启动终端';
-
-  @override
-  String get terminalToggleTooltip => '切换终端显示';
-
-  @override
-  String get terminalEmptyHint => '在 Bridge 主机上打开 Shell';
-
-  @override
-  String get frostedGlassEffect => '毛玻璃效果';
-
-  @override
-  String get frostedGlassEffectDescription =>
-      '为聊天悬浮栏添加背景模糊效果。在 Android 上开启可能会增加 GPU 负载和电量消耗。';
-
-  @override
-  String get forkSession => '分叉会话';
-
-  @override
-  String get forkSessionTitle => '分叉会话？';
-
-  @override
-  String get forkSessionBody => '从当前对话的末尾创建一个新会话。当前会话不会改变。';
-
-  @override
-  String get autoReviewEscalated => '自动审查';
-
-  @override
-  String autoReviewEscalatedWithMode(String mode) {
-    return '自动审查 ($mode)';
-  }
-
-  @override
-  String get autoReviewEscalatedFallback => '已升级为手动批准';
-
-  @override
-  String get autoReviewTriggerDefaultFallback => '此模式下需要手动批准';
-
-  @override
-  String get autoReviewTriggerOutsideWorkspace => '访问工作区以外的资源';
-
-  @override
-  String get autoReviewTriggerHighRisk => '被标记为存在潜在风险的操作';
-
-  @override
-  String autoReviewTriggerRule(String rule) {
-    return '匹配规则：$rule';
   }
 
   @override
@@ -5677,4 +3294,346 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get usageResetFailed => '未能确认重置结果，请刷新用量后再重试。';
+
+  @override
+  String get groupRecent => '按项目分组';
+
+  @override
+  String get listRecent => '列表';
+
+  @override
+  String get toggleRecentGrouping => '切换最近会话的分组方式';
+
+  @override
+  String secondsAgo(int seconds) {
+    return '$seconds 秒前';
+  }
+
+  @override
+  String todayAt(String time) {
+    return '今天 $time';
+  }
+
+  @override
+  String yesterdayAt(String time) {
+    return '昨天 $time';
+  }
+
+  @override
+  String get scrollToBottom => '滚动到底部';
+
+  @override
+  String get invalidPairingQr => '这不是有效的 CC Pocket 连接二维码';
+
+  @override
+  String get qrScanUnavailable => '当前设备无法使用相机扫码，请手动输入 Bridge 地址。';
+
+  @override
+  String get qrScanHint => '请将摄像头对准 Bridge 显示的二维码';
+
+  @override
+  String get sessionCompleteTitle => '会话已完成';
+
+  @override
+  String get sessionDone => '会话已结束';
+
+  @override
+  String get codexSessionDone => 'Codex 会话已结束';
+
+  @override
+  String startWithProvider(String provider) {
+    return '使用 $provider 开始';
+  }
+
+  @override
+  String get permissionAutoMode => '自动';
+
+  @override
+  String get permissionAcceptEditsMode => '自动批准编辑';
+
+  @override
+  String get permissionPlanMode => '计划';
+
+  @override
+  String get permissionBypassMode => '跳过所有审批';
+
+  @override
+  String get permissionChipAcceptEdits => '编辑';
+
+  @override
+  String get permissionChipBypass => '跳过审批';
+
+  @override
+  String get permissionsLabel => '权限';
+
+  @override
+  String get defaultPermissionsLabel => '默认权限';
+
+  @override
+  String get autoReviewModeLabel => '自动审查';
+
+  @override
+  String get fullAccessLabel => '完全访问';
+
+  @override
+  String get fullAccessShort => '完全访问';
+
+  @override
+  String get customPermissionsLabel => '自定义（config.toml）';
+
+  @override
+  String get customPermissionsShort => '自定义';
+
+  @override
+  String get permissionsFromConfig => '使用 config.toml 中的 Codex 权限设置';
+
+  @override
+  String get permissionsFromProfile => '使用所选配置中的 Codex 权限设置';
+
+  @override
+  String get approvalNeverAsk => '不询问';
+
+  @override
+  String get approvalOnRequest => '按需询问';
+
+  @override
+  String get approvalUntrusted => '仅信任已知命令';
+
+  @override
+  String get sandboxSafeMode => '沙箱（安全模式）';
+
+  @override
+  String get sandboxStandard => '标准';
+
+  @override
+  String get sandboxOnLabel => '沙箱已开启';
+
+  @override
+  String get sandboxOffLabel => '沙箱已关闭';
+
+  @override
+  String get sandboxChipOff => '无沙箱';
+
+  @override
+  String get planOnLabel => '计划已开启';
+
+  @override
+  String get planOffLabel => '计划已关闭';
+
+  @override
+  String get speedLabel => '速度';
+
+  @override
+  String get fastOn => '快速模式已开启';
+
+  @override
+  String get fastOff => '快速模式已关闭';
+
+  @override
+  String get fastSpeedDescription => '快速模式（1.5 倍速，用量较高）';
+
+  @override
+  String get effortNoneLabel => '无';
+
+  @override
+  String get effortMinimalLabel => '极低';
+
+  @override
+  String get effortLightLabel => '低';
+
+  @override
+  String get effortLowLabel => '低';
+
+  @override
+  String get effortMediumLabel => '中';
+
+  @override
+  String get effortHighLabel => '高';
+
+  @override
+  String get effortXHighLabel => '很高';
+
+  @override
+  String get effortClaudeXHighLabel => '很高';
+
+  @override
+  String get effortMaxLabel => '最高';
+
+  @override
+  String get effortUltraLabel => '超高';
+
+  @override
+  String get webSearchDisabled => '关闭';
+
+  @override
+  String get webSearchCached => '仅使用缓存';
+
+  @override
+  String get webSearchLive => '实时搜索';
+
+  @override
+  String get galleryLoading => '正在加载图库…';
+
+  @override
+  String get galleryLoadFailed => '无法加载图库。';
+
+  @override
+  String get galleryDeleteUnauthorized => '请检查 Bridge 连接密钥，然后重试。';
+
+  @override
+  String get galleryOffline => '无法连接到 Bridge，请检查连接后重试。';
+
+  @override
+  String get galleryTimedOut => 'Bridge 响应超时，请重试。';
+
+  @override
+  String get galleryImageMissing => '这张图片已被删除。';
+
+  @override
+  String get galleryDeleteServerError => 'Bridge 未能删除图片，请重试。';
+
+  @override
+  String get galleryDeleted => '图片已删除';
+
+  @override
+  String get thinkingStreamingLabel => '思考中…';
+
+  @override
+  String get thinkingLabel => '思考过程';
+
+  @override
+  String get gitRevert => '撤销更改';
+
+  @override
+  String get gitCommitLabel => '提交';
+
+  @override
+  String get gitCommitPush => '提交并推送';
+
+  @override
+  String gitCommittedHash(String hash) {
+    return '已提交 $hash';
+  }
+
+  @override
+  String get gitCommitSuccess => '提交成功';
+
+  @override
+  String get gitUnknownError => '未知错误';
+
+  @override
+  String get gitTryAgain => '重试';
+
+  @override
+  String get gitAutoGenerateAI => '使用 AI 自动生成';
+
+  @override
+  String get gitCommitMessage => '提交说明';
+
+  @override
+  String get gitAutoGenerateMessage => '自动生成提交说明';
+
+  @override
+  String get gitCommitting => '正在提交…';
+
+  @override
+  String get gitPushing => '正在推送…';
+
+  @override
+  String get gitViewFile => '查看文件';
+
+  @override
+  String get gitViewFileDescription => '打开当前文件的完整内容';
+
+  @override
+  String get gitStage => '暂存';
+
+  @override
+  String get gitUnstage => '取消暂存';
+
+  @override
+  String get gitRequestChange => '请求修改';
+
+  @override
+  String get gitFileFeedback => '将文件和修改意见发送给 AI';
+
+  @override
+  String get gitHunkFeedback => '将这段差异和修改意见发送给 AI';
+
+  @override
+  String get gitRevertAll => '撤销全部更改';
+
+  @override
+  String get gitStageAll => '全部暂存';
+
+  @override
+  String get gitUnstageAll => '全部取消暂存';
+
+  @override
+  String get gitFilesLabel => '文件';
+
+  @override
+  String get gitFocusDiff => '专注查看差异';
+
+  @override
+  String get gitExitFocus => '退出专注模式';
+
+  @override
+  String get gitBranchList => '分支';
+
+  @override
+  String get gitNewBranch => '新建分支';
+
+  @override
+  String get gitSearchBranches => '搜索分支…';
+
+  @override
+  String get gitBranchInUse => '正由其他工作树使用';
+
+  @override
+  String get gitBranchNameHint => '分支名（如 feat/login）';
+
+  @override
+  String get gitCreateCheckout => '创建并切换';
+
+  @override
+  String get gitNoUpstream => '未设置上游分支';
+
+  @override
+  String get gitStaged => '已暂存';
+
+  @override
+  String get gitUnstaged => '未暂存';
+
+  @override
+  String get sessionPlanningLabel => '规划中';
+
+  @override
+  String get environmentSection => '环境';
+
+  @override
+  String get profileLabel => '配置';
+
+  @override
+  String get worktreeTooltip => '为此会话创建独立的 Git 工作树。';
+
+  @override
+  String get sessionStartedLabel => '会话已开始';
+
+  @override
+  String systemSubtypeLabel(String subtype) {
+    return '系统：$subtype';
+  }
+
+  @override
+  String get speedFastLabel => '快速';
+
+  @override
+  String get speedFastDetail => '1.5 倍速，用量较高';
+
+  @override
+  String get speedStandardDetail => '默认速度';
+
+  @override
+  String get ultraEffortDetail => '使用更多额度，并自动分派任务';
 }

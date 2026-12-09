@@ -1,32 +1,20 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
 
-import '../media_feedback/media_feedback_scope.dart';
-import '../media_feedback/state/media_feedback_state.dart';
-import '../media_feedback/widgets/media_feedback_editor.dart';
 import '../../l10n/app_localizations.dart';
-import '../../services/bridge_service.dart';
-import '../../utils/platform_helper.dart';
-import '../file_peek/widgets/finder_reveal_button.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/workspace_pane_chrome.dart';
 import '../../widgets/media_export_actions.dart';
 import 'generated_image_preview_item.dart';
 import 'widgets/generated_image_details_panel.dart';
 import 'widgets/generated_image_preview_page.dart';
-import '../../widgets/app_toast.dart';
 
 class GeneratedImagePreviewScreen extends StatefulWidget {
   final List<GeneratedImagePreviewItem> items;
   final int initialIndex;
-  final MediaFeedbackBinding? feedback;
-
-  /// Bridge that served the images; enables "Show in Finder" on macOS.
-  final BridgeService? bridge;
   @visibleForTesting
   final Future<void> Function(ShareParams params)? shareImage;
 
@@ -34,8 +22,6 @@ class GeneratedImagePreviewScreen extends StatefulWidget {
     super.key,
     required this.items,
     this.initialIndex = 0,
-    this.feedback,
-    this.bridge,
     this.shareImage,
   }) : assert(items.length > 0);
 
@@ -144,16 +130,12 @@ class _GeneratedImagePreviewScreenState
   }
 
   void _showShareFailure(String message) {
-    AppToast.of(context).show(message);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final focusedContext = FocusManager.instance.primaryFocus?.context;
-    if (focusedContext?.widget is EditableText ||
-        focusedContext?.findAncestorWidgetOfExactType<EditableText>() != null) {
-      return KeyEventResult.ignored;
-    }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
       _goToPage(_currentIndex - 1);
       return KeyEventResult.handled;
@@ -169,19 +151,17 @@ class _GeneratedImagePreviewScreenState
   Widget build(BuildContext context) {
     final chrome = resolveStandalonePaneChrome(context);
     final currentItem = widget.items[_currentIndex];
-    final bridge = widget.bridge;
-    final revealPath = _finderRevealPath(currentItem.savedPath);
     return Focus(
       autofocus: true,
       onKeyEvent: _handleKeyEvent,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.mediaSurface,
         extendBodyBehindAppBar: true,
         appBar: _chromeVisible
             ? chrome.wrapAppBar(
                 AppBar(
-                  backgroundColor: Colors.black45,
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.mediaSurface.withValues(alpha: 0.80),
+                  foregroundColor: AppColors.mediaForeground,
                   elevation: 0,
                   centerTitle: true,
                   title: Text(
@@ -193,18 +173,10 @@ class _GeneratedImagePreviewScreenState
                     ),
                   ),
                   actions: [
-                    if (isMacOSPlatform && bridge != null && revealPath != null)
-                      FinderRevealButton(
-                        key: ValueKey('finder:${currentItem.id}'),
-                        bridge: bridge,
-                        projectPath: revealPath.directory,
-                        filePath: revealPath.fileName,
-                      ),
                     MediaExportActions(
                       url: currentItem.url,
                       bytes: currentItem.bytes,
                       mimeType: currentItem.mimeType,
-                      fileName: revealPath?.fileName,
                       showShare: false,
                     ),
                     if (_supportsGeneratedImageSharing)
@@ -230,27 +202,6 @@ class _GeneratedImagePreviewScreenState
                 ),
               )
             : null,
-        bottomNavigationBar: widget.feedback == null
-            ? null
-            : Padding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.viewInsetsOf(context).bottom,
-                ),
-                child: MediaFeedbackEditor(
-                  key: ValueKey(currentItem.id),
-                  binding: widget.feedback!,
-                  media: FeedbackMedia(
-                    key: 'generated:${currentItem.id}',
-                    label: currentItem.savedPath ?? currentItem.id,
-                    path: currentItem.savedPath,
-                    url: currentItem.url,
-                    base64: currentItem.bytes == null
-                        ? null
-                        : base64Encode(currentItem.bytes!),
-                    mimeType: currentItem.mimeType,
-                  ),
-                ),
-              ),
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -295,15 +246,14 @@ class _GeneratedImagePreviewScreenState
                     ? () => _goToPage(_currentIndex + 1)
                     : null,
               ),
-              if (MediaQuery.viewInsetsOf(context).bottom == 0)
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: GeneratedImageDetailsPanel(
-                    item: currentItem,
-                    expanded: _detailsExpanded,
-                    onToggleExpanded: _toggleDetails,
-                  ),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: GeneratedImageDetailsPanel(
+                  item: currentItem,
+                  expanded: _detailsExpanded,
+                  onToggleExpanded: _toggleDetails,
                 ),
+              ),
             ],
           ],
         ),
@@ -346,19 +296,6 @@ Future<Uint8List> _downloadGeneratedImage(String url) async {
   } catch (_) {
     throw const _GeneratedImageDownloadException();
   }
-}
-
-/// Splits an absolute path on the Bridge host so the Bridge can resolve it
-/// without knowing the session's project. Relative paths cannot be revealed.
-({String directory, String fileName})? _finderRevealPath(String? savedPath) {
-  if (savedPath == null || !savedPath.startsWith('/')) return null;
-  final separator = savedPath.lastIndexOf('/');
-  final fileName = savedPath.substring(separator + 1);
-  if (fileName.isEmpty) return null;
-  return (
-    directory: separator == 0 ? '/' : savedPath.substring(0, separator),
-    fileName: fileName,
-  );
 }
 
 bool get _supportsGeneratedImageSharing =>
@@ -409,8 +346,8 @@ class _PreviewNavigationButton extends StatelessWidget {
               onPressed: onPressed,
               tooltip: tooltip,
               style: IconButton.styleFrom(
-                backgroundColor: Colors.black45,
-                foregroundColor: Colors.white,
+                backgroundColor: AppColors.mediaSurface.withValues(alpha: 0.80),
+                foregroundColor: AppColors.mediaForeground,
                 minimumSize: const Size(42, 42),
               ),
               icon: Icon(icon, size: 28),

@@ -431,10 +431,6 @@ if command -v launchctl >/dev/null 2>&1; then
   LABEL=com.ccpocket.bridge
   PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
   if [ ! -f "$PLIST" ]; then
-    if launchctl print "gui/$(id -u)/com.k9i.ccpocket.bridge-agent" >/dev/null 2>&1 || [ -f "$HOME/.ccpocket/launcher-status.json" ]; then
-      echo "The Sozoro desktop app runs the Bridge on this Mac. Start, stop or restart it from Bridge on this Mac in that app (restarting also updates it). Do not run the setup command." >&2
-      exit 1
-    fi
     echo "Bridge auto-start setup is required. Run: npx @ccpocket/bridge@1 setup" >&2
     exit 1
   fi
@@ -454,7 +450,7 @@ elif command -v systemctl >/dev/null 2>&1; then
     echo "Bridge auto-start setup is invalid. Run: npx @ccpocket/bridge@1 setup" >&2
     exit 1
   fi
-  if printf '%s\n' "$EXEC_START" | grep -Eq "^/bin/bash -lc .*npx .*(@ccpocket/bridge|@ccpocket/bridge)@"; then
+  if printf '%s\n' "$EXEC_START" | grep -q "^/bin/bash -lc .*npx .*@ccpocket/bridge@"; then
     if ! /bin/bash -lc 'if [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh"; nvm use --silent default >/dev/null 2>&1 || nvm use --silent node >/dev/null 2>&1 || true; fi; export PATH="$HOME/.local/bin:$HOME/bin:$PATH"; command -v npx >/dev/null 2>&1'; then
       echo "npx is not available to the Bridge service. Fix Node.js/npm PATH on the machine, then run: npx @ccpocket/bridge@1 setup" >&2
       exit 127
@@ -491,10 +487,8 @@ if command -v launchctl >/dev/null 2>&1; then
   fi
   MIGRATED=0
   BRIDGE_COMMAND=$(/usr/libexec/PlistBuddy -c "Print :ProgramArguments:3" "$PLIST" 2>/dev/null || true)
-  # Units written under either package name keep the name they have.
-  BRIDGE_PACKAGE=$(printf '%s\n' "$BRIDGE_COMMAND" | sed -nE 's#^exec npx( --yes)? (@ccpocket/bridge|@ccpocket/bridge)@(latest|1)$#\2#p')
-  if [ -n "$BRIDGE_PACKAGE" ]; then
-    /usr/libexec/PlistBuddy -c "Set :ProgramArguments:3 exec npx --yes $BRIDGE_PACKAGE@1" "$PLIST"
+  if printf '%s\n' "$BRIDGE_COMMAND" | grep -Eq "^exec npx( --yes)? @ccpocket/bridge@(latest|1)$"; then
+    /usr/libexec/PlistBuddy -c "Set :ProgramArguments:3 exec npx --yes @ccpocket/bridge@1" "$PLIST"
     MIGRATED=1
   fi
   if [ "$MIGRATED" = "1" ]; then
@@ -513,12 +507,12 @@ elif command -v systemctl >/dev/null 2>&1; then
     echo "Bridge auto-start setup is required. Run: npx @ccpocket/bridge@1 setup" >&2
     exit 1
   fi
-  if grep -Eq "(@ccpocket/bridge|@ccpocket/bridge)@latest" "$SERVICE"; then
-    perl -0pi.bak -e 's#(\@ccpocket/bridge|@ccpocket/bridge)\@latest#$1\@1#g' "$SERVICE"
+  if grep -q "@ccpocket/bridge@latest" "$SERVICE"; then
+    perl -0pi.bak -e 's#\@ccpocket/bridge\@latest#\@ccpocket/bridge\@1#g' "$SERVICE"
     systemctl --user daemon-reload
   fi
-  if grep -Eq "^ExecStart=.*npx (@ccpocket/bridge|@ccpocket/bridge)@1$" "$SERVICE"; then
-    perl -0pi.bak -e 's#^ExecStart=(.*npx) (\@ccpocket/bridge|@ccpocket/bridge)\@1$#ExecStart=$1 --yes $2\@1#m' "$SERVICE"
+  if grep -q "^ExecStart=.*npx @ccpocket/bridge@1$" "$SERVICE"; then
+    perl -0pi.bak -e 's#^ExecStart=(.*npx) \@ccpocket/bridge\@1$#ExecStart=$1 --yes \@ccpocket/bridge\@1#m' "$SERVICE"
     systemctl --user daemon-reload
   fi
   systemctl --user restart ccpocket-bridge
@@ -537,26 +531,14 @@ fi
   @visibleForTesting
   static String get updateCommandForTest => _updateCommand;
 
-  @visibleForTesting
-  static const stopCommandForTest = _stopCommand;
-
   static String get _startCommand =>
       '${_startPreflightCommand.trim()}\n\n$_startServiceCommand';
 
   /// Stop the Bridge service without removing the setup installed by npx.
-  ///
-  /// A Bridge the desktop app runs is not this service: say so instead of
-  /// reporting a stop that did not happen.
   static const _stopCommand = r'''
 if command -v launchctl >/dev/null 2>&1; then
   LABEL=com.ccpocket.bridge
   UID_VALUE=$(id -u)
-  if [ ! -f "$HOME/Library/LaunchAgents/$LABEL.plist" ]; then
-    if launchctl print "gui/$(id -u)/com.k9i.ccpocket.bridge-agent" >/dev/null 2>&1 || [ -f "$HOME/.ccpocket/launcher-status.json" ]; then
-      echo "The Sozoro desktop app runs the Bridge on this Mac. Start, stop or restart it from Bridge on this Mac in that app (restarting also updates it). Do not run the setup command." >&2
-      exit 1
-    fi
-  fi
   launchctl bootout "gui/$UID_VALUE/$LABEL" 2>/dev/null || \
     launchctl bootout "user/$UID_VALUE/$LABEL" 2>/dev/null || \
     launchctl unload "$HOME/Library/LaunchAgents/$LABEL.plist" 2>/dev/null || \
