@@ -93,6 +93,7 @@ class ChatStateUpdate {
   final ({
     String text,
     String uuid,
+    String? rawItemId,
     String? clientMessageId,
     int imageCount,
     List<String> imageUrls,
@@ -286,6 +287,7 @@ class ChatMessageHandler {
         :final text,
         :final clientMessageId,
         :final userMessageUuid,
+        :final rawItemId,
         :final isSynthetic,
         :final isMeta,
         :final imageCount,
@@ -302,6 +304,7 @@ class ChatMessageHandler {
             userUuidUpdate: (
               text: text,
               uuid: userMessageUuid,
+              rawItemId: rawItemId,
               clientMessageId: clientMessageId,
               imageCount: imageCount,
               imageUrls: imageUrls,
@@ -315,6 +318,12 @@ class ChatMessageHandler {
             UserChatEntry(
               text,
               clientMessageId: clientMessageId,
+              rawItemId: rawItemId,
+              imageCount: imageCount,
+              imageUrls: imageUrls,
+              bridgeTimestamp: timestamp == null
+                  ? null
+                  : DateTime.tryParse(timestamp)?.toLocal(),
               status: MessageStatus.sent,
             ),
           ],
@@ -343,6 +352,9 @@ class ChatMessageHandler {
         // per-session chat transcript.
         return const ChatStateUpdate();
       case ErrorMessage(:final message, :final errorCode):
+        if (_isCodexStartupFeatureWarning(msg)) {
+          return const ChatStateUpdate();
+        }
         // Directory probes and listing failures belong to the file browser.
         if (msg.requestId?.startsWith('browser-directory-') ?? false) {
           return const ChatStateUpdate();
@@ -373,6 +385,17 @@ class ChatMessageHandler {
         return ChatStateUpdate(entriesToAdd: [ServerChatEntry(msg)]);
     }
   }
+
+  static final _codexStartupFeatureWarning = RegExp(
+    r'^Under-development features enabled: default_mode_request_user_input\.'
+    r'\s+Under-development features are incomplete and may behave unpredictably\.'
+    r'(?:\s+To suppress this warning, set `suppress_unstable_features_warning = true`'
+    r'\s+in [^\r\n]*config\.toml\.)?$',
+  );
+
+  static bool _isCodexStartupFeatureWarning(ErrorMessage message) =>
+      message.errorCode == 'codex_warning' &&
+      _codexStartupFeatureWarning.hasMatch(message.message.trim());
 
   /// Decide whether to suppress or show a hint for a message type the Bridge
   /// does not support.
@@ -647,6 +670,8 @@ class ChatMessageHandler {
         // Runtime cache may contain transient acknowledgements. They should
         // not become visible history entries during cache restoration.
         continue;
+      } else if (m is ErrorMessage && _isCodexStartupFeatureWarning(m)) {
+        continue;
       } else if (m is UserInputMessage) {
         // Skip synthetic and meta messages
         if (m.isSynthetic || m.isMeta) continue;
@@ -661,16 +686,17 @@ class ChatMessageHandler {
             status: MessageStatus.sent,
             clientMessageId: m.clientMessageId,
             messageUuid: m.userMessageUuid,
+            rawItemId: m.rawItemId,
+            fromHistory: true,
             imageCount: m.imageCount,
             imageUrls: m.imageUrls,
-            timestamp: ts,
+            bridgeTimestamp: ts,
           ),
         );
       } else {
         // Don't add internal metadata messages as visible entries.
         // codex_settings is re-sent after every history sync.
         if (m is! SystemMessage ||
-            (m.subtype == 'init' && m.provider == Provider.codex.value) ||
             (m.subtype != 'init' &&
                 m.subtype != 'supported_commands' &&
                 m.subtype != 'session_created' &&
@@ -946,14 +972,8 @@ class ChatMessageHandler {
         msg.tipCode == 'git_not_available') {
       _gitTipShown = true;
     }
-    // Claude init is metadata only. Codex init and tips remain visible.
-    final addEntry =
-        subtype == 'tip' ||
-        (subtype == 'init' &&
-            msg is SystemMessage &&
-            msg.provider == Provider.codex.value);
     return ChatStateUpdate(
-      entriesToAdd: addEntry ? [ServerChatEntry(msg)] : [],
+      entriesToAdd: subtype == 'tip' ? [ServerChatEntry(msg)] : [],
       permissionMode: permissionMode,
       executionMode: executionMode,
       codexApprovalPolicy: codexApprovalPolicy,

@@ -1,14 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-// ---------------------------------------------------------------------------
-// AppTheme: Graphite & Ember design system (Space Grotesk + IBM Plex Sans)
-//
-// Warm editorial palette. Dominant burnt-orange primary with muted teal
-// accent. Warm stone surfaces instead of cool slates. Inspired by IDE themes
-// and professional developer tools — deliberately avoids the "AI purple
-// gradient on white" cliché.
-// ---------------------------------------------------------------------------
+const _lightAccent = Color(0xFF455B73);
+const _darkAccent = Color(0xFFB0C3D7);
 
 class AppTheme {
   static const List<String> _zhFontFallback = [
@@ -22,24 +16,39 @@ class AppTheme {
   }
 
   static ThemeData lightThemeForLocale(Locale? locale) {
-    final colorScheme = ColorScheme.light(
-      surface: const Color(0xFFF7F7F8), // cleaner off-white bg (Zinc 50)
-      surfaceContainerLowest: Colors.white,
-      surfaceContainerLow: const Color(0xFFF4F4F5), // Zinc 100
-      surfaceContainer: const Color(0xFFE4E4E7), // Zinc 200
-      surfaceContainerHigh: Colors.white, // crisp white card bg
-      surfaceContainerHighest: const Color(0xFFD4D4D8), // Zinc 300
-      primary: const Color(0xFFD4450A), // Ember (brighter)
-      onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFFFF0E0), // warm Orange 100
-      onPrimaryContainer: const Color(0xFFD4450A), // Ember (vibrant contrast)
-      secondary: const Color(0xFF0D9488), // Teal 600 (brighter accent)
-      onSecondary: Colors.white,
-      tertiary: const Color(0xFF92400E), // Amber 800 (subtle warm variant)
-      error: const Color(0xFFB91C1C), // Red 700
-      onError: Colors.white,
-      outline: const Color(0xFF71717A), // Zinc 500 (cleaner grey)
-      outlineVariant: const Color(0xFFE4E4E7), // Zinc 200 (clean border)
+    const colorScheme = ColorScheme.light(
+      surface: Color(0xFFF4F7FB),
+      surfaceDim: Color(0xFFE2EAF5),
+      surfaceBright: Color(0xFFFFFFFF),
+      onSurface: Color(0xFF1D2939),
+      onSurfaceVariant: Color(0xFF52647B),
+      surfaceContainerLowest: Color(0xFFFFFFFF),
+      surfaceContainerLow: Color(0xFFEDF2F9),
+      surfaceContainer: Color(0xFFE7EEF8),
+      surfaceContainerHigh: Color(0xFFFFFFFF),
+      surfaceContainerHighest: Color(0xFFDCE5F2),
+      primary: _lightAccent,
+      onPrimary: Color(0xFFFFFFFF),
+      primaryContainer: Color(0xFFE4EBF2),
+      onPrimaryContainer: _lightAccent,
+      secondary: Color(0xFF0E6575),
+      onSecondary: Color(0xFFFFFFFF),
+      secondaryContainer: Color(0xFFDAF0F5),
+      onSecondaryContainer: Color(0xFF104A57),
+      tertiary: Color(0xFF785522),
+      onTertiary: Color(0xFFF3EFE8),
+      tertiaryContainer: Color(0xFFEFE2CB),
+      onTertiaryContainer: Color(0xFF523917),
+      error: Color(0xFF903E49),
+      onError: Color(0xFFF8EEEB),
+      errorContainer: Color(0xFFF0DDDB),
+      onErrorContainer: Color(0xFF863A46),
+      outline: Color(0xFF60728C),
+      outlineVariant: Color(0xFFD1DBE8),
+      inverseSurface: Color(0xFF26364D),
+      onInverseSurface: Color(0xFFEAF0F8),
+      inversePrimary: _darkAccent,
+      surfaceTint: _lightAccent,
     );
 
     return _buildTheme(
@@ -55,28 +64,39 @@ class AppTheme {
   }
 
   static ThemeData darkThemeForLocale(Locale? locale) {
-    final colorScheme = ColorScheme.dark(
-      surface: const Color(0xFF0A0A0A), // Deep neat black bg (Neutral 950)
-      surfaceContainerLowest: const Color(0xFF000000), // Pure Black
-      surfaceContainerLow: const Color(0xFF171717), // Neutral 900
-      surfaceContainer: const Color(0xFF171717), // Neutral 900
-      surfaceContainerHigh: const Color(
-        0xFF161616,
-      ), // near-surface card bg, glow-focused
-      surfaceContainerHighest: const Color(0xFF404040), // Neutral 700
-      primary: const Color(0xFFF97316), // Orange 500 (brighter for dark)
-      onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFC2410C),
-      onPrimaryContainer: Colors.white,
-      secondary: const Color(0xFF2DD4BF), // Teal 300 (bright for dark)
-      onSecondary: Colors.black,
-      tertiary: const Color(0xFFFBBF24), // Amber 400
-      error: const Color(0xFFF87171), // Red 400
-      onError: Colors.black,
-      onSurface: const Color(0xFFF5F5F5), // Clean white (Neutral 100)
-      onSurfaceVariant: const Color(0xFFA3A3A3), // Neutral 400
-      outline: const Color(0xFF737373), // Neutral 500
-      outlineVariant: const Color(0xFF404040), // clean border (Neutral 700)
+    const colorScheme = ColorScheme.dark(
+      surface: Color(0xFF0C1424),
+      surfaceDim: Color(0xFF0C1424),
+      surfaceBright: Color(0xFF29374D),
+      onSurface: Color(0xFFEAF0F8),
+      onSurfaceVariant: Color(0xFFA8B5C8),
+      surfaceContainerLowest: Color(0xFF080F1C),
+      surfaceContainerLow: Color(0xFF121C2C),
+      surfaceContainer: Color(0xFF151F2E),
+      surfaceContainerHigh: Color(0xFF151F2E),
+      surfaceContainerHighest: Color(0xFF243247),
+      primary: _darkAccent,
+      onPrimary: Color(0xFF0C1424),
+      primaryContainer: Color(0xFF26364A),
+      onPrimaryContainer: Color(0xFFE0EAF4),
+      secondary: Color(0xFF90D8E4),
+      onSecondary: Color(0xFF0C1424),
+      secondaryContainer: Color(0xFF24434D),
+      onSecondaryContainer: Color(0xFFC6EEF3),
+      tertiary: Color(0xFFCFB283),
+      onTertiary: Color(0xFF342617),
+      tertiaryContainer: Color(0xFF4D3C26),
+      onTertiaryContainer: Color(0xFFE0C89E),
+      error: Color(0xFFDDA0A5),
+      onError: Color(0xFF452634),
+      errorContainer: Color(0xFF402B31),
+      onErrorContainer: Color(0xFFDDA0A5),
+      outline: Color(0xFF8292AA),
+      outlineVariant: Color(0xFF344359),
+      inverseSurface: Color(0xFFE7EEF8),
+      onInverseSurface: Color(0xFF1D2939),
+      inversePrimary: _lightAccent,
+      surfaceTint: _darkAccent,
     );
 
     return _buildTheme(
@@ -94,6 +114,30 @@ class AppTheme {
     Locale? locale,
   }) {
     final textTheme = _buildTextTheme(colorScheme, locale: locale);
+    final controlRadius = BorderRadius.circular(10);
+    final panelRadius = BorderRadius.circular(14);
+    final panelBorder = BorderSide(color: colorScheme.outlineVariant);
+    final controlShape = RoundedRectangleBorder(borderRadius: controlRadius);
+    final panelShape = RoundedRectangleBorder(
+      borderRadius: panelRadius,
+      side: panelBorder,
+    );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: controlRadius,
+      borderSide: panelBorder,
+    );
+    final fieldFocusBorder = fieldBorder.copyWith(
+      borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
+    );
+    final fieldErrorBorder = fieldBorder.copyWith(
+      borderSide: BorderSide(color: colorScheme.error, width: 1.5),
+    );
+    final menuStyle = MenuStyle(
+      backgroundColor: WidgetStatePropertyAll(colorScheme.surfaceContainerHigh),
+      surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+      shape: WidgetStatePropertyAll(panelShape),
+      elevation: const WidgetStatePropertyAll(3),
+    );
 
     return ThemeData(
       useMaterial3: true,
@@ -109,6 +153,7 @@ class AppTheme {
         foregroundColor: colorScheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         centerTitle: false,
         titleTextStyle: textTheme.headlineSmall?.copyWith(
           color: colorScheme.onSurface,
@@ -119,30 +164,26 @@ class AppTheme {
       // Card
       cardTheme: CardThemeData(
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: colorScheme.outlineVariant, width: 1),
-        ),
+        shape: panelShape,
         color: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
         clipBehavior: Clip.antiAlias,
       ),
 
       // FAB
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        elevation: 2,
-        highlightElevation: 4,
+        elevation: 1,
+        highlightElevation: 2,
         backgroundColor: colorScheme.primary,
         foregroundColor: colorScheme.onPrimary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: panelShape,
       ),
 
       // FilledButton
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: controlShape,
           textStyle: textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
           ),
@@ -152,11 +193,9 @@ class AppTheme {
       // OutlinedButton
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          side: BorderSide(color: colorScheme.outline.withValues(alpha: 0.3)),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          side: panelBorder,
+          shape: controlShape,
         ),
       ),
 
@@ -164,8 +203,19 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: controlShape,
         ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: colorScheme.surfaceContainerHigh,
+          foregroundColor: colorScheme.primary,
+          elevation: 1,
+          shape: controlShape,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(shape: WidgetStatePropertyAll(controlShape)),
       ),
 
       // Checkbox
@@ -189,22 +239,11 @@ class AppTheme {
           horizontal: 16,
           vertical: 16,
         ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: colorScheme.primary, width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: colorScheme.error, width: 2),
-        ),
+        border: fieldBorder,
+        enabledBorder: fieldBorder,
+        focusedBorder: fieldFocusBorder,
+        errorBorder: fieldErrorBorder,
+        focusedErrorBorder: fieldErrorBorder,
         hintStyle: textTheme.bodyLarge?.copyWith(color: colorScheme.outline),
         labelStyle: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
       ),
@@ -214,46 +253,53 @@ class AppTheme {
         backgroundColor: colorScheme.surfaceContainerHigh,
         selectedColor: colorScheme.primaryContainer,
         labelStyle: textTheme.labelMedium,
-        side: BorderSide(color: colorScheme.outlineVariant),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        side: panelBorder,
+        shape: controlShape,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       ),
 
       // SegmentedButton
       segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          backgroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.primary;
-            }
-            return null;
-          }),
-          foregroundColor: WidgetStateProperty.resolveWith((states) {
-            if (states.contains(WidgetState.selected)) {
-              return colorScheme.onPrimary;
-            }
-            return null;
-          }),
+        style: SegmentedButton.styleFrom(
+          shape: controlShape,
+          foregroundColor: colorScheme.onSurfaceVariant,
+          selectedBackgroundColor: colorScheme.primaryContainer,
+          selectedForegroundColor: colorScheme.onPrimaryContainer,
+        ).copyWith(
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => textTheme.labelLarge?.copyWith(
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w600
+                  : FontWeight.w500,
+            ),
+          ),
         ),
       ),
 
       // DropdownMenu
       dropdownMenuTheme: DropdownMenuThemeData(
+        menuStyle: menuStyle,
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: colorScheme.surfaceContainerHigh,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
+          border: fieldBorder,
+          enabledBorder: fieldBorder,
+          focusedBorder: fieldFocusBorder,
         ),
+      ),
+      menuTheme: MenuThemeData(style: menuStyle),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: panelShape,
       ),
 
       // Dialog
       dialogTheme: DialogThemeData(
-        backgroundColor: colorScheme.surfaceContainer,
-        elevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 4,
+        shape: panelShape,
         titleTextStyle: textTheme.headlineSmall?.copyWith(
           color: colorScheme.onSurface,
         ),
@@ -261,9 +307,10 @@ class AppTheme {
 
       // BottomSheet
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: brightness == Brightness.dark
-            ? colorScheme.surfaceContainerLowest
-            : null,
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        modalBackgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        dragHandleColor: colorScheme.outline,
         elevation: 0,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -281,7 +328,90 @@ class AppTheme {
 
       // ListTile
       listTileTheme: ListTileThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: controlShape,
+        iconColor: colorScheme.onSurfaceVariant,
+        textColor: colorScheme.onSurface,
+        selectedColor: colorScheme.onPrimaryContainer,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: colorScheme.primaryContainer,
+        indicatorShape: controlShape,
+        elevation: 0,
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: colorScheme.surfaceContainerLow,
+        indicatorColor: colorScheme.primaryContainer,
+        indicatorShape: controlShape,
+      ),
+      bottomAppBarTheme: BottomAppBarThemeData(
+        color: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      bannerTheme: MaterialBannerThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        dividerColor: colorScheme.outlineVariant,
+        contentTextStyle: textTheme.bodyMedium,
+      ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: colorScheme.primary,
+        unselectedLabelColor: colorScheme.onSurfaceVariant,
+        indicatorColor: colorScheme.primary,
+        dividerColor: colorScheme.outlineVariant,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: colorScheme.primary,
+        selectionColor: colorScheme.primary.withValues(alpha: 0.23),
+        selectionHandleColor: colorScheme.primary,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colorScheme.primary,
+        linearTrackColor: colorScheme.surfaceContainerHighest,
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: colorScheme.primary,
+        inactiveTrackColor: colorScheme.surfaceContainerHighest,
+        thumbColor: colorScheme.primary,
+        overlayColor: colorScheme.primary.withValues(alpha: 0.14),
+      ),
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return null;
+          return states.contains(WidgetState.selected)
+              ? colorScheme.primary
+              : colorScheme.surfaceContainerHighest;
+        }),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return null;
+          return states.contains(WidgetState.selected)
+              ? colorScheme.onPrimary
+              : colorScheme.outline;
+        }),
+      ),
+      badgeTheme: BadgeThemeData(
+        backgroundColor: colorScheme.error,
+        textColor: colorScheme.onError,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: colorScheme.inverseSurface,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: colorScheme.onInverseSurface,
+        ),
+        actionTextColor: colorScheme.inversePrimary,
+        shape: controlShape,
+        behavior: SnackBarBehavior.floating,
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: colorScheme.inverseSurface,
+          borderRadius: controlRadius,
+        ),
+        textStyle: textTheme.bodySmall?.copyWith(
+          color: colorScheme.onInverseSurface,
+        ),
       ),
     );
   }
@@ -345,18 +475,21 @@ class AppTheme {
       bodyLarge: GoogleFonts.ibmPlexSans(
         fontSize: 16,
         fontWeight: FontWeight.w400,
+        height: 1.35,
         letterSpacing: 0.25,
         color: colorScheme.onSurface,
       ),
       bodyMedium: GoogleFonts.ibmPlexSans(
         fontSize: 14,
         fontWeight: FontWeight.w400,
+        height: 1.35,
         letterSpacing: 0.15,
         color: colorScheme.onSurface,
       ),
       bodySmall: GoogleFonts.ibmPlexSans(
         fontSize: 12,
         fontWeight: FontWeight.w400,
+        height: 1.3,
         letterSpacing: 0.25,
         color: colorScheme.onSurfaceVariant,
       ),
@@ -389,10 +522,12 @@ class AppTheme {
 
 // ---------------------------------------------------------------------------
 // AppColors: Semantic color tokens (ThemeExtension)
-// Harmonised with the Graphite & Ember palette
 // ---------------------------------------------------------------------------
 
 class AppColors extends ThemeExtension<AppColors> {
+  static const mediaSurface = Color(0xFF202024);
+  static const mediaForeground = Color(0xFFE3DED6);
+
   // User bubble
   final Color userBubble;
   final Color userBubbleText;
@@ -506,94 +641,92 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.diffDeletionText,
   });
 
-  // ---- Light (Graphite & Ember palette) ----
   factory AppColors.light() => const AppColors(
-    userBubble: Color(0xFFD4450A), // Ember (brighter)
+    userBubble: _lightAccent,
     userBubbleText: Color(0xFFFFFFFF),
-    assistantBubble: Color(0xFFF3F0EE), // warm cream (refined)
-    toolBubble: Color(0xFFF0FDFA), // Teal 50
-    toolBubbleBorder: Color(0xFF5EEAD4), // Teal 300
-    toolIcon: Color(0xFF0F766E), // Teal 700
-    errorBubble: Color(0xFFFEF2F2), // Red 50
-    errorBubbleBorder: Color(0xFFEF4444), // Red 500
-    errorText: Color(0xFFB91C1C), // Red 700
-    warningBubble: Color(0xFFFFFBEB), // Amber 50
-    warningBubbleBorder: Color(0xFFFBBF24), // Amber 400
-    warningText: Color(0xFF92400E), // Amber 800
-    permissionBubble: Color(0xFFFFF7ED), // Orange 50
-    permissionBubbleBorder: Color(0xFFD97706), // Amber 600
-    permissionIcon: Color(0xFFD4450A), // Ember (match primary)
-    askBubble: Color(0xFFFFF7ED), // Orange 50
-    askBubbleBorder: Color(0xFFD97706), // Amber 600
-    askIcon: Color(0xFF9A3412), // Orange 800
-    systemChip: Color(0xFFF0FDFA), // Teal 50 (unified)
-    successChip: Color(0xFFF0FDF4), // Green 50
-    errorChip: Color(0xFFFEE2E2), // Red 100
-    approvalBar: Color(0xFFFFF7ED), // Orange 50
-    approvalBarBorder: Color(0xFFD4450A), // Ember (unified)
-    statusStarting: Color(0xFF6F7C8C), // cool grey for light surfaces
-    statusRunning: Color(0xFF156FDB), // clear working blue
-    statusApproval: Color(0xFFD4450A), // Ember (brighter)
-    statusCompacting: Color(0xFF7C3AED), // Violet 600
-    statusIdle: Color(0xFF787068), // warm grey (WCAG AA)
-    statusOnline: Color(0xFF16A34A), // green for online/running indicators
-    statusPlan: Color(0xFF1F8F4E), // structured plan green
-    statusPlanGlow: Color(0xFF7BD89A), // lighter green for glow
-    subtleText: Color(0xFF6B5E54), // warm stone (WCAG AA)
-    codeBackground: Color(0xFFF5F0EB), // warm cream
-    codeBorder: Color(0xFF99D5CF), // Teal accent border
-    toolResultBackground: Color(0xFFF5F0EB),
-    toolResultText: Color(0xFF6B5E54), // warm stone (WCAG AA)
-    toolResultTextExpanded: Color(0xFF44403C), // Stone 700
-    diffAdditionBackground: Color(0xFFDCFCE7), // Green 100
-    diffAdditionText: Color(0xFF166534), // Green 800
-    diffDeletionBackground: Color(0xFFFEE2E2), // Red 100
-    diffDeletionText: Color(0xFF991B1B), // Red 800
+    assistantBubble: Color(0xFFFFFFFF),
+    toolBubble: Color(0xFFE7EEF8),
+    toolBubbleBorder: Color(0xFFD1DBE8),
+    toolIcon: _lightAccent,
+    errorBubble: Color(0xFFF0DDDB),
+    errorBubbleBorder: Color(0xFFB97878),
+    errorText: Color(0xFF863A46),
+    warningBubble: Color(0xFFFFF2D6),
+    warningBubbleBorder: Color(0xFFB99A67),
+    warningText: Color(0xFF8A4B08),
+    permissionBubble: Color(0xFFFFF2D6),
+    permissionBubbleBorder: Color(0xFFB99A67),
+    permissionIcon: Color(0xFF8A4B08),
+    askBubble: Color(0xFFFFF2D6),
+    askBubbleBorder: Color(0xFFB38241),
+    askIcon: Color(0xFF8A4B08),
+    systemChip: Color(0xFFDCE5F2),
+    successChip: Color(0xFFDDE5DA),
+    errorChip: Color(0xFFEED9D8),
+    approvalBar: Color(0xFFFFF2D6),
+    approvalBarBorder: Color(0xFFD97706),
+    statusStarting: Color(0xFF575550),
+    statusRunning: _lightAccent,
+    statusApproval: Color(0xFF8A4B08),
+    statusCompacting: Color(0xFF64566F),
+    statusIdle: Color(0xFF52647B),
+    statusOnline: Color(0xFF3C6551),
+    statusPlan: Color(0xFF44634F),
+    statusPlanGlow: Color(0xFF8DA98E),
+    subtleText: Color(0xFF52647B),
+    codeBackground: Color(0xFFEDF2F9),
+    codeBorder: Color(0xFFD1DBE8),
+    toolResultBackground: Color(0xFFEDF2F9),
+    toolResultText: Color(0xFF52647B),
+    toolResultTextExpanded: Color(0xFF1D2939),
+    diffAdditionBackground: Color(0xFFDCE5D9),
+    diffAdditionText: Color(0xFF35553D),
+    diffDeletionBackground: Color(0xFFEED9D8),
+    diffDeletionText: Color(0xFF813942),
   );
 
-  // ---- Dark (Graphite & Ember palette) ----
   factory AppColors.dark() => const AppColors(
-    userBubble: Color(0xFFF97316), // Orange 500
-    userBubbleText: Color(0xFFFFFFFF),
-    assistantBubble: Color(0xFF1E1E1E), // neutral dark
-    toolBubble: Color(0xFF0A1F12), // deep green
-    toolBubbleBorder: Color(0xFF1A5C35),
-    toolIcon: Color(0xFF86EFAC), // Green 300
-    errorBubble: Color(0xFF2A1215),
-    errorBubbleBorder: Color(0xFF5C2020),
-    errorText: Color(0xFFFCA5A5), // Red 300
-    warningBubble: Color(0xFF2A2008),
-    warningBubbleBorder: Color(0xFF78350F),
-    warningText: Color(0xFFFCD34D), // Amber 300
-    permissionBubble: Color(0xFF241A0B), // deep warm
-    permissionBubbleBorder: Color(0xFF5C3D15),
-    permissionIcon: Color(0xFFFDBA74), // Orange 300
-    askBubble: Color(0xFF241A0B), // deep warm
-    askBubbleBorder: Color(0xFF5C3D15),
-    askIcon: Color(0xFFFDBA74), // Orange 300
-    systemChip: Color(0xFF0F1A16), // dark green
-    successChip: Color(0xFF0A1F12),
-    errorChip: Color(0xFF2A1215),
-    approvalBar: Color(0xFF241A0B),
-    approvalBarBorder: Color(0xFF5C3D15),
-    statusStarting: Color(0xFFE8EDF3), // cool white
-    statusRunning: Color(0xFF4DA3FF), // electric working blue
-    statusApproval: Color(0xFFFDBA74), // Orange 300
-    statusCompacting: Color(0xFFA78BFA), // Violet 400
-    statusIdle: Color(0xFF6E6E6E), // neutral grey
-    statusOnline: Color(0xFF4ADE80), // green for online/running indicators
-    statusPlan: Color(0xFF57C779), // natural plan green
-    statusPlanGlow: Color(0xFF9AE6B4), // lifted green glow
-    subtleText: Color(0xFFB8B5B0), // neutral-warm stone
-    codeBackground: Color(0xFF1E1E1E), // neutral lifted
-    codeBorder: Color(0xFF3D3D3D), // match outlineVariant
-    toolResultBackground: Color(0xFF1E1E1E),
-    toolResultText: Color(0xFFB8B5B0), // neutral-warm stone
-    toolResultTextExpanded: Color(0xFFD6D3D1), // Stone 300
-    diffAdditionBackground: Color(0xFF14532D), // Green 900
-    diffAdditionText: Color(0xFF86EFAC), // Green 300
-    diffDeletionBackground: Color(0xFF7F1D1D), // Red 900
-    diffDeletionText: Color(0xFFFCA5A5), // Red 300
+    userBubble: _darkAccent,
+    userBubbleText: Color(0xFF0C1424),
+    assistantBubble: Color(0xFF151F2E),
+    toolBubble: Color(0xFF1B2B43),
+    toolBubbleBorder: Color(0xFF344359),
+    toolIcon: _darkAccent,
+    errorBubble: Color(0xFF402B31),
+    errorBubbleBorder: Color(0xFF6A484F),
+    errorText: Color(0xFFDDA0A5),
+    warningBubble: Color(0xFF33250F),
+    warningBubbleBorder: Color(0xFF725C41),
+    warningText: Color(0xFFFFD38C),
+    permissionBubble: Color(0xFF33250F),
+    permissionBubbleBorder: Color(0xFF725C41),
+    permissionIcon: Color(0xFFFFD38C),
+    askBubble: Color(0xFF33250F),
+    askBubbleBorder: Color(0xFF725C41),
+    askIcon: Color(0xFFFFD38C),
+    systemChip: Color(0xFF243247),
+    successChip: Color(0xFF303D32),
+    errorChip: Color(0xFF402B31),
+    approvalBar: Color(0xFF33250F),
+    approvalBarBorder: Color(0xFF725C41),
+    statusStarting: Color(0xFFAFAAAB),
+    statusRunning: _darkAccent,
+    statusApproval: Color(0xFFFFD38C),
+    statusCompacting: Color(0xFFB7A5C3),
+    statusIdle: Color(0xFFA8B5C8),
+    statusOnline: Color(0xFF92B59E),
+    statusPlan: Color(0xFF92B097),
+    statusPlanGlow: Color(0xFFA5BDA9),
+    subtleText: Color(0xFFA8B5C8),
+    codeBackground: Color(0xFF121C2C),
+    codeBorder: Color(0xFF344359),
+    toolResultBackground: Color(0xFF121C2C),
+    toolResultText: Color(0xFFA8B5C8),
+    toolResultTextExpanded: Color(0xFFEAF0F8),
+    diffAdditionBackground: Color(0xFF313E35),
+    diffAdditionText: Color(0xFFA6C1A6),
+    diffDeletionBackground: Color(0xFF492E35),
+    diffDeletionText: Color(0xFFDDA0A5),
   );
 
   @override

@@ -52,7 +52,7 @@ test('parses monitor options and creates release targets', () => {
     {
       key: 'ios',
       branch: 'ios/v1.2.3+4',
-      workflow: 'iOS Release (Shorebird)',
+      workflow: 'iOS Release',
     },
     {
       key: 'windows',
@@ -247,25 +247,32 @@ function writeExecutable(filePath, source) {
   fs.writeFileSync(filePath, source, { mode: 0o755 });
 }
 
-function checksEnvironment({ flutterSource }) {
+function checksEnvironment({ dartSource, flutterSource }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-tools-test.'));
   const binDirectory = path.join(directory, 'bin');
+  const invocationsPath = path.join(directory, 'invocations.log');
   fs.mkdirSync(binDirectory);
   writeExecutable(
     path.join(binDirectory, 'dart'),
-    '#!/usr/bin/env bash\nprintf "45 issues found.\\n"\n',
+    dartSource ??
+      '#!/usr/bin/env bash\nprintf "dart %s\\n" "$*" >> "$RELEASE_TOOLS_INVOCATIONS"\nprintf "45 issues found.\\n"\n',
   );
   writeExecutable(path.join(binDirectory, 'flutter'), flutterSource);
   return {
     directory,
-    env: { ...process.env, PATH: `${binDirectory}:${process.env.PATH}` },
+    invocationsPath,
+    env: {
+      ...process.env,
+      PATH: `${binDirectory}:${process.env.PATH}`,
+      RELEASE_TOOLS_INVOCATIONS: invocationsPath,
+    },
   };
 }
 
-test('run-checks prints three compact lines on success', () => {
+test('run-checks prints compact lines for mobile on success', () => {
   const fixture = checksEnvironment({
     flutterSource:
-      '#!/usr/bin/env bash\nprintf "00:01 +1713 ~4: All tests passed!\\n"\n',
+      '#!/usr/bin/env bash\nprintf "flutter(%s) %s\\n" "$(basename "$PWD")" "$*" >> "$RELEASE_TOOLS_INVOCATIONS"\nprintf "00:01 +1713 ~4: All tests passed!\\n"\n',
   });
   try {
     const result = spawnSync('bash', [checksScript], {
@@ -274,12 +281,17 @@ test('run-checks prints three compact lines on success', () => {
     });
     assert.equal(result.status, 0, result.stderr);
     const lines = result.stdout.trim().split('\n');
-    assert.equal(lines[0], 'ANALYZE success issues=45');
+    assert.equal(lines.length, 3);
+    assert.equal(lines[0], 'ANALYZE(mobile) success issues=45');
     assert.match(
       lines[1],
-      /^TEST success passed=1713 skipped=4 duration=\d+s$/,
+      /^TEST\(mobile\) success passed=1713 skipped=4 duration=\d+s$/,
     );
     assert.match(lines[2], /^CHECKS success duration=\d+s$/);
+    assert.deepEqual(
+      fs.readFileSync(fixture.invocationsPath, 'utf8').trim().split('\n'),
+['dart analyze apps/mobile', 'flutter(mobile) test'],
+    );
   } finally {
     fs.rmSync(fixture.directory, { recursive: true, force: true });
   }
@@ -297,10 +309,12 @@ test('run-checks keeps the full failure log and prints a bounded tail', () => {
       env: fixture.env,
     });
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /TEST failed log=/);
+    assert.match(result.stderr, /TEST\(mobile\) failed log=/);
     assert.match(result.stderr, /EXCEPTION/);
     assert.match(result.stderr, /Expected true/);
-    const logPath = result.stderr.match(/TEST failed log=(.+)/)?.[1].trim();
+    const logPath = result.stderr
+      .match(/TEST\(mobile\) failed log=(.+)/)?.[1]
+      .trim();
     assert.ok(logPath);
     assert.equal(fs.existsSync(logPath), true);
     retainedLogDirectory = path.dirname(logPath);

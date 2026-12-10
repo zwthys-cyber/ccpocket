@@ -1,10 +1,9 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../../l10n/session_labels.dart';
 import '../../../models/messages.dart';
 import '../../../theme/app_theme.dart';
 import '../../../widgets/codex_effort_slider.dart';
@@ -45,117 +44,119 @@ class SessionModeBar extends StatelessWidget {
           );
 
     final cs = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bar = ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-          decoration: BoxDecoration(
-            color: isDark
-                ? cs.surface.withValues(alpha: 0.6)
-                : cs.surface.withValues(alpha: 0.7),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.1)
-                  : Colors.white.withValues(alpha: 0.6),
-            ),
-          ),
-          child: IntrinsicHeight(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isCodex) ...[
-                  CodexModelChip(
-                    model: codexModel!,
-                    reasoningEffort: codexReasoningEffort,
-                    speed: chatCubit.state.codexSpeed,
-                    onTap: () => showCodexModelMenu(
-                      context,
-                      chatCubit,
-                      showExtendedEfforts: showExtendedCodexEfforts,
-                    ),
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: BorderSide(color: cs.outlineVariant),
+    );
+    final bar = Material(
+      color: cs.surfaceContainerHigh,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: IntrinsicHeight(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isCodex) ...[
+                CodexModelChip(
+                  model: codexModel!,
+                  reasoningEffort: codexReasoningEffort,
+                  speed: chatCubit.state.codexSpeed,
+                  onTap: () => showCodexModelMenu(
+                    context,
+                    chatCubit,
+                    showExtendedEfforts: showExtendedCodexEfforts,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: cs.outlineVariant.withValues(alpha: 0.4),
-                    ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: cs.outlineVariant.withValues(alpha: 0.4),
                   ),
-                  PlanModeChip(
-                    enabled: planMode,
-                    activeGlow: false,
-                    onTap: () => togglePlanMode(
-                      context,
-                      chatCubit,
-                      onBeforeRestart: onBeforeRestart,
-                    ),
+                ),
+                PlanModeChip(
+                  enabled: planMode,
+                  activeGlow: false,
+                  onTap: () => togglePlanMode(
+                    context,
+                    chatCubit,
+                    onBeforeRestart: onBeforeRestart,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: cs.outlineVariant.withValues(alpha: 0.4),
-                    ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: cs.outlineVariant.withValues(alpha: 0.4),
                   ),
-                  ExecutionModeChip(
-                    currentMode: executionMode,
-                    codexApprovalPolicy: chatCubit.state.codexApprovalPolicy,
-                    codexApprovalsReviewer:
-                        chatCubit.state.codexApprovalsReviewer,
-                    codexPermissionsMode: chatCubit.state.codexPermissionsMode,
-                    provider: chatCubit.provider,
-                    onTap: () => showCodexPermissionsMenu(
-                      context,
-                      chatCubit,
-                      onBeforeRestart: onBeforeRestart,
-                    ),
+                ),
+                ExecutionModeChip(
+                  currentMode: executionMode,
+                  codexApprovalPolicy: chatCubit.state.codexApprovalPolicy,
+                  codexApprovalsReviewer:
+                      chatCubit.state.codexApprovalsReviewer,
+                  codexPermissionsMode: chatCubit.state.codexPermissionsMode,
+                  provider: chatCubit.provider,
+                  onTap: () => showCodexPermissionsMenu(
+                    context,
+                    chatCubit,
+                    onBeforeRestart: onBeforeRestart,
                   ),
-                ] else ...[
-                  PermissionModeChip(
-                    currentMode: permissionMode,
-                    onTap: () => showPermissionModeMenu(
-                      context,
-                      chatCubit,
-                      onBeforeRestart: onBeforeRestart,
-                    ),
+                ),
+              ] else ...[
+                PermissionModeChip(
+                  currentMode: permissionMode,
+                  onTap: () => showPermissionModeMenu(
+                    context,
+                    chatCubit,
+                    onBeforeRestart: onBeforeRestart,
                   ),
-                ],
-                if (!isCodex) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: VerticalDivider(
-                      width: 1,
-                      thickness: 1,
-                      color: cs.outlineVariant.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  SandboxModeChip(
-                    currentMode: sandboxMode,
-                    provider: chatCubit.provider,
-                    onTap: () => showSandboxModeMenu(
-                      context,
-                      chatCubit,
-                      onBeforeRestart: onBeforeRestart,
-                    ),
-                  ),
-                ],
+                ),
               ],
-            ),
+              if (!isCodex) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: cs.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+                SandboxModeChip(
+                  currentMode: sandboxMode,
+                  provider: chatCubit.provider,
+                  onTap: () => showSandboxModeMenu(
+                    context,
+                    chatCubit,
+                    onBeforeRestart: onBeforeRestart,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: _PulsingModeBarSurface(
-        inPlanMode: inPlanMode && isActive,
-        child: bar,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(bottom: BorderSide(color: cs.outlineVariant)),
+      ),
+      child: SingleChildScrollView(
+        key: const ValueKey('session_mode_toolbar'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 3, 12, 8),
+        child: _PulsingModeBarSurface(
+          inPlanMode:
+              inPlanMode &&
+              isActive &&
+              !MediaQuery.disableAnimationsOf(context),
+          child: bar,
+        ),
       ),
     );
   }
@@ -431,6 +432,7 @@ void showCodexPermissionsMenu(
     return;
   }
   final currentMode = chatCubit.state.codexPermissionsMode;
+  final l = AppLocalizations.of(context);
 
   showModalBottomSheet(
     context: context,
@@ -446,7 +448,7 @@ void showCodexPermissionsMenu(
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Permissions',
+                    l.permissionsLabel,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -465,7 +467,7 @@ void showCodexPermissionsMenu(
                               : sheetCs.primary)
                         : sheetCs.onSurfaceVariant,
                   ),
-                  title: Text(mode.label),
+                  title: Text(l.codexPermissionsLabel(mode)),
                   subtitle: Text(
                     _codexPermissionsSubtitle(
                       mode,
@@ -518,7 +520,9 @@ Future<void> _confirmCodexPermissionsModeChange(
       final cs = Theme.of(dialogContext).colorScheme;
       return AlertDialog(
         title: Text(l.changeApprovalPolicyTitle),
-        content: Text(l.changeApprovalPolicyBody(mode.label)),
+        content: Text(
+          l.changeApprovalPolicyBody(l.codexPermissionsLabel(mode)),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -611,7 +615,7 @@ void showSandboxModeMenu(
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Sandbox',
+                  l.sandbox,
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -630,7 +634,7 @@ void showSandboxModeMenu(
                       : _sandboxMenuIconColor(mode, isClaude, sheetCs),
                 ),
                 title: Text(
-                  _sandboxMenuTitle(mode, isClaude),
+                  l.sandboxMenuLabel(mode, isClaude: isClaude),
                   style: TextStyle(
                     color:
                         !isClaude &&
@@ -678,13 +682,6 @@ Color _sandboxMenuIconColor(SandboxMode mode, bool isClaude, ColorScheme cs) {
   return cs.onSurfaceVariant;
 }
 
-String _sandboxMenuTitle(SandboxMode mode, bool isClaude) {
-  if (isClaude) {
-    return mode == SandboxMode.on ? 'Sandbox (Safe Mode)' : 'Standard';
-  }
-  return mode == SandboxMode.on ? 'Sandbox On' : 'Sandbox Off';
-}
-
 String _sandboxMenuSubtitle(
   SandboxMode mode,
   bool isClaude,
@@ -710,9 +707,7 @@ Future<void> _confirmSandboxModeChange(
   Future<void> Function()? onBeforeRestart,
 }) async {
   final l = AppLocalizations.of(context);
-  final modeLabel = isClaude
-      ? (mode == SandboxMode.on ? 'Sandbox (Safe Mode)' : 'Standard')
-      : mode.label;
+  final modeLabel = l.sandboxMenuLabel(mode, isClaude: isClaude);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) {
@@ -752,7 +747,7 @@ void showPermissionModeMenu(
 }) {
   final currentMode = chatCubit.state.permissionMode;
   final l = AppLocalizations.of(context);
-  const purple = Color(0xFFBB86FC);
+  final editsColor = Theme.of(context).colorScheme.primary;
   final appColors = Theme.of(context).extension<AppColors>()!;
   final autoModeColor = Theme.of(context).brightness == Brightness.dark
       ? appColors.warningText
@@ -773,7 +768,7 @@ void showPermissionModeMenu(
         PermissionMode.acceptEdits: (
           icon: Icons.edit_note,
           description: l.permissionAcceptEditsDescription,
-          color: purple,
+          color: editsColor,
         ),
         PermissionMode.plan: (
           icon: Icons.assignment_outlined,
@@ -800,7 +795,7 @@ void showPermissionModeMenu(
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Permission',
+                  l.permission,
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -817,7 +812,7 @@ void showPermissionModeMenu(
                       ? modeDetails[mode]!.color
                       : sheetCs.onSurfaceVariant,
                 ),
-                title: Text(mode.label),
+                title: Text(l.claudePermissionLabel(mode)),
                 subtitle: Text(
                   modeDetails[mode]!.description,
                   style: const TextStyle(fontSize: 12),
@@ -862,7 +857,9 @@ Future<void> _confirmPermissionModeChange(
       final cs = Theme.of(dialogContext).colorScheme;
       return AlertDialog(
         title: Text(l.changePermissionModeTitle),
-        content: Text(l.changePermissionModeBody(mode.label)),
+        content: Text(
+          l.changePermissionModeBody(l.claudePermissionLabel(mode)),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -898,7 +895,7 @@ class PermissionModeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    const purple = Color(0xFFBB86FC);
+    final l = AppLocalizations.of(context);
     final plan = Theme.of(context).extension<AppColors>()!.statusPlan;
     final appColors = Theme.of(context).extension<AppColors>()!;
     final autoModeColor = Theme.of(context).brightness == Brightness.dark
@@ -908,13 +905,29 @@ class PermissionModeChip extends StatelessWidget {
     final (IconData icon, String label, Color fg) = switch (currentMode) {
       PermissionMode.defaultMode => (
         Icons.tune,
-        'Default',
+        l.defaultLabel,
         cs.onSurfaceVariant,
       ),
-      PermissionMode.auto => (Icons.auto_mode_outlined, 'Auto', autoModeColor),
-      PermissionMode.acceptEdits => (Icons.edit_note, 'Edits', purple),
-      PermissionMode.plan => (Icons.assignment_outlined, 'Plan', plan),
-      PermissionMode.bypassPermissions => (Icons.flash_on, 'Bypass', cs.error),
+      PermissionMode.auto => (
+        Icons.auto_mode_outlined,
+        l.permissionAutoMode,
+        autoModeColor,
+      ),
+      PermissionMode.acceptEdits => (
+        Icons.edit_note,
+        l.permissionChipAcceptEdits,
+        cs.primary,
+      ),
+      PermissionMode.plan => (
+        Icons.assignment_outlined,
+        l.permissionPlanMode,
+        plan,
+      ),
+      PermissionMode.bypassPermissions => (
+        Icons.flash_on,
+        l.permissionChipBypass,
+        cs.error,
+      ),
     };
 
     return Material(
@@ -973,9 +986,7 @@ class ExecutionModeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    // Colors aligned with Claude Code CLI
-    const purple = Color(0xFFBB86FC);
-
+    final l = AppLocalizations.of(context);
     final (IconData icon, String label, Color fg) = provider == Provider.codex
         ? _codexPermissionsChipStyle(
             codexPermissionsMode ??
@@ -985,15 +996,24 @@ class ExecutionModeChip extends StatelessWidget {
                   sandboxMode: null,
                 ),
             cs,
+            l,
           )
         : switch (currentMode) {
             ExecutionMode.defaultMode => (
               Icons.tune,
-              'Default',
+              l.defaultLabel,
               cs.onSurfaceVariant,
             ),
-            ExecutionMode.acceptEdits => (Icons.edit_note, 'Edits', purple),
-            ExecutionMode.fullAccess => (Icons.flash_on, 'Full', cs.error),
+            ExecutionMode.acceptEdits => (
+              Icons.edit_note,
+              l.permissionChipAcceptEdits,
+              cs.primary,
+            ),
+            ExecutionMode.fullAccess => (
+              Icons.flash_on,
+              l.fullAccessShort,
+              cs.error,
+            ),
           };
 
     return Material(
@@ -1049,7 +1069,10 @@ class CodexModelChip extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final fg = cs.onSurfaceVariant;
     final label = codexModelDisplayName(model);
-    final suffix = reasoningEffort == null ? '' : ' ${reasoningEffort!.label}';
+    final l = AppLocalizations.of(context);
+    final suffix = reasoningEffort == null
+        ? ''
+        : ' ${l.reasoningLevel(reasoningEffort!)}';
 
     return Material(
       color: Colors.transparent,
@@ -1106,31 +1129,32 @@ String _codexPermissionsSubtitle(
   CodexPermissionsMode.defaultPermissions => l.sandboxRestrictedDescription,
   CodexPermissionsMode.autoReview => l.codexAutoReviewDescription,
   CodexPermissionsMode.fullAccess => l.sandboxNativeCautionDescription,
-  CodexPermissionsMode.custom => 'Codex uses permissions from config.toml',
+  CodexPermissionsMode.custom => l.permissionsFromConfig,
 };
 
 (IconData, String, Color) _codexPermissionsChipStyle(
   CodexPermissionsMode mode,
   ColorScheme cs,
+  AppLocalizations l,
 ) => switch (mode) {
   CodexPermissionsMode.defaultPermissions => (
     _codexPermissionsIcon(mode),
-    'Default',
+    l.defaultLabel,
     cs.onSurfaceVariant,
   ),
   CodexPermissionsMode.autoReview => (
     _codexPermissionsIcon(mode),
-    'Auto Review',
+    l.codexAutoReview,
     cs.primary,
   ),
   CodexPermissionsMode.fullAccess => (
     _codexPermissionsIcon(mode),
-    'Full',
+    l.fullAccessShort,
     cs.error,
   ),
   CodexPermissionsMode.custom => (
     _codexPermissionsIcon(mode),
-    'Custom',
+    l.customPermissionsShort,
     cs.primary,
   ),
 };
@@ -1151,6 +1175,7 @@ class PlanModeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final appColors = Theme.of(context).extension<AppColors>()!;
     final cs = Theme.of(context).colorScheme;
+    final l = AppLocalizations.of(context);
     final fg = enabled ? appColors.statusPlan : cs.onSurfaceVariant;
 
     final chip = Material(
@@ -1165,7 +1190,7 @@ class PlanModeChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                enabled ? 'Plan On' : 'Plan Off',
+                enabled ? l.planOnLabel : l.planOffLabel,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -1203,14 +1228,15 @@ class SandboxModeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final l = AppLocalizations.of(context);
     final isClaude = provider != Provider.codex;
 
     final (IconData icon, String label, Color fg) = switch (currentMode) {
-      SandboxMode.on => (Icons.shield_outlined, 'Sandbox', cs.tertiary),
+      SandboxMode.on => (Icons.shield_outlined, l.sandbox, cs.tertiary),
       SandboxMode.off =>
         isClaude
-            ? (Icons.code, 'Standard', cs.onSurfaceVariant)
-            : (Icons.warning_amber, 'No SB', cs.error),
+            ? (Icons.code, l.sandboxStandard, cs.onSurfaceVariant)
+            : (Icons.warning_amber, l.sandboxChipOff, cs.error),
     };
 
     return Material(

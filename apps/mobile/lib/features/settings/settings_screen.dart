@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../constants/app_constants.dart';
 import '../../constants/feature_flags.dart';
 import '../../l10n/app_localizations.dart';
+import '../../l10n/display_locale.dart';
+import '../../utils/network_endpoint.dart';
 import '../../models/app_icon.dart';
 import '../../models/git_diff_interaction_mode.dart';
 import '../../models/image_paste_shortcut.dart';
@@ -118,11 +119,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!widget.focusSupport || _didHandleSupportFocus) return;
     _didHandleSupportFocus = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (_supportSectionKey.currentContext == null &&
-          _scrollController.hasClients) {
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-        await WidgetsBinding.instance.endOfFrame;
-      }
       if (!mounted) return;
       final targetContext = _supportSectionKey.currentContext;
       if (targetContext == null) {
@@ -294,13 +290,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return ListView(
             key: const PageStorageKey('settings_list'),
             controller: _scrollController,
-            scrollCacheExtent:
-                widget.focusSupport ||
-                    widget.focusConnection ||
-                    widget.focusUsage
-                ? const ScrollCacheExtent.pixels(4096)
-                : null,
-            children: [
+            children: _scrollChildren([
               if (isConnected) ...[
                 Builder(
                   builder: (context) {
@@ -345,10 +335,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Icons.computer_outlined,
                               color: cs.primary,
                             ),
-                            title: const Text('Bridge machine'),
+                            title: Text(l.settingsBridgeMachine),
                             subtitle: Text(
                               machine?.displayName ??
-                                  (bridge.lastUrl ?? 'Not connected'),
+                                  bridgeEndpointLabel(bridge.lastUrl) ??
+                                  l.settingsNotConnected,
                             ),
                           ),
                           Divider(
@@ -448,21 +439,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             context.read<SettingsCubit>().setThemeMode(mode),
                       ),
                     ),
-                    // Language
-                    ListTile(
-                      leading: Icon(Icons.language, color: cs.primary),
-                      title: Text(l.language),
-                      subtitle: Text(
-                        getAppLocaleLabel(context, state.appLocaleId),
+                    // Desktop display language
+                    if (!followsDeviceLanguage)
+                      ListTile(
+                        key: const ValueKey('settings_display_language'),
+                        leading: Icon(Icons.language, color: cs.primary),
+                        title: Text(l.language),
+                        subtitle: Text(
+                          getAppLocaleLabel(context, state.appLocaleId),
+                        ),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: () => showAppLocaleBottomSheet(
+                          context: context,
+                          current: state.appLocaleId,
+                          onChanged: (id) =>
+                              context.read<SettingsCubit>().setAppLocaleId(id),
+                        ),
                       ),
-                      trailing: const Icon(Icons.chevron_right, size: 20),
-                      onTap: () => showAppLocaleBottomSheet(
-                        context: context,
-                        current: state.appLocaleId,
-                        onChanged: (id) =>
-                            context.read<SettingsCubit>().setAppLocaleId(id),
-                      ),
-                    ),
                     Divider(
                       height: 1,
                       indent: 16,
@@ -615,7 +608,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 8),
 
-              _SectionHeader(title: 'AGENTS'),
+              _SectionHeader(title: l.sectionAgents),
               Card(
                 margin: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
@@ -629,16 +622,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Expanded(
                             child: SegmentedButton<EnabledAgentsMode>(
                               key: const ValueKey('enabled_agents_selector'),
-                              segments: const [
+                              segments: [
                                 ButtonSegment(
                                   value: EnabledAgentsMode.both,
-                                  label: Text('Both'),
+                                  label: Text(l.settingsBothAgents),
                                 ),
-                                ButtonSegment(
+                                const ButtonSegment(
                                   value: EnabledAgentsMode.codex,
                                   label: Text('Codex'),
                                 ),
-                                ButtonSegment(
+                                const ButtonSegment(
                                   value: EnabledAgentsMode.claude,
                                   label: Text('Claude'),
                                 ),
@@ -788,35 +781,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               .read<SettingsCubit>()
                               .toggleFcmPrivacy(enabled),
                         ),
-                        Divider(
-                          height: 1,
-                          indent: 16,
-                          endIndent: 16,
-                          color: cs.outlineVariant,
-                        ),
-                        _UpdateNotificationLanguageTile(
-                          syncInProgress: state.fcmSyncInProgress,
-                          onTap: () async {
-                            final cubit = context.read<SettingsCubit>();
-                            await cubit.syncPushLocale();
-                            if (context.mounted) {
-                              final status = cubit.state.fcmStatusKey;
-                              final isSuccess =
-                                  status == FcmStatusKey.enabled ||
-                                  status == FcmStatusKey.enabledPending;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    isSuccess
-                                        ? l.notificationLanguageUpdated
-                                        : l.fcmTokenFailed,
+                        if (!followsDeviceLanguage ||
+                            const {
+                              FcmStatusKey.unavailable,
+                              FcmStatusKey.bridgeNotInitialized,
+                              FcmStatusKey.tokenFailed,
+                              FcmStatusKey.registrationFailed,
+                            }.contains(state.fcmStatusKey)) ...[
+                          Divider(
+                            height: 1,
+                            indent: 16,
+                            endIndent: 16,
+                            color: cs.outlineVariant,
+                          ),
+                          _UpdateNotificationLanguageTile(
+                            syncInProgress: state.fcmSyncInProgress,
+                            onTap: () async {
+                              final cubit = context.read<SettingsCubit>();
+                              await cubit.syncPushLocale();
+                              if (context.mounted && !followsDeviceLanguage) {
+                                final status = cubit.state.fcmStatusKey;
+                                final isSuccess =
+                                    status == FcmStatusKey.enabled ||
+                                    status == FcmStatusKey.enabledPending;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isSuccess
+                                          ? l.notificationLanguageUpdated
+                                          : l.fcmTokenFailed,
+                                    ),
+                                    duration: const Duration(seconds: 2),
                                   ),
-                                  duration: const Duration(seconds: 2),
-                                ),
-                              );
-                            }
-                          },
-                        ),
+                                );
+                              }
+                            },
+                          ),
+                        ],
                       ],
                     ],
                   ),
@@ -841,6 +842,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           SegmentedButton<int>(
+                            key: const ValueKey('indent_size_selector'),
                             segments: const [
                               ButtonSegment(value: 1, label: Text('1')),
                               ButtonSegment(value: 2, label: Text('2')),
@@ -854,7 +856,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               );
                             },
                             showSelectedIcon: false,
-                            style: ButtonStyle(
+                            style: const ButtonStyle(
                               visualDensity: VisualDensity.compact,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
@@ -1250,9 +1252,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Text(
                       'ccpocket',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -1265,11 +1266,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 32),
-            ],
+            ]),
           );
         },
       ),
     );
+  }
+
+  List<Widget> _scrollChildren(List<Widget> sections) {
+    if (!widget.focusConnection && !widget.focusSupport && !widget.focusUsage) {
+      return sections;
+    }
+
+    // Deep links need their target laid out before ensureVisible runs.
+    return [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: sections,
+      ),
+    ];
   }
 
   static String _getThemeLabel(BuildContext context, ThemeMode mode) {
@@ -1427,18 +1442,10 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.8,
-          color: cs.onSurfaceVariant,
-        ),
-      ),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 8),
+      child: Text(title, style: theme.textTheme.titleMedium),
     );
   }
 }
@@ -1580,16 +1587,14 @@ class _BridgeUpdateStatusTile extends StatelessWidget {
                 children: [
                   Text(
                     l.bridgeUpdateSetupTitle,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     l.bridgeUpdateSetupDescription,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: cs.onSurfaceVariant),
                   ),
                   const SizedBox(height: 20),
                   _BridgeUpdateSetupStep(
@@ -1614,9 +1619,8 @@ class _BridgeUpdateStatusTile extends StatelessWidget {
                     ),
                     child: SelectableText(
                       l.bridgeUpdateSetupCommand,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodyMedium?.copyWith(fontFamily: 'monospace'),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(fontFamily: 'monospace'),
                     ),
                   ),
                 ],
@@ -1745,8 +1749,12 @@ class _UpdateNotificationLanguageTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return ListTile(
-      leading: const Icon(Icons.translate_outlined),
-      title: Text(l.updateNotificationLanguage),
+      leading: Icon(
+        followsDeviceLanguage ? Icons.refresh : Icons.translate_outlined,
+      ),
+      title: Text(
+        followsDeviceLanguage ? l.retry : l.updateNotificationLanguage,
+      ),
       trailing: syncInProgress
           ? const SizedBox(
               width: 20,
@@ -1882,9 +1890,8 @@ class _TextScaleTile extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       l.textDensityDescription,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),

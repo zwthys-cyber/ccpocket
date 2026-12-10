@@ -9,13 +9,19 @@ import {
   buildAskUserAnswers,
   resolvePermissionMode,
   ACCEPT_EDITS_AUTO_APPROVE,
+  buildSessionToolServer,
   extractTokenUsage,
   buildThinkingOptions,
+  extractStreamingToolHint,
   isFileEditToolName,
   sdkMessageToServerMessage,
+  sdkMessageToServerMessages,
   hasExplicitClaudeCredential,
   isClaudeOAuthOptInEnabled,
+  canStartClaudeSdk,
   listAvailableClaudeModels,
+  stripClaudeModelPricing,
+  backgroundTasksFromSdk,
   SdkProcess,
 } from "./sdk-process.js";
 import type { ServerMessage } from "./parser.js";
@@ -28,6 +34,44 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>()),
   query: mockSdkQuery,
 }));
+
+// ---- Session tools ----
+
+describe("buildSessionToolServer", () => {
+  const host = {
+    definitions: [
+      { name: "list_sessions", description: "List", params: {}, readOnly: true },
+      {
+        name: "send_message",
+        description: "Send",
+        params: {
+          to: { type: "string" as const, description: "who", required: true },
+          expect_reply: { type: "boolean" as const, description: "reply?" },
+        },
+      },
+    ],
+    call: vi.fn(async () => ({ text: "ok" })),
+  };
+
+  it("allows the Bridge's own tools up front, outside the permission flow", () => {
+    const built = buildSessionToolServer(host);
+    expect(built.allowedTools).toEqual([
+      "mcp__ccpocket__list_sessions",
+      "mcp__ccpocket__send_message",
+    ]);
+    expect(Object.keys(built.mcpServers)).toEqual(["ccpocket"]);
+    expect(built.mcpServers.ccpocket).toMatchObject({
+      type: "sdk",
+      name: "ccpocket",
+    });
+  });
+
+  it("makes a new server for every query", () => {
+    expect(buildSessionToolServer(host).mcpServers.ccpocket.instance).not.toBe(
+      buildSessionToolServer(host).mcpServers.ccpocket.instance,
+    );
+  });
+});
 
 // ---- ACCEPT_EDITS_AUTO_APPROVE ----
 
@@ -234,15 +278,18 @@ describe("extractTokenUsage", () => {
 });
 
 describe("buildThinkingOptions", () => {
-  it("forces adaptive thinking for claude-opus-4-7", () => {
+  it("forces adaptive summarized thinking for claude-opus-4-7+", () => {
     expect(buildThinkingOptions("claude-opus-4-7")).toEqual({
-      thinking: { type: "adaptive" },
+      thinking: { type: "adaptive", display: "summarized" },
+    });
+    expect(buildThinkingOptions("claude-opus-4-8")).toEqual({
+      thinking: { type: "adaptive", display: "summarized" },
     });
   });
 
-  it("forces adaptive thinking for claude-opus-4-7[1m]", () => {
+  it("forces adaptive summarized thinking for claude-opus-4-7[1m]", () => {
     expect(buildThinkingOptions("claude-opus-4-7[1m]")).toEqual({
-      thinking: { type: "adaptive" },
+      thinking: { type: "adaptive", display: "summarized" },
     });
   });
 
@@ -287,6 +334,32 @@ describe("sdkMessageToServerMessage", () => {
       };
 
       expect(sdkMessageToServerMessage(sdkMsg as any)).toBeNull();
+    });
+
+    it("delivers narration thinking as visible text", () => {
+      const sdkMsg = {
+        type: "assistant" as const,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "" },
+            { type: "thinking", thinking: "Tag is missing; releasing now.\n\n" },
+            { type: "tool_use", id: "tu-1", name: "Bash", input: {} },
+          ],
+        },
+        narration_block_indexes: [1],
+        session_id: "test-session",
+      };
+
+      expect(sdkMessageToServerMessage(sdkMsg as any)).toMatchObject({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "text", text: "Tag is missing; releasing now." },
+            { type: "tool_use", id: "tu-1" },
+          ],
+        },
+      });
     });
   });
 
@@ -833,9 +906,263 @@ describe("SdkProcess.approveAlways", () => {
   });
 });
 
-describe("SdkProcess input dispatch", () => {
-  it("queues and requests interrupt while a turn is running", () => {
+describe("SdkProcess settings", () => {
+  it("keeps the model when a later flag update fails", async () => {
     const proc = new SdkProcess();
+    (proc as any).queryInstance = {
+      setModel: vi.fn(async () => {}),
+      applyFlagSettings: vi.fn(async () => {
+        throw new Error("flags rejected");
+      }),
+    };
+    (proc as any)._settings = { model: "sonnet", effort: "high" };
+    await expect(
+      proc.updateSettings({ model: "opus", effort: "low" }),
+    ).rejects.toThrow("flags rejected");
+    expect(proc.settings).toEqual({ model: "opus", effort: "high" });
+  });
+
+  it("announces input_ready after a result publishes idle", () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal._status = "running";
+    internal.queryInstance = {};
+    const order: string[] = [];
+    proc.on("message", (m: any) => {
+      if (m.type === "status") order.push(`status:${m.status}`);
+    });
+    proc.on("input_ready", () => order.push("input_ready"));
+    internal.updateStatusFromMessage({ type: "result", subtype: "success" });
+    expect(order).toEqual(["status:idle", "input_ready"]);
+
+    internal._status = "running";
+    internal.stopped = true;
+    order.length = 0;
+    internal.updateStatusFromMessage({ type: "result", subtype: "success" });
+    expect(order).toEqual(["status:idle"]);
+  });
+
+  it("keeps idle status when the CLI echoes a local model command", () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal._status = "idle";
+    internal.updateStatusFromMessage({
+      type: "user",
+      message: {
+        role: "user",
+        content:
+          "<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>",
+      },
+    });
+    expect(proc.status).toBe("idle");
+
+    internal.updateStatusFromMessage({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }],
+      },
+    });
+    expect(proc.status).toBe("running");
+  });
+
+  it("applies only changed model, effort and fast mode", async () => {
+    const proc = new SdkProcess();
+    const setModel = vi.fn(async () => {});
+    const applyFlagSettings = vi.fn(async () => {});
+    (proc as any).queryInstance = { setModel, applyFlagSettings };
+    (proc as any)._settings = { model: "sonnet", effort: "high" };
+
+    await proc.updateSettings({ model: "opus", effort: "high", fastMode: true });
+    expect(setModel).toHaveBeenCalledWith("opus");
+    // Effort is re-applied after a model switch so the new model uses it.
+    expect(applyFlagSettings).toHaveBeenCalledWith({
+      effortLevel: "high",
+      fastMode: true,
+    });
+    expect(proc.settings).toEqual({ model: "opus", effort: "high", fastMode: true });
+
+    setModel.mockClear();
+    applyFlagSettings.mockClear();
+    await proc.updateSettings({ effort: "low" });
+    expect(setModel).not.toHaveBeenCalled();
+    expect(applyFlagSettings).toHaveBeenCalledWith({ effortLevel: "low" });
+
+    applyFlagSettings.mockClear();
+    await proc.updateSettings({ fastMode: true });
+    expect(applyFlagSettings).not.toHaveBeenCalled();
+  });
+
+  it("toggles ultracode and keeps it on across effort and model changes", async () => {
+    const proc = new SdkProcess();
+    const setModel = vi.fn(async () => {});
+    const applyFlagSettings = vi.fn(async () => {});
+    (proc as any).queryInstance = { setModel, applyFlagSettings };
+    (proc as any)._settings = { model: "opus", effort: "high" };
+
+    await proc.updateSettings({ ultracode: true });
+    expect(applyFlagSettings).toHaveBeenCalledWith({ ultracode: true });
+    expect(proc.settings.ultracode).toBe(true);
+
+    // An effort change alone would turn ultracode off in Claude Code.
+    applyFlagSettings.mockClear();
+    await proc.updateSettings({ effort: "max" });
+    expect(applyFlagSettings).toHaveBeenCalledWith({
+      effortLevel: "max",
+      ultracode: true,
+    });
+
+    applyFlagSettings.mockClear();
+    await proc.updateSettings({ model: "sonnet" });
+    expect(applyFlagSettings).toHaveBeenCalledWith({ ultracode: true });
+
+    applyFlagSettings.mockClear();
+    await proc.updateSettings({ effort: "max", ultracode: true });
+    expect(applyFlagSettings).not.toHaveBeenCalled();
+
+    await proc.updateSettings({ ultracode: false });
+    expect(applyFlagSettings).toHaveBeenCalledWith({ ultracode: false });
+    expect(proc.settings.ultracode).toBe(false);
+  });
+
+  it("keeps ultracode off when Claude Code rejects it", async () => {
+    const proc = new SdkProcess();
+    (proc as any).queryInstance = {
+      setModel: vi.fn(),
+      applyFlagSettings: vi.fn(async () => {
+        throw new Error("ultracode is not available for this session");
+      }),
+    };
+    (proc as any)._settings = { model: "haiku" };
+    await expect(proc.updateSettings({ ultracode: true })).rejects.toThrow(
+      "ultracode is not available",
+    );
+    expect(proc.settings).toEqual({ model: "haiku" });
+  });
+
+  it("maps the default model to the SDK default", async () => {
+    const proc = new SdkProcess();
+    const setModel = vi.fn(async () => {});
+    (proc as any).queryInstance = { setModel, applyFlagSettings: vi.fn() };
+    (proc as any)._settings = { model: "opus" };
+    await proc.updateSettings({ model: "default" });
+    expect(setModel).toHaveBeenCalledWith(undefined);
+    expect(proc.settings.model).toBe("default");
+  });
+
+  it("keeps settings unchanged when the SDK rejects the change", async () => {
+    const proc = new SdkProcess();
+    (proc as any).queryInstance = {
+      setModel: vi.fn(async () => {
+        throw new Error("bad model");
+      }),
+      applyFlagSettings: vi.fn(),
+    };
+    (proc as any)._settings = { model: "sonnet" };
+    await expect(proc.updateSettings({ model: "nope" })).rejects.toThrow(
+      "bad model",
+    );
+    expect(proc.settings).toEqual({ model: "sonnet" });
+  });
+});
+
+describe("SdkProcess input dispatch", () => {
+  // Input is only accepted while a query exists.
+  const processWithQuery = () => {
+    const proc = new SdkProcess();
+    (proc as any).queryInstance = {
+      close: vi.fn(),
+      interrupt: vi.fn(() => Promise.resolve()),
+    };
+    return proc;
+  };
+
+  it("drops input when no query is running", () => {
+    const proc = new SdkProcess();
+
+    expect(proc.dispatchInput("lost")).toEqual({
+      queued: false,
+      shouldInterrupt: false,
+    });
+    expect(
+      proc.dispatchInputWithImages("lost", [
+        { base64: "aGk=", mimeType: "image/png" },
+      ]),
+    ).toEqual({ queued: false, shouldInterrupt: false });
+    expect(proc.hasInputQueue).toBe(false);
+    expect(proc.status).toBe("idle");
+  });
+
+  it("does not hand input sent after stop to the next start", () => {
+    const proc = processWithQuery();
+    proc.stop();
+
+    proc.dispatchInput("after stop");
+
+    expect(proc.hasInputQueue).toBe(false);
+  });
+
+  it("steers into a running turn with next priority and no status change", () => {
+    const proc = processWithQuery();
+    const resolve = vi.fn();
+    const internal = proc as any;
+    internal._status = "running";
+    internal.userMessageResolve = resolve;
+
+    expect(proc.steerInput("also do this")).toBe(true);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.calls[0][0]).toMatchObject({
+      priority: "next",
+      message: { content: [{ type: "text", text: "also do this" }] },
+    });
+    expect(proc.hasInputQueue).toBe(false);
+    expect(proc.status).toBe("running");
+  });
+
+  it("buffers a steer until the stream pulls during the same turn", async () => {
+    const proc = processWithQuery();
+    const internal = proc as any;
+    internal._status = "running";
+    internal.userMessageResolve = null;
+
+    expect(proc.steerInput("buffered")).toBe(true);
+    const stream = internal.createUserMessageStream();
+    const next = await stream.next();
+    expect(next.value).toMatchObject({
+      priority: "next",
+      message: { content: [{ type: "text", text: "buffered" }] },
+    });
+  });
+
+  it("sends a buffered steer as a normal prompt when the turn already ended", async () => {
+    const proc = processWithQuery();
+    const internal = proc as any;
+    internal._status = "running";
+    internal.userMessageResolve = null;
+    proc.steerInput("late steer");
+    internal._status = "idle";
+
+    const stream = internal.createUserMessageStream();
+    const next = await stream.next();
+    expect(next.value.priority).toBeUndefined();
+    expect(proc.status).toBe("running");
+  });
+
+  it("sends steer input normally when no turn is active", () => {
+    const proc = processWithQuery();
+    const resolve = vi.fn();
+    const internal = proc as any;
+    internal._status = "idle";
+    internal.userMessageResolve = resolve;
+
+    expect(proc.steerInput("start a turn")).toBe(false);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.calls[0][0].priority).toBeUndefined();
+    expect(proc.status).toBe("running");
+  });
+
+  it("queues and requests interrupt while a turn is running", () => {
+    const proc = processWithQuery();
     const resolve = vi.fn();
     const internal = proc as any;
     internal._status = "running";
@@ -850,7 +1177,7 @@ describe("SdkProcess input dispatch", () => {
   });
 
   it("queues without interrupting while approval is pending", () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const resolve = vi.fn();
     const internal = proc as any;
     internal._status = "waiting_approval";
@@ -866,7 +1193,7 @@ describe("SdkProcess input dispatch", () => {
   it.each(["starting", "idle"])(
     "delivers directly through the ready resolver while %s",
     (status) => {
-      const proc = new SdkProcess();
+      const proc = processWithQuery();
       const resolve = vi.fn();
       const internal = proc as any;
       internal._status = status;
@@ -883,7 +1210,7 @@ describe("SdkProcess input dispatch", () => {
   );
 
   it("applies the running policy to image input", () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const resolve = vi.fn();
     const internal = proc as any;
     internal._status = "running";
@@ -898,7 +1225,7 @@ describe("SdkProcess input dispatch", () => {
   });
 
   it("marks directly delivered image input as running", () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const resolve = vi.fn();
     const internal = proc as any;
     internal._status = "idle";
@@ -914,7 +1241,7 @@ describe("SdkProcess input dispatch", () => {
   });
 
   it("drains queued input FIFO one item per result when a consumer is waiting", () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const internal = proc as any;
     const firstResolve = vi.fn();
     internal._status = "running";
@@ -946,7 +1273,7 @@ describe("SdkProcess input dispatch", () => {
   });
 
   it("keeps queued input until a consumer is waiting", () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const internal = proc as any;
     internal._status = "running";
     internal.userMessageResolve = null;
@@ -958,7 +1285,7 @@ describe("SdkProcess input dispatch", () => {
   });
 
   it("drains only one queued item per result with a greedy stream consumer", async () => {
-    const proc = new SdkProcess();
+    const proc = processWithQuery();
     const internal = proc as any;
     internal._status = "running";
 
@@ -1006,6 +1333,200 @@ describe("SdkProcess input dispatch", () => {
 
 });
 
+describe("subagent frames", () => {
+  const agentToolUse = (id: string) => ({
+    type: "assistant",
+    parent_tool_use_id: null,
+    message: {
+      id: `msg-${id}`,
+      role: "assistant",
+      content: [{ type: "tool_use", id, name: "Agent", input: {} }],
+    },
+  });
+  const toolResult = (toolUseId: string, parent: string | null) => ({
+    type: "user",
+    parent_tool_use_id: parent,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: toolUseId, content: "ok" }],
+    },
+  });
+  const userText = (text: string, parent: string | null) => ({
+    type: "user",
+    parent_tool_use_id: parent,
+    message: { role: "user", content: [{ type: "text", text }] },
+  });
+  const subagentAssistant = (parent: string, toolUseId: string) => ({
+    type: "assistant",
+    parent_tool_use_id: parent,
+    message: {
+      id: `msg-sub-${toolUseId}`,
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "subagent thinking" },
+        { type: "text", text: "Now the SDK d.ts." },
+        { type: "tool_use", id: toolUseId, name: "Bash", input: {} },
+      ],
+    },
+  });
+  const result = {
+    type: "result",
+    subtype: "success",
+    result: "Done",
+    duration_ms: 1,
+    session_id: "main",
+  };
+
+  async function runFrames(
+    proc: SdkProcess,
+    frames: Array<Record<string, unknown> | (() => void)>,
+  ): Promise<ServerMessage[]> {
+    const internal = proc as any;
+    const messages: ServerMessage[] = [];
+    proc.on("message", (message) => messages.push(message));
+    internal.authClassification = "subscription";
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        for (const frame of frames) {
+          if (typeof frame === "function") {
+            frame();
+          } else {
+            yield frame;
+          }
+        }
+      },
+    };
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+    return messages;
+  }
+
+  it("keeps only tool activity from a subagent frame", () => {
+    expect(
+      sdkMessageToServerMessage(subagentAssistant("toolu_agent", "toolu_sub") as any),
+    ).toEqual(
+      expect.objectContaining({
+        type: "assistant",
+        message: expect.objectContaining({
+          content: [{ type: "tool_use", id: "toolu_sub", name: "Bash", input: {} }],
+        }),
+      }),
+    );
+    expect(
+      sdkMessageToServerMessage(toolResult("toolu_sub", "toolu_agent") as any),
+    ).toEqual(expect.objectContaining({ type: "tool_result", toolUseId: "toolu_sub" }));
+  });
+
+  it("does not turn subagent prompts, interrupts or deltas into main messages", () => {
+    expect(
+      sdkMessageToServerMessage(
+        userText("[Request interrupted by user]", "toolu_agent") as any,
+      ),
+    ).toBeNull();
+    expect(
+      sdkMessageToServerMessage(userText("Repository: ...", "toolu_agent") as any),
+    ).toBeNull();
+    expect(
+      sdkMessageToServerMessage({
+        type: "assistant",
+        parent_tool_use_id: "toolu_agent",
+        message: { role: "assistant", content: [{ type: "text", text: "narration" }] },
+      } as any),
+    ).toBeNull();
+    expect(
+      sdkMessageToServerMessage({
+        type: "stream_event",
+        parent_tool_use_id: "toolu_agent",
+        event: {
+          type: "content_block_delta",
+          delta: { type: "text_delta", text: "sub" },
+        },
+      } as any),
+    ).toBeNull();
+  });
+
+  it("forwards foreground subagent tool activity while the main turn runs", async () => {
+    const proc = new SdkProcess();
+    (proc as any)._status = "running";
+
+    const messages = await runFrames(proc, [
+      agentToolUse("toolu_fg"),
+      userText("Investigate the bridge", "toolu_fg"),
+      subagentAssistant("toolu_fg", "toolu_s1"),
+      toolResult("toolu_s1", "toolu_fg"),
+      toolResult("toolu_fg", null),
+      result,
+    ]);
+
+    expect(messages.filter((m) => m.type === "user_input")).toEqual([]);
+    expect(messages).toContainEqual(
+      expect.objectContaining({ type: "tool_result", toolUseId: "toolu_s1" }),
+    );
+    const subagentAssistantMessage = messages.find(
+      (m) =>
+        m.type === "assistant" &&
+        (m.message.content as Array<{ id?: string }>).some(
+          (block) => block.id === "toolu_s1",
+        ),
+    );
+    expect(subagentAssistantMessage).toEqual(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          content: [{ type: "tool_use", id: "toolu_s1", name: "Bash", input: {} }],
+        }),
+      }),
+    );
+  });
+
+  it("keeps an idle session idle while a background agent works", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal._status = "running";
+    let statusAfterBackgroundFrames: string | undefined;
+    let dispatch: { queued: boolean; shouldInterrupt: boolean } | undefined;
+    const resolve = vi.fn();
+
+    const messages = await runFrames(proc, [
+      agentToolUse("toolu_bg"),
+      // Background agents return a placeholder tool_result immediately.
+      toolResult("toolu_bg", null),
+      result,
+      subagentAssistant("toolu_bg", "toolu_bg_s1"),
+      toolResult("toolu_bg_s1", "toolu_bg"),
+      userText("[Request interrupted by user]", "toolu_bg"),
+      () => {
+        statusAfterBackgroundFrames = proc.status;
+        internal.userMessageResolve = resolve;
+        dispatch = proc.dispatchInput("follow up");
+      },
+    ]);
+
+    expect(statusAfterBackgroundFrames).toBe("idle");
+    expect(dispatch).toEqual({ queued: false, shouldInterrupt: false });
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(messages.filter((m) => m.type === "user_input")).toEqual([]);
+    expect(messages).not.toContainEqual(
+      expect.objectContaining({ type: "tool_result", toolUseId: "toolu_bg_s1" }),
+    );
+  });
+
+  it("drops subagent frames once their Agent call has returned mid-turn", async () => {
+    const proc = new SdkProcess();
+    (proc as any)._status = "running";
+
+    const messages = await runFrames(proc, [
+      agentToolUse("toolu_bg"),
+      toolResult("toolu_bg", null),
+      subagentAssistant("toolu_bg", "toolu_bg_s1"),
+      toolResult("toolu_bg_s1", "toolu_bg"),
+      result,
+    ]);
+
+    expect(messages).not.toContainEqual(
+      expect.objectContaining({ type: "tool_result", toolUseId: "toolu_bg_s1" }),
+    );
+  });
+});
+
 describe("SdkProcess Claude authentication", () => {
   // A fresh empty directory per test points Bedrock detection away from the
   // host's real Claude Code settings and from anything another run left behind.
@@ -1018,6 +1539,7 @@ describe("SdkProcess Claude authentication", () => {
     vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "");
     vi.stubEnv("BRIDGE_ALLOW_CLAUDE_OAUTH", "");
     vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "");
+    vi.stubEnv("CLAUDE_CODE_USE_VERTEX", "");
     vi.stubEnv("CLAUDE_CONFIG_DIR", claudeConfigDir);
   });
 
@@ -1125,6 +1647,14 @@ describe("SdkProcess Claude authentication", () => {
     expect(isClaudeOAuthOptInEnabled({ CLAUDE_CODE_USE_BEDROCK: "1" })).toBe(false);
   });
 
+  it("allows startup in Vertex AI mode without an Anthropic credential", () => {
+    const env = { CLAUDE_CONFIG_DIR: claudeConfigDir };
+    expect(canStartClaudeSdk({ ...env, CLAUDE_CODE_USE_VERTEX: "1" })).toBe(true);
+    expect(canStartClaudeSdk({ ...env, CLAUDE_CODE_USE_VERTEX: "true" })).toBe(true);
+    expect(canStartClaudeSdk({ ...env, CLAUDE_CODE_USE_VERTEX: "0" })).toBe(false);
+    expect(canStartClaudeSdk(env)).toBe(false);
+  });
+
   it("starts a session in Amazon Bedrock mode without Anthropic credentials", async () => {
     vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
     const proc = new SdkProcess();
@@ -1164,11 +1694,66 @@ describe("SdkProcess Claude authentication", () => {
     await vi.waitFor(() => expect(exits).toEqual([0]));
 
     expect(mockSdkQuery).toHaveBeenCalledOnce();
+    // Sessions run with the same system prompt as the `claude` CLI.
+    expect(mockSdkQuery.mock.calls[0][0].options.systemPrompt).toEqual({
+      type: "preset",
+      preset: "claude_code",
+    });
     expect(proc.sessionId).toBe("bedrock-session");
     expect(messages).toContainEqual(expect.objectContaining({
       type: "system",
       subtype: "init",
       sessionId: "bedrock-session",
+    }));
+    expect(messages).not.toContainEqual(expect.objectContaining({
+      type: "error",
+    }));
+  });
+
+  it("starts a session in Vertex AI mode without Anthropic credentials", async () => {
+    vi.stubEnv("CLAUDE_CODE_USE_VERTEX", "1");
+    const proc = new SdkProcess();
+    const messages: ServerMessage[] = [];
+    const exits: Array<number | null> = [];
+    proc.on("message", (message) => messages.push(message));
+    proc.on("exit", (code) => exits.push(code));
+
+    mockSdkQuery.mockReturnValueOnce({
+      async *[Symbol.asyncIterator]() {
+        yield {
+          type: "system",
+          subtype: "init",
+          session_id: "vertex-session",
+          model: "claude-sonnet-4-6",
+          // Requests are signed with Google Cloud credentials instead of an
+          // Anthropic credential, so there is no apiKeySource either.
+          apiKeySource: "none",
+        };
+        yield {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          duration_ms: 100,
+          session_id: "vertex-session",
+        };
+      },
+      close: vi.fn(),
+      supportedCommands: vi.fn().mockResolvedValue([]),
+      initializationResult: vi.fn().mockResolvedValue({
+        account: { apiProvider: "vertex" },
+        models: [],
+      }),
+    });
+
+    proc.start(process.cwd());
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+
+    expect(mockSdkQuery).toHaveBeenCalledOnce();
+    expect(proc.sessionId).toBe("vertex-session");
+    expect(messages).toContainEqual(expect.objectContaining({
+      type: "system",
+      subtype: "init",
+      sessionId: "vertex-session",
     }));
     expect(messages).not.toContainEqual(expect.objectContaining({
       type: "error",
@@ -1258,6 +1843,42 @@ describe("SdkProcess Claude authentication", () => {
       "BRIDGE_ALLOW_CLAUDE_OAUTH=1",
     );
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("keeps model descriptions without per-token pricing", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
+    mockSdkQuery.mockReturnValueOnce({
+      async *[Symbol.asyncIterator]() {},
+      close: vi.fn(),
+      initializationResult: vi.fn().mockResolvedValue({
+        account: { apiKeySource: "ANTHROPIC_API_KEY" },
+        models: [
+          {
+            value: "haiku",
+            displayName: "Haiku",
+            description:
+              "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+          },
+          { value: "opus", displayName: "Opus", description: "$4/$20 per Mtok" },
+        ],
+      }),
+    });
+
+    const models = await listAvailableClaudeModels();
+    expect(models[0]).toEqual(expect.objectContaining({
+      model: "haiku",
+      displayName: "Haiku",
+      description: "Haiku 5.5 · Fastest for quick answers",
+    }));
+    expect(models[1]).not.toHaveProperty("description");
+  });
+
+  it("strips pricing segments from model descriptions", () => {
+    expect(stripClaudeModelPricing(
+      "Use the default model (currently Opus 5.5) · $4/$20 per Mtok",
+    )).toBe("Use the default model (currently Opus 5.5)");
+    expect(stripClaudeModelPricing("Sonnet 5.5 · Efficient for routine tasks"))
+      .toBe("Sonnet 5.5 · Efficient for routine tasks");
   });
 
   it("lists models from OAuth only after explicit opt-in", async () => {
@@ -1662,6 +2283,113 @@ describe("SdkProcess Claude authentication", () => {
     ]);
   });
 
+  it("emits one compaction marker carrying the following summary", async () => {
+    const init = {
+      type: "system",
+      subtype: "init",
+      session_id: "compact-session",
+      model: "claude-haiku-5-5",
+      apiKeySource: "api_key",
+    };
+    // Frame order captured from a real `/compact` run.
+    const { messages } = await runSdkMessages([
+      init,
+      { type: "system", subtype: "status", status: "compacting", session_id: "compact-session" },
+      {
+        type: "system",
+        subtype: "status",
+        status: null,
+        compact_result: "success",
+        session_id: "compact-session",
+      },
+      init,
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        session_id: "compact-session",
+        uuid: "boundary-1",
+        compact_metadata: {
+          trigger: "manual",
+          pre_tokens: 21935,
+          post_tokens: 7722,
+          duration_ms: 5995,
+        },
+      },
+      {
+        type: "user",
+        isSynthetic: true,
+        session_id: "compact-session",
+        parent_tool_use_id: null,
+        message: {
+          role: "user",
+          content:
+            "This session is being continued from a previous conversation.\n\nSummary:\n1. Reply with ok.",
+        },
+      },
+      {
+        type: "user",
+        isReplay: true,
+        session_id: "compact-session",
+        parent_tool_use_id: null,
+        message: { role: "user", content: "<local-command-stdout>Compacted </local-command-stdout>" },
+      },
+    ]);
+
+    const markers = messages.filter((m) => m.type === "context_compaction");
+    expect(markers).toEqual([
+      expect.objectContaining({
+        type: "context_compaction",
+        provider: "claude",
+        id: "boundary-1",
+        trigger: "manual",
+        preTokens: 21935,
+        postTokens: 7722,
+        summary: "1. Reply with ok.",
+      }),
+    ]);
+    // The boundary no longer re-broadcasts a stale "compacting" status.
+    const statusMessages = messages
+      .filter((m) => m.type === "status")
+      .map((m) => (m as { status: string }).status);
+    expect(statusMessages.lastIndexOf("compacting")).toBeLessThan(
+      messages.findIndex((m) => m.type === "context_compaction"),
+    );
+  });
+
+  it("emits a compaction marker without summary when none follows", async () => {
+    const { messages } = await runSdkMessages([
+      {
+        type: "system",
+        subtype: "init",
+        session_id: "compact-session-2",
+        model: "claude-haiku-5-5",
+        apiKeySource: "api_key",
+      },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        session_id: "compact-session-2",
+        uuid: "boundary-2",
+        compact_metadata: { trigger: "auto", pre_tokens: 1000 },
+      },
+      {
+        type: "result",
+        subtype: "success",
+        result: "",
+        session_id: "compact-session-2",
+        total_cost_usd: 0,
+        duration_ms: 1,
+      },
+    ]);
+
+    const markerIndex = messages.findIndex((m) => m.type === "context_compaction");
+    expect(messages[markerIndex]).toEqual(
+      expect.objectContaining({ id: "boundary-2", trigger: "auto", preTokens: 1000 }),
+    );
+    expect(messages[markerIndex]).not.toHaveProperty("summary");
+    expect(markerIndex).toBeLessThan(messages.findIndex((m) => m.type === "result"));
+  });
+
   it("preserves partial assistant text and surfaces its typed error once", async () => {
     const { messages } = await runSdkMessages([
       {
@@ -1769,6 +2497,36 @@ describe("SdkProcess Claude authentication", () => {
     expect(messages.filter((message) => message.type === "error")).toEqual([
       expect.objectContaining({ errorCode: "auth_token_expired" }),
     ]);
+  });
+
+  it("settles requests and drops input state when the SDK stream ends by itself", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
+    const proc = new SdkProcess();
+    const exits: Array<number | null> = [];
+    proc.on("exit", (code) => exits.push(code));
+    let asked: Promise<unknown> | undefined;
+    mockSdkQuery.mockImplementationOnce((args: any) => ({
+      async *[Symbol.asyncIterator]() {
+        asked = args.options.canUseTool(
+          "Bash",
+          { command: "ls" },
+          { signal: new AbortController().signal, toolUseID: "tool-1" },
+        );
+        // Park a resolver the way the SDK does while it waits for input.
+        void args.prompt[Symbol.asyncIterator]().next();
+        await Promise.resolve();
+      },
+      close: vi.fn(),
+      supportedCommands: vi.fn().mockResolvedValue([]),
+    }));
+
+    proc.start(process.cwd());
+    await vi.waitFor(() => expect(exits).toEqual([0]), { timeout: 2000 });
+
+    await expect(asked).resolves.toMatchObject({ behavior: "deny" });
+    expect(proc.getPendingPermissions()).toEqual([]);
+    expect((proc as any).userMessageResolve).toBeNull();
+    expect(proc.status).toBe("idle");
   });
 
   it("flushes a typed assistant error instead of duplicating an iterator failure", async () => {
@@ -2444,5 +3202,680 @@ describe("SdkProcess.setPermissionMode", () => {
 
     await expect(proc.setPermissionMode("default")).resolves.toBeUndefined();
     expect(proc.permissionMode).toBe("default");
+  });
+});
+
+describe("Claude interrupt marker", () => {
+  it.each(["[Request interrupted by user]", "[Request interrupted by user for tool use]"])(
+    "marks %s as synthetic",
+    (text) => {
+      expect(
+        sdkMessageToServerMessage({
+          type: "user",
+          parent_tool_use_id: null,
+          message: { role: "user", content: [{ type: "text", text }] },
+        } as any),
+      ).toEqual(expect.objectContaining({ type: "user_input", isSynthetic: true }));
+    },
+  );
+});
+
+describe("Claude result cost", () => {
+  it("reports per-turn cost from the cumulative total_cost_usd", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    const messages: ServerMessage[] = [];
+    proc.on("message", (message) => messages.push(message));
+    internal.authClassification = "api_key";
+    internal._status = "running";
+    const result = (total: number) => ({
+      type: "result",
+      subtype: "success",
+      result: "Done",
+      total_cost_usd: total,
+      duration_ms: 1,
+      session_id: "main",
+    });
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield result(1.8774);
+        yield result(2.1183);
+        // A smaller total means the CLI reset it (e.g. /clear).
+        yield result(0.05);
+      },
+    };
+
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+
+    expect(
+      messages
+        .filter((m) => m.type === "result")
+        .map((m) => (m as { cost?: number }).cost),
+    ).toEqual([1.8774, 0.2409, 0.05]);
+  });
+});
+
+describe("Claude per-turn init", () => {
+  it("does not drop a running turn to idle when init arrives", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal.authClassification = "api_key";
+    internal._status = "starting";
+    const init = {
+      type: "system",
+      subtype: "init",
+      session_id: "main",
+      model: "m",
+      apiKeySource: "ANTHROPIC_API_KEY",
+    };
+    const observed: string[] = [];
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield init;
+        observed.push(proc.status);
+        internal.setStatus("running");
+        yield init;
+        observed.push(proc.status);
+      },
+    };
+
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+
+    expect(observed).toEqual(["idle", "running"]);
+  });
+});
+
+describe("Claude server tool blocks", () => {
+  it("drops content blocks clients cannot render", () => {
+    expect(
+      sdkMessageToServerMessage({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "server_tool_use", id: "srvtoolu_1", name: "advisor", input: {} },
+            { type: "advisor_tool_result", tool_use_id: "srvtoolu_1", content: {} },
+            { type: "text", text: "Next step" },
+          ],
+        },
+      } as any),
+    ).toEqual(
+      expect.objectContaining({
+        type: "assistant",
+        message: expect.objectContaining({
+          content: [{ type: "text", text: "Next step" }],
+        }),
+      }),
+    );
+  });
+
+  it("drops an assistant frame that only carries server tool blocks", () => {
+    expect(
+      sdkMessageToServerMessage({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "advisor_tool_result", tool_use_id: "srvtoolu_1", content: {} },
+          ],
+        },
+      } as any),
+    ).toBeNull();
+  });
+});
+
+describe("Claude background tasks", () => {
+  it("maps the SDK level payload and leaves out ambient tasks", () => {
+    expect(
+      backgroundTasksFromSdk([
+        {
+          task_id: "b1",
+          task_type: "local_bash",
+          description: "Wait for CI",
+        },
+        { task_id: "w1", task_type: "local_bash", ambient: true },
+        {
+          task_id: "a1",
+          task_type: "local_agent",
+          subagent_type: "Explore",
+        },
+        { task_type: "local_bash" },
+      ]),
+    ).toEqual([
+      { taskId: "b1", taskType: "local_bash", description: "Wait for CI" },
+      { taskId: "a1", taskType: "local_agent", subagentType: "Explore" },
+    ]);
+    expect(backgroundTasksFromSdk(undefined)).toEqual([]);
+  });
+
+  it("emits background_tasks on change and clears them when the query ends", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    const messages: ServerMessage[] = [];
+    proc.on("message", (message) => messages.push(message));
+    internal.authClassification = "subscription";
+    internal._status = "running";
+    const changed = (tasks: unknown[]) => ({
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks,
+    });
+    const bash = { task_id: "b1", task_type: "local_bash", description: "Wait" };
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield changed([bash]);
+        yield changed([bash]);
+        yield {
+          type: "result",
+          subtype: "success",
+          result: "Started",
+          duration_ms: 1,
+          session_id: "main",
+        };
+        // Status stays idle while the background task is still running.
+        expect(proc.status).toBe("idle");
+        expect(proc.backgroundTasks).toHaveLength(1);
+      },
+    };
+
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+
+    expect(
+      messages
+        .filter((m) => m.type === "background_tasks")
+        .map((m) => (m as { tasks: unknown[] }).tasks),
+    ).toEqual([
+      [{ taskId: "b1", taskType: "local_bash", description: "Wait" }],
+      [],
+    ]);
+  });
+
+  it("stops background tasks instead of interrupting between turns", () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    const interrupt = vi.fn(() => Promise.resolve());
+    const stopTask = vi.fn(() => Promise.resolve());
+    internal.queryInstance = { interrupt, stopTask };
+    internal._status = "idle";
+    internal._backgroundTasks = [
+      { taskId: "a1", taskType: "local_agent" },
+      { taskId: "b1", taskType: "local_bash" },
+    ];
+
+    proc.interrupt();
+
+    expect(stopTask.mock.calls).toEqual([["a1"], ["b1"]]);
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+
+  it("interrupts the running turn even with background tasks", () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    const interrupt = vi.fn(() => Promise.resolve());
+    const stopTask = vi.fn(() => Promise.resolve());
+    internal.queryInstance = { interrupt, stopTask };
+    internal._status = "running";
+    internal._backgroundTasks = [{ taskId: "a1", taskType: "local_agent" }];
+
+    proc.interrupt();
+
+    expect(interrupt).toHaveBeenCalledOnce();
+    expect(stopTask).not.toHaveBeenCalled();
+  });
+});
+
+describe("SdkProcess pending permission cleanup", () => {
+  const startPending = (proc: SdkProcess, toolUseId: string) =>
+    (proc as any).waitForPermission(
+      toolUseId,
+      "Bash",
+      { command: "ls" },
+      new AbortController().signal,
+    ) as Promise<unknown>;
+
+  const settledWithin = async (promise: Promise<unknown>) =>
+    Promise.race([
+      promise,
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
+    ]);
+
+  it.each([
+    [
+      "interrupt",
+      (proc: SdkProcess) => {
+        (proc as any).queryInstance = {
+          interrupt: vi.fn(() => Promise.resolve()),
+          stopTask: vi.fn(() => Promise.resolve()),
+        };
+        proc.interrupt();
+      },
+      // Interrupt leaves the turn running, so it reports the requests itself.
+      ["tool-1", "tool-2"],
+      "running",
+    ],
+    [
+      "stop",
+      (proc: SdkProcess) => {
+        proc.stop();
+      },
+      [],
+      "idle",
+    ],
+    [
+      "result",
+      (proc: SdkProcess) => {
+        (proc as any).updateStatusFromMessage({
+          type: "result",
+          subtype: "success",
+        });
+      },
+      [],
+      "idle",
+    ],
+  ])("denies outstanding canUseTool requests on %s", async (
+    _label,
+    trigger,
+    resolvedIds,
+    status,
+  ) => {
+    const proc = new SdkProcess();
+    const messages: ServerMessage[] = [];
+    proc.on("message", (msg) => messages.push(msg));
+
+    const first = startPending(proc, "tool-1");
+    const second = startPending(proc, "tool-2");
+    messages.length = 0;
+
+    trigger(proc);
+
+    await expect(settledWithin(first)).resolves.toEqual({
+      behavior: "deny",
+      message: expect.any(String),
+    });
+    await expect(settledWithin(second)).resolves.toEqual({
+      behavior: "deny",
+      message: expect.any(String),
+    });
+    expect(proc.getPendingPermissions()).toEqual([]);
+    expect(
+      messages
+        .filter((m) => m.type === "permission_resolved")
+        .map((m) => (m as { toolUseId: string }).toolUseId),
+    ).toEqual(resolvedIds);
+    expect(proc.status).toBe(status);
+  });
+
+  it.each(["requesting", "compacting"])(
+    "stays in waiting_approval when a %s status frame arrives",
+    (frameStatus) => {
+      const proc = new SdkProcess();
+      void startPending(proc, "tool-1");
+
+      (proc as any).updateStatusFromMessage({
+        type: "system",
+        subtype: "status",
+        status: frameStatus,
+      });
+
+      expect(proc.status).toBe("waiting_approval");
+    },
+  );
+
+  it("settles and reports a request the SDK withdraws", async () => {
+    const proc = new SdkProcess();
+    const messages: ServerMessage[] = [];
+    proc.on("message", (msg) => messages.push(msg));
+    const controller = new AbortController();
+    const withdrawn = (proc as any).waitForPermission(
+      "tool-1",
+      "Bash",
+      { command: "ls" },
+      controller.signal,
+    ) as Promise<unknown>;
+
+    controller.abort();
+
+    await expect(settledWithin(withdrawn)).resolves.toMatchObject({
+      behavior: "deny",
+    });
+    expect(proc.getPendingPermissions()).toEqual([]);
+    expect(proc.status).toBe("running");
+    expect(messages).toContainEqual({
+      type: "permission_resolved",
+      toolUseId: "tool-1",
+    });
+  });
+
+  it("keeps waiting for the other request when one is withdrawn", () => {
+    const proc = new SdkProcess();
+    const controller = new AbortController();
+    void (proc as any).waitForPermission(
+      "tool-1",
+      "Bash",
+      { command: "ls" },
+      controller.signal,
+    );
+    void startPending(proc, "tool-2");
+
+    controller.abort();
+
+    expect(proc.getPendingPermissions().map((p) => p.toolUseId)).toEqual([
+      "tool-2",
+    ]);
+    expect(proc.status).toBe("waiting_approval");
+  });
+
+  it("answers an already withdrawn request without announcing it", async () => {
+    const proc = new SdkProcess();
+    const messages: ServerMessage[] = [];
+    proc.on("message", (msg) => messages.push(msg));
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = (proc as any).waitForPermission(
+      "tool-1",
+      "Bash",
+      { command: "ls" },
+      controller.signal,
+    ) as Promise<unknown>;
+
+    await expect(settledWithin(result)).resolves.toMatchObject({
+      behavior: "deny",
+    });
+    expect(messages).toEqual([]);
+    expect(proc.status).toBe("idle");
+  });
+
+  it("leaves normal approve and reject flows unchanged", async () => {
+    const proc = new SdkProcess();
+    const approved = startPending(proc, "tool-a");
+    const rejected = startPending(proc, "tool-r");
+
+    expect(proc.approve("tool-a")).toBe(true);
+    expect(proc.reject("tool-r", "nope")).toBe(true);
+
+    await expect(approved).resolves.toEqual({
+      behavior: "allow",
+      updatedInput: { command: "ls" },
+    });
+    await expect(rejected).resolves.toEqual({
+      behavior: "deny",
+      message: "nope",
+    });
+
+    proc.stop();
+    expect(proc.getPendingPermissions()).toEqual([]);
+  });
+});
+
+
+describe("SdkProcess usage-limit notifications", () => {
+  it("reports rejected resets before input readiness and ignores warnings", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal.authClassification = "subscription";
+    internal._status = "running";
+    const events: Array<[string, number?]> = [];
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    proc.on("usage_limit", (at) => events.push(["limit", at]));
+    proc.on("input_ready", () => events.push(["ready"]));
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: reset } };
+        yield { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset } };
+        yield { type: "result", subtype: "success", session_id: "test", duration_ms: 1 };
+      },
+    };
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+    expect(events).toEqual([["limit", reset * 1000], ["ready"]]);
+  });
+
+  it("resolves a rate_limit assistant error through the SDK usage control method", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal.authClassification = "subscription";
+    const resets: Array<number | undefined> = [];
+    proc.on("usage_limit", (at) => resets.push(at));
+    const reset = new Date(Date.now() + 3600000).toISOString();
+    internal.queryInstance = {
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: vi.fn(async () => ({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 100, resets_at: reset } } })),
+      async *[Symbol.asyncIterator]() {
+        yield { type: "assistant", error: "rate_limit", message: { role: "assistant", content: [{ type: "text", text: "Limit reached" }] } };
+        await Promise.resolve();
+        yield { type: "result", subtype: "success", session_id: "test", duration_ms: 1 };
+      },
+    };
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+    expect(resets).toEqual([undefined, Date.parse(reset)]);
+  });
+});
+
+describe("Claude live activity, parallel tool results, and session recap", () => {
+  it("emits all parallel tool_result blocks from a single user message", () => {
+    const msgs = sdkMessageToServerMessages({
+      type: "user",
+      uuid: "u-parallel",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "t1", content: "first" },
+          { type: "tool_result", tool_use_id: "t2", content: "second" },
+          { type: "tool_result", tool_use_id: "t3", content: "third" },
+        ],
+      },
+    } as any);
+    expect(msgs).toEqual([
+      {
+        type: "tool_result",
+        toolUseId: "t1",
+        content: "first",
+        userMessageUuid: "u-parallel",
+      },
+      {
+        type: "tool_result",
+        toolUseId: "t2",
+        content: "second",
+        userMessageUuid: "u-parallel",
+      },
+      {
+        type: "tool_result",
+        toolUseId: "t3",
+        content: "third",
+        userMessageUuid: "u-parallel",
+      },
+    ]);
+  });
+
+  it("extracts partial JSON hints while tool inputs stream", () => {
+    expect(
+      extractStreamingToolHint('{"file_path":"/repo/apps/mobile/lib/main.dart","old'),
+    ).toBe("main.dart");
+    expect(
+      extractStreamingToolHint('{"description":"Run unit tests","command":"npm test"'),
+    ).toBe("Run unit tests");
+    expect(extractStreamingToolHint('{"partial":true')).toBeUndefined();
+  });
+
+  it("publishes live agent_activity across thinking_tokens, streaming tool JSON, tool_progress, task_progress, and clears on result", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal.authClassification = "api_key";
+    internal._status = "running";
+    const messages: ServerMessage[] = [];
+    proc.on("message", (m) => messages.push(m));
+
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "system", subtype: "status", status: "requesting", session_id: "s1" };
+        yield {
+          type: "system",
+          subtype: "thinking_tokens",
+          estimated_tokens: 420,
+          estimated_tokens_delta: 420,
+          session_id: "s1",
+        };
+        yield {
+          type: "system",
+          subtype: "task_summary",
+          detail: "Inspecting bridge handlers",
+          session_id: "s1",
+        };
+        yield {
+          type: "stream_event",
+          parent_tool_use_id: null,
+          event: {
+            type: "content_block_start",
+            content_block: { type: "tool_use", id: "tu-edit", name: "Edit" },
+          },
+        };
+        yield {
+          type: "stream_event",
+          parent_tool_use_id: null,
+          event: {
+            type: "content_block_delta",
+            delta: {
+              type: "input_json_delta",
+              partial_json: '{"file_path":"/repo/src/sdk-process.ts"',
+            },
+          },
+        };
+        yield {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: "tu-edit",
+                name: "Edit",
+                input: { file_path: "/repo/src/sdk-process.ts" },
+              },
+            ],
+          },
+        };
+        yield {
+          type: "tool_progress",
+          tool_use_id: "tu-edit",
+          tool_name: "Edit",
+          parent_tool_use_id: null,
+          elapsed_time_seconds: 4.8,
+          session_id: "s1",
+        };
+        yield {
+          type: "system",
+          subtype: "task_progress",
+          task_id: "task-fg",
+          tool_use_id: "tu-agent",
+          description: "Explore codebase",
+          summary: "Scanning session handlers",
+          last_tool_name: "Grep",
+          usage: { total_tokens: 100, tool_uses: 2, duration_ms: 3000 },
+          session_id: "s1",
+        };
+        yield {
+          type: "result",
+          subtype: "success",
+          result: "Done",
+          total_cost_usd: 0.01,
+          duration_ms: 5000,
+          session_id: "s1",
+        };
+      },
+    };
+
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+
+    const activities = messages
+      .filter((m): m is Extract<ServerMessage, { type: "agent_activity" }> => m.type === "agent_activity")
+      .map((m) => m.activity);
+
+    expect(activities[0]).toEqual({ phase: "requesting" });
+    expect(activities).toContainEqual({ thinkingTokens: 400 });
+    expect(activities).toContainEqual({
+      thinkingTokens: 400,
+      summary: "Inspecting bridge handlers",
+    });
+    expect(activities).toContainEqual({
+      toolName: "Edit",
+      toolUseId: "tu-edit",
+      preparingTool: true,
+      toolHint: "sdk-process.ts",
+      summary: "Inspecting bridge handlers",
+    });
+    expect(activities).toContainEqual({
+      toolName: "Edit",
+      toolUseId: "tu-edit",
+      elapsedSeconds: 4,
+      summary: "Inspecting bridge handlers",
+    });
+    expect(activities).toContainEqual({
+      summary: "Scanning session handlers",
+      toolName: "Grep",
+      elapsedSeconds: 4,
+    });
+    expect(activities[activities.length - 1]).toBeNull();
+  });
+
+  it("converts away_summary and /recap stdout into session_recap messages", async () => {
+    const proc = new SdkProcess();
+    const internal = proc as any;
+    internal.authClassification = "api_key";
+    internal._status = "running";
+    const messages: ServerMessage[] = [];
+    proc.on("message", (m) => messages.push(m));
+
+    internal.queryInstance = {
+      async *[Symbol.asyncIterator]() {
+        yield {
+          type: "system",
+          subtype: "away_summary",
+          content: "recap: Implemented live activity bar and verified unit tests.",
+          session_id: "s1",
+        };
+        yield {
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: "<command-name>/recap</command-name>",
+          },
+        };
+        yield {
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content:
+              "<local-command-stdout>Session recap: Ready to push changes to main.</local-command-stdout>",
+          },
+        };
+        yield {
+          type: "result",
+          subtype: "success",
+          result: "",
+          duration_ms: 10,
+          session_id: "s1",
+        };
+      },
+    };
+
+    await internal.processMessages(internal.authGeneration, Promise.resolve());
+
+    const recaps = messages.filter((m) => m.type === "session_recap");
+    expect(recaps).toEqual([
+      expect.objectContaining({
+        type: "session_recap",
+        source: "away_summary",
+        content: "Implemented live activity bar and verified unit tests.",
+      }),
+      expect.objectContaining({
+        type: "session_recap",
+        source: "recap_command",
+        content: "Ready to push changes to main.",
+      }),
+    ]);
   });
 });

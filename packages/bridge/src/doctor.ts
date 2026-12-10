@@ -1,3 +1,4 @@
+import { isDeepSeekEnabled } from "./deepseek.js";
 /**
  * Bridge Server doctor command.
  *
@@ -19,11 +20,14 @@ import { fileURLToPath } from "node:url";
 import {
   isClaudeBedrockModeEnabled,
   isClaudeBedrockRegionConfigured,
+  isClaudeVertexModeEnabled,
 } from "./claude-provider.js";
 import {
   BRIDGE_STABLE_SETUP_COMMAND,
   usesUnboundedBridgeLatest,
 } from "./distribution.js";
+import { activeBrandEnvName } from "./env.js";
+import { probeTerminalAvailability } from "./terminal-manager.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -73,25 +77,39 @@ function execQuiet(cmd: string): string {
 // Individual checks
 // ---------------------------------------------------------------------------
 
-export async function checkNodeVersion(): Promise<CheckResult> {
-  const version = process.version; // e.g. "v22.5.0"
-  const [major, minor, patch] = version
+export async function checkNodeVersion(
+  version: string = process.version, // e.g. "v22.19.0"
+): Promise<CheckResult> {
+  const [major, minor] = version
     .slice(1)
     .split(".")
     .map((part) => parseInt(part, 10));
-  const supported =
-    major > 20 ||
-    (major === 20 &&
-      (minor > 18 || (minor === 18 && patch >= 1)));
+  const supported = major > 22 || (major === 22 && minor >= 19);
   if (supported) {
     return { name: "Node.js", status: "pass", message: version };
   }
   return {
     name: "Node.js",
     status: "fail",
-    message: `${version} (requires >=20.18.1)`,
-    remediation: "Install Node.js >=20.18.1: https://nodejs.org/",
+    message: `${version} (requires >=22.19.0)`,
+    remediation: "Install Node.js >=22.19.0: https://nodejs.org/",
   };
+}
+
+/** A version alone does not prove user namespaces are permitted on this host. */
+export async function checkBubblewrap(): Promise<CheckResult> {
+  const name = "Bubblewrap sandbox";
+  if (process.platform !== "linux") return { name, status: "skip", message: "Linux only" };
+  const remediation = "AlmaLinux/Rocky: sudo dnf install bubblewrap; Ubuntu/Debian: sudo apt-get install bubblewrap. If installed, check user namespace / SELinux / AppArmor policy. Do not disable the Codex sandbox.";
+  try {
+    const version = execQuiet("bwrap --version");
+    execSync("bwrap --unshare-user --ro-bind / / -- /usr/bin/true", {
+      timeout: 5_000, stdio: "ignore",
+    });
+    return { name, status: "pass", message: `${version}; user namespace probe passed` };
+  } catch {
+    return { name, status: "warn", message: "Bubblewrap is unavailable or user namespaces are blocked", remediation };
+  }
 }
 
 export async function checkGit(): Promise<CheckResult> {
@@ -109,7 +127,10 @@ export async function checkGit(): Promise<CheckResult> {
   }
 }
 
-/** Check both Claude Code CLI and Codex CLI. At least one must be installed. */
+/**
+ * Check the Claude Code and Codex CLIs (at least one must be installed) and
+ * report the optional Antigravity CLI when present.
+ */
 export async function checkCliProviders(): Promise<
   CheckResult & { providers: ProviderResult[] }
 > {
@@ -127,7 +148,13 @@ export async function checkCliProviders(): Promise<
       const out = execQuiet("claude --version");
       installed = true;
       version = out.trim().split("\n")[0];
-      if (isClaudeBedrockModeEnabled()) {
+      if (isDeepSeekEnabled()) {
+        authenticated = Boolean(process.env.DEEPSEEK_API_KEY?.trim());
+        authMessage = authenticated
+          ? "DeepSeek configured; API key not verified"
+          : "DeepSeek enabled; DEEPSEEK_API_KEY is missing";
+        if (!authenticated) remediation = "Set DEEPSEEK_API_KEY in the Bridge service environment";
+      } else if (isClaudeBedrockModeEnabled()) {
         // Validate the required local setting without calling AWS. Credential
         // validity remains Claude Code's responsibility at session startup.
         if (isClaudeBedrockRegionConfigured()) {
@@ -137,6 +164,12 @@ export async function checkCliProviders(): Promise<
           authMessage = "Amazon Bedrock enabled; AWS_REGION is not configured";
           remediation = "Set AWS_REGION in the Bridge environment or Claude Code user settings";
         }
+      } else if (isClaudeVertexModeEnabled()) {
+        // Like Bedrock, report the configuration only: doctor does not call
+        // Google Cloud, and Claude Code validates the project, region and
+        // credentials at session startup.
+        authenticated = true;
+        authMessage = "Google Vertex AI configured; Google Cloud credentials not verified";
       } else if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) {
         authenticated = true;
         authMessage = "API credential configured";
@@ -216,6 +249,25 @@ export async function checkCliProviders(): Promise<
     });
   }
 
+  // --- Antigravity CLI (optional: listed only when installed) ---
+  try {
+    const version = execQuiet("agy --version").split("\n")[0];
+    const apiKeyEnv = activeBrandEnvName("ANTIGRAVITY_API_KEY");
+    providers.push({
+      name: "Antigravity CLI",
+      installed: true,
+      version,
+      // Signing in is only checked when a session starts: asking the CLI
+      // would mean starting it.
+      authenticated: true,
+      authMessage: apiKeyEnv
+        ? `API key configured (${apiKeyEnv})`
+        : "Uses the Google login from `agy`; checked when a session starts",
+    });
+  } catch {
+    // Not installed: Antigravity sessions are simply not offered.
+  }
+
   const installedCount = providers.filter((p) => p.installed).length;
   const total = providers.length;
 
@@ -245,7 +297,6 @@ export async function checkDependencies(): Promise<CheckResult> {
   const requiredPackages = [
     "ws",
     "@anthropic-ai/claude-agent-sdk",
-    "bonjour-service",
   ];
   const missing: string[] = [];
 
@@ -369,6 +420,62 @@ export async function checkTailscale(): Promise<CheckResult> {
       status: "warn",
       message: "Installed but not connected",
       remediation: "Run: tailscale up",
+    };
+  }
+}
+
+/**
+ * GitHub CLI is only needed for the GitHub triage screen, so a missing or
+ * unauthenticated `gh` never fails the doctor run.
+ */
+export async function checkGitHubCli(): Promise<CheckResult> {
+  const name = "GitHub CLI";
+  const env = {
+    ...process.env,
+    GH_PROMPT_DISABLED: "1",
+    GH_NO_UPDATE_NOTIFIER: "1",
+  };
+  let version: string;
+  try {
+    const out = await execFileText("gh", ["--version"], env); // "gh version 2.60.0 (2024-10-23)"
+    version = out.match(/gh version (\S+)/)?.[1] ?? "";
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return {
+        name,
+        status: "skip",
+        message: "Not installed (optional for GitHub triage)",
+        remediation: "Install: https://cli.github.com/",
+      };
+    }
+    const detail = (err instanceof Error ? err.message : String(err))
+      .split("\n")[0]
+      .trim();
+    return {
+      name,
+      status: "warn",
+      message: `Unable to run gh: ${detail}`,
+      remediation: "Check the gh installation: https://cli.github.com/",
+    };
+  }
+
+  try {
+    await execFileText(
+      "gh",
+      ["auth", "status", "--hostname", "github.com"],
+      env,
+    );
+    return {
+      name,
+      status: "pass",
+      message: version ? `v${version} (authenticated)` : "Authenticated",
+    };
+  } catch {
+    return {
+      name,
+      status: "warn",
+      message: "Installed but not authenticated for github.com",
+      remediation: "Run: gh auth login",
     };
   }
 }
@@ -630,6 +737,111 @@ export async function checkScreenRecording(): Promise<CheckResult> {
   });
 }
 
+export interface PmsetSleepSettings {
+  /** Idle sleep timer in minutes for the current power source (0 = never). */
+  idleSleepMinutes: number | null;
+  /** True when `pmset disablesleep 1` is active (prevents all sleep, including lid close). */
+  sleepDisabled: boolean;
+}
+
+/**
+ * Parse `pmset -g` output.
+ *
+ * The `sleep` line may carry a suffix such as
+ * `sleep 0 (sleep prevented by coreaudiod)`; only the leading number matters.
+ * `SleepDisabled` is only printed when it has been set.
+ */
+export function parsePmsetSleep(output: string): PmsetSleepSettings {
+  let idleSleepMinutes: number | null = null;
+  let sleepDisabled = false;
+  for (const line of output.split("\n")) {
+    const sleep = line.match(/^\s*sleep\s+(\d+)/);
+    if (sleep) idleSleepMinutes = parseInt(sleep[1], 10);
+    const disabled = line.match(/^\s*SleepDisabled\s+(\d+)/);
+    if (disabled) sleepDisabled = disabled[1] !== "0";
+  }
+  return { idleSleepMinutes, sleepDisabled };
+}
+
+const LID_SLEEP_NOTE =
+  "closing the lid still sleeps the Mac outside closed-display mode";
+
+/** Pure evaluation of sleep settings, separated for testing. */
+export function evaluateSleepSettings(
+  settings: PmsetSleepSettings,
+  hasLid: boolean,
+): CheckResult {
+  const name = "Sleep";
+  if (settings.sleepDisabled) {
+    return {
+      name,
+      status: "pass",
+      message: "Sleep disabled system-wide (pmset disablesleep)",
+    };
+  }
+  if (settings.idleSleepMinutes === null) {
+    return { name, status: "skip", message: "Unable to read idle sleep setting" };
+  }
+  if (settings.idleSleepMinutes > 0) {
+    const lidSuffix = hasLid ? `; ${LID_SLEEP_NOTE}` : "";
+    return {
+      name,
+      status: "warn",
+      message: `Mac sleeps after ${settings.idleSleepMinutes} idle min on the current power source and the Bridge goes offline${lidSuffix}`,
+      remediation:
+        "System Settings > Battery > Options > enable \"Prevent automatic sleeping on power adapter when the display is off\" (or run: caffeinate -s)",
+    };
+  }
+  return {
+    name,
+    status: "pass",
+    message: hasLid ? `Idle sleep off; ${LID_SLEEP_NOTE}` : "Idle sleep off",
+  };
+}
+
+function execFileText(
+  cmd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 5_000, ...(env ? { env } : {}) }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(String(stdout));
+    });
+  });
+}
+
+/**
+ * Warn when the Mac will sleep (idle timer or lid close) and take the
+ * Bridge offline. Read-only; never requires sudo.
+ */
+export async function checkSleep(): Promise<CheckResult> {
+  if (process.platform !== "darwin") {
+    return { name: "Sleep", status: "skip", message: "macOS only" };
+  }
+  let pmset: string;
+  try {
+    pmset = await execFileText("pmset", ["-g"]);
+  } catch {
+    return { name: "Sleep", status: "skip", message: "Unable to run pmset" };
+  }
+  let hasLid = false;
+  try {
+    const ioreg = await execFileText("ioreg", [
+      "-r",
+      "-k",
+      "AppleClamshellState",
+      "-d",
+      "1",
+    ]);
+    hasLid = ioreg.includes("AppleClamshellState");
+  } catch {
+    // Treat as no lid information.
+  }
+  return evaluateSleepSettings(parsePmsetSleep(pmset), hasLid);
+}
+
 /**
  * Check if Claude Code credentials are available.
  *
@@ -667,6 +879,31 @@ export async function checkKeychainAccess(): Promise<CheckResult> {
   };
 }
 
+export async function checkTerminalPty(): Promise<CheckResult> {
+  const name = "Terminal (PTY)";
+  if (process.env.BRIDGE_DISABLE_TERMINAL === "1") {
+    return {
+      name,
+      status: "skip",
+      message: "Disabled via BRIDGE_DISABLE_TERMINAL=1",
+    };
+  }
+  const result = await probeTerminalAvailability(false);
+  if (result.available) {
+    return {
+      name,
+      status: "pass",
+      message: "@lydell/node-pty ready",
+    };
+  }
+  return {
+    name,
+    status: "warn",
+    message: result.reason ?? "PTY backend unavailable",
+    remediation: result.remediation,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
@@ -697,7 +934,10 @@ function getAllChecks(): CheckDefinition[] {
       run: checkKeychainAccess,
     },
     // Optional — connectivity & services
+    { name: "Bubblewrap sandbox", category: "optional", run: checkBubblewrap },
     { name: "Tailscale", category: "optional", run: checkTailscale },
+    { name: "GitHub CLI", category: "optional", run: checkGitHubCli },
+    { name: "Terminal (PTY)", category: "optional", run: checkTerminalPty },
     {
       name: "Firebase connectivity",
       category: "optional",
@@ -706,7 +946,10 @@ function getAllChecks(): CheckDefinition[] {
     { name: "Data directory", category: "optional", run: checkDataDirectory },
     // Platform-specific service checks
     ...(process.platform === "darwin"
-      ? [{ name: "launchd service", category: "optional" as CheckCategory, run: checkLaunchdService }]
+      ? [
+          { name: "launchd service", category: "optional" as CheckCategory, run: checkLaunchdService },
+          { name: "Sleep", category: "optional" as CheckCategory, run: checkSleep },
+        ]
       : []),
     ...(process.platform === "linux"
       ? [{ name: "systemd service", category: "optional" as CheckCategory, run: checkSystemdService }]
@@ -775,7 +1018,7 @@ export function printReport(report: DoctorReport): void {
   const NAME_WIDTH = 22;
 
   console.log("");
-  console.log("ccpocket-bridge doctor");
+  console.log("@ccpocket/bridge doctor");
   console.log("======================");
 
   // Required checks

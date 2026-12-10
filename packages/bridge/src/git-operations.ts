@@ -1,5 +1,5 @@
 import { currentGitBranch, hasGitHead } from "./git-project-state.js";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { realpathSync, type Dir, type Dirent } from "node:fs";
 import { opendir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -95,10 +95,11 @@ function withGitPathConfig(args: string[]): string[] {
   return ["-c", "core.quotePath=false", ...args];
 }
 
-function git(args: string[], cwd: string): string {
+function git(args: string[], cwd: string, input?: string): string {
   return execFileSync("git", withGitPathConfig(args), {
     cwd,
     encoding: "utf-8",
+    ...(input === undefined ? {} : { input }),
   }).trim();
 }
 
@@ -109,7 +110,10 @@ function buildHunkPatch(
 ): string | null {
   if (!diffText) return null;
 
-  const lines = diffText.split("\n");
+  // Drop only the final line terminator. Trailing whitespace on the last diff
+  // line is patch content and must be kept.
+  const body = diffText.endsWith("\n") ? diffText.slice(0, -1) : diffText;
+  const lines = body.split("\n");
   const hunkStarts: number[] = [];
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].startsWith("@@")) {
@@ -172,7 +176,13 @@ function applyHunks(
     }
 
     try {
-      diffText = git([...options.diffArgs, "--", file], cwd);
+      // Read the diff untrimmed: `git()` trims, which would strip trailing
+      // whitespace from the last changed line and corrupt the patch.
+      diffText = execFileSync(
+        "git",
+        withGitPathConfig([...options.diffArgs, "--", file]),
+        { cwd, encoding: "utf-8" },
+      );
     } finally {
       if (addedIntentToAdd) {
         execFileSync("git", ["reset", "--", file], {
@@ -262,25 +272,70 @@ export function getStagedDiff(projectPath: string): string {
   );
 }
 
+/**
+ * `--stage` makes cached entries carry their mode so submodules (gitlinks,
+ * mode 160000) can be told apart from files. Untracked entries are printed
+ * as bare paths.
+ */
+const GIT_VISIBLE_FILES_ARGS = [
+  "ls-files",
+  "-z",
+  "--cached",
+  "--others",
+  "--exclude-standard",
+  "--stage",
+];
+
+const GIT_STAGE_ENTRY_PATTERN = /^([0-7]{6}) [0-9a-f]{40,64} [0-3]\t/;
+const GIT_GITLINK_MODE = "160000";
+
+/**
+ * Convert a `git ls-files --stage` entry to a client path. Submodules are
+ * returned as `dir/` so clients treat them as directories.
+ */
+function gitStageEntryToPath(entry: string): string {
+  const match = GIT_STAGE_ENTRY_PATTERN.exec(entry);
+  if (!match) return entry;
+  const path = entry.slice(match[0].length);
+  return match[1] === GIT_GITLINK_MODE && path && !path.endsWith("/")
+    ? `${path}/`
+    : path;
+}
+
+/**
+ * Map `--stage` entries to paths, dropping the repeated entries an unmerged
+ * path has for each conflict stage (they are adjacent in index order).
+ */
+function createGitStageEntryParser(): (entry: string) => string | null {
+  let previous: string | null = null;
+  return (entry) => {
+    const path = gitStageEntryToPath(entry);
+    if (path === previous) return null;
+    previous = path;
+    return path;
+  };
+}
+
 /** Return tracked and untracked project files for autocomplete/explorer views. */
 export function listGitFiles(projectPath: string): string[] {
   const cwd = resolveProject(projectPath);
   const output = execFileSync(
     "git",
-    withGitPathConfig([
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-    ]),
+    withGitPathConfig(GIT_VISIBLE_FILES_ARGS),
     {
       cwd,
       encoding: "utf-8",
-      maxBuffer: 10 * 1024 * 1024,
+      maxBuffer: 32 * 1024 * 1024,
     },
   );
-  return output.split("\0").filter(Boolean);
+  const parse = createGitStageEntryParser();
+  const files: string[] = [];
+  for (const entry of output.split("\0")) {
+    if (!entry) continue;
+    const path = parse(entry);
+    if (path) files.push(path);
+  }
+  return files;
 }
 
 /** Stream a bounded Git file list without buffering the complete command output. */
@@ -291,8 +346,9 @@ export function listGitFilesForClient(
   const cwd = resolveProject(projectPath);
   return listGitFilesWithArgsForClient(
     cwd,
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    GIT_VISIBLE_FILES_ARGS,
     options,
+    createGitStageEntryParser(),
   );
 }
 
@@ -326,6 +382,7 @@ function listGitFilesWithArgsForClient(
   cwd: string,
   args: string[],
   options: Pick<ClientFileListOptions, "maxEntries" | "maxBytes">,
+  parseEntry: (entry: string) => string | null = (entry) => entry,
 ): Promise<ClientFileListResult> {
   const maxEntries = requirePositiveLimit(options.maxEntries, "maxEntries");
   const maxBytes = requirePositiveLimit(options.maxBytes, "maxBytes");
@@ -359,7 +416,9 @@ function listGitFilesWithArgsForClient(
       truncated = true;
       child.kill("SIGTERM");
     };
-    const acceptFile = (file: string): boolean => {
+    const acceptFile = (entry: string): boolean => {
+      if (!entry) return true;
+      const file = parseEntry(entry);
       if (!file) return true;
       const nextBytes = serializedFileEntryBytes(file, files.length > 0);
       if (
@@ -623,16 +682,17 @@ export function withDirectoryCandidates(files: readonly string[]): string[] {
     const normalized = toPosixRelativePath(file).replace(/^\/+/, "");
     if (!normalized) continue;
 
-    const filePath = normalized.endsWith("/")
-      ? normalized.slice(0, -1)
-      : normalized;
-    if (!filePath) continue;
+    // A trailing slash marks a directory entry (e.g. a submodule or nested
+    // repository) and must be kept so clients do not treat it as a file.
+    const isDirectory = normalized.endsWith("/");
+    const segments = normalized.split("/").filter(Boolean);
+    if (segments.length === 0) continue;
 
-    const segments = filePath.split("/").filter(Boolean);
     for (let i = 1; i < segments.length; i++) {
       entries.add(`${segments.slice(0, i).join("/")}/`);
     }
-    entries.add(filePath);
+    const entryPath = segments.join("/");
+    entries.add(isDirectory ? `${entryPath}/` : entryPath);
   }
   return [...entries].sort((a, b) => a.localeCompare(b));
 }
@@ -746,17 +806,22 @@ export function gitPush(projectPath: string): void {
 
 // ---- Phase 3: Branch Operations ----
 
+// Local branches live under `refs/heads`; `git branch --list` also prints a
+// `(HEAD detached at <sha>)` pseudo-entry on a detached HEAD, which is not a
+// branch and cannot be checked out. `for-each-ref` enumerates only real refs.
+const GIT_LOCAL_BRANCH_ARGS = [
+  "for-each-ref",
+  "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)",
+  "refs/heads",
+];
+
 /** List branches and branches checked out by worktrees. */
 export function listBranches(projectPath: string): BranchListResult {
   const cwd = resolveProject(projectPath);
   const current = currentGitBranch(cwd);
   if (!current) throw new Error("Not a git repository");
 
-  const output = git([
-    "branch",
-    "--list",
-    "--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)",
-  ], cwd);
+  const output = git(GIT_LOCAL_BRANCH_ARGS, cwd);
   const branchRows = output
     ? output.split("\n").filter(Boolean).map((line) => {
         const [branch, upstream = "", track = ""] = line.split("\t");
@@ -1035,4 +1100,129 @@ export function gitPull(projectPath: string): {
   } catch (err) {
     return { success: false, message: String(err) };
   }
+}
+
+// ---- Commit history ----
+
+export interface GitLogCommit {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  authorName: string;
+  /** Author date, strict ISO 8601 with the author's UTC offset. */
+  authoredAt: string;
+  /** Decorations as git prints them: `HEAD -> main`, `origin/main`, `tag: v1`. */
+  refs: string[];
+  subject: string;
+  body: string;
+}
+
+export interface GitLogResult {
+  commits: GitLogCommit[];
+  /** Whether older commits exist beyond this page. */
+  hasMore: boolean;
+}
+
+export const GIT_LOG_DEFAULT_LIMIT = 50;
+export const GIT_LOG_MAX_LIMIT = 200;
+/** Abbreviated or full object name, SHA-1 or SHA-256. */
+export const GIT_COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/i;
+
+const GIT_LOG_FIELD_SEPARATOR = "\x1f";
+const GIT_LOG_FORMAT = ["%H", "%h", "%P", "%an", "%aI", "%D", "%s", "%b"].join(
+  "%x1f",
+);
+
+/** Lists commits reachable from HEAD, newest first. */
+export function gitLog(
+  projectPath: string,
+  options: { limit?: number; skip?: number } = {},
+): GitLogResult {
+  const cwd = resolveProject(projectPath);
+  // Fails with "not a git repository" outside a repository.
+  git(["rev-parse", "--git-dir"], cwd);
+  if (!hasGitHead(cwd)) return { commits: [], hasMore: false };
+  const limit = Math.min(
+    Math.max(1, Math.trunc(options.limit ?? GIT_LOG_DEFAULT_LIMIT)),
+    GIT_LOG_MAX_LIMIT,
+  );
+  const skip = Math.max(0, Math.trunc(options.skip ?? 0));
+  const output = execFileSync(
+    "git",
+    withGitPathConfig([
+      "log",
+      "-z",
+      `--max-count=${limit + 1}`,
+      `--skip=${skip}`,
+      `--format=${GIT_LOG_FORMAT}`,
+    ]),
+    { cwd, encoding: "utf-8", maxBuffer: 32 * 1024 * 1024 },
+  );
+  const commits: GitLogCommit[] = [];
+  for (const record of output.split("\0")) {
+    const fields = record.split(GIT_LOG_FIELD_SEPARATOR);
+    if (fields.length < 8) continue;
+    const [hash, shortHash, parents, authorName, authoredAt, refs, subject] =
+      fields;
+    commits.push({
+      hash,
+      shortHash,
+      parents: parents.split(" ").filter(Boolean),
+      authorName,
+      authoredAt,
+      refs: refs
+        .split(", ")
+        .map((ref) => ref.trim())
+        .filter(Boolean),
+      subject,
+      // The body is last, so a separator inside it is part of the body.
+      body: fields.slice(7).join(GIT_LOG_FIELD_SEPARATOR).trim(),
+    });
+  }
+  return {
+    commits: commits.slice(0, limit),
+    hasMore: commits.length > limit,
+  };
+}
+
+function gitAsync(
+  args: string[],
+  cwd: string,
+  maxBuffer: number,
+): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      "git",
+      withGitPathConfig(args),
+      { cwd, encoding: "utf-8", maxBuffer },
+      (err, stdout) => (err ? reject(err) : resolvePromise(stdout)),
+    );
+  });
+}
+
+/**
+ * Unified diff of one commit against its first parent, so a merge commit
+ * shows what the merge brought in. A root commit is compared with the empty
+ * tree.
+ */
+export async function gitCommitDiff(
+  projectPath: string,
+  commit: string,
+): Promise<{ commit: string; diff: string }> {
+  if (!GIT_COMMIT_HASH_PATTERN.test(commit)) {
+    throw new Error(`Invalid commit: ${commit}`);
+  }
+  const cwd = resolveProject(projectPath);
+  const [hash, ...parents] = git(
+    ["rev-list", "--parents", "-n", "1", `${commit}^{commit}`, "--"],
+    cwd,
+  ).split(" ");
+  const base =
+    parents[0] ?? git(["hash-object", "-t", "tree", "--stdin"], cwd, "");
+  const diff = await gitAsync(
+    ["diff", "--no-color", base, hash, "--"],
+    cwd,
+    10 * 1024 * 1024,
+  );
+  return { commit: hash, diff };
 }

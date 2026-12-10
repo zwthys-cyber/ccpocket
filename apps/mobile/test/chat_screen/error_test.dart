@@ -19,6 +19,65 @@ void main() {
   });
 
   group('Error display', () {
+    testWidgets(
+      'Codex startup keeps the header and hides the known feature warning',
+      (tester) async {
+        await tester.pumpWidget(
+          await buildTestCodexSessionScreen(bridge: bridge),
+        );
+        await pumpN(tester);
+
+        const init = SystemMessage(
+          subtype: 'init',
+          provider: 'codex',
+          model: 'gpt-5.6-sol',
+          modelReasoningEffort: 'high',
+        );
+        await emitAndPump(tester, bridge, const [
+          SystemMessage(subtype: 'session_created', provider: 'codex'),
+          SessionContextMessage(
+            sessionId: testSessionId,
+            context: SessionInfo(
+              id: testSessionId,
+              provider: 'codex',
+              projectPath: '/repo',
+              status: 'idle',
+              createdAt: '',
+              lastActivityAt: '',
+            ),
+          ),
+          init,
+          init,
+          ErrorMessage(
+            message:
+                'Under-development features enabled: default_mode_request_user_input. '
+                'Under-development features are incomplete and may behave unpredictably. '
+                'To suppress this warning, set `suppress_unstable_features_warning = true` '
+                'in /root/.codex/config.toml.',
+            errorCode: 'codex_warning',
+          ),
+          ErrorMessage(
+            message: 'Unable to read the project directory',
+            errorCode: 'codex_warning',
+          ),
+        ]);
+        await pumpN(tester);
+
+        expect(find.text('5.6 Sol High'), findsOneWidget);
+        expect(find.text('Session started'), findsNothing);
+        expect(find.text('System: init'), findsNothing);
+        expect(find.text('Codex Warning'), findsOneWidget);
+        expect(
+          find.textContaining('default_mode_request_user_input'),
+          findsNothing,
+        );
+        expect(
+          find.text('Unable to read the project directory'),
+          findsOneWidget,
+        );
+      },
+    );
+
     patrolWidgetTest('I1: ErrorMessage displays in chat', ($) async {
       await $.pumpWidget(await buildTestChatScreen(bridge: bridge));
       await pumpN($.tester);

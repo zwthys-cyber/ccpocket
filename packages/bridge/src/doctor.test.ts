@@ -25,16 +25,21 @@ vi.mock("node:fs", () => ({
 // Import after mocks
 const {
   checkNodeVersion,
+  checkBubblewrap,
   checkGit,
   checkCliProviders,
   checkDependencies,
   checkPortAvailable,
   checkTailscale,
+  checkGitHubCli,
   checkDataDirectory,
   checkLaunchdService,
   checkSystemdService,
   checkScreenRecording,
   checkKeychainAccess,
+  checkSleep,
+  parsePmsetSleep,
+  evaluateSleepSettings,
   printReport,
   runDoctor,
 } = await import("./doctor.js");
@@ -44,12 +49,46 @@ describe("doctor checks", () => {
     vi.clearAllMocks();
   });
 
+  describe("checkBubblewrap", () => {
+    it("reports a working Linux sandbox", async () => {
+      if (process.platform !== "linux") return;
+      mockExecSync.mockReturnValue("bubblewrap 0.11.0");
+      expect((await checkBubblewrap()).status).toBe("pass");
+      expect(mockExecSync).toHaveBeenCalledWith(
+        "bwrap --unshare-user --ro-bind / / -- /usr/bin/true",
+        { timeout: 5_000, stdio: "ignore" },
+      );
+    });
+    it("warns when bubblewrap or user namespaces are unavailable", async () => {
+      if (process.platform !== "linux") return;
+      mockExecSync.mockImplementation(() => { throw new Error("blocked"); });
+      expect((await checkBubblewrap()).status).toBe("warn");
+    });
+  });
+
   describe("checkNodeVersion", () => {
-    it("passes on current Node.js version (>=20.18.1)", async () => {
+    it("passes on current Node.js version (>=22.19.0)", async () => {
       const result = await checkNodeVersion();
       expect(result.status).toBe("pass");
       expect(result.message).toMatch(/^v\d+/);
     });
+
+    it.each(["v22.19.0", "v22.20.1", "v24.0.0", "v26.1.0"])(
+      "passes on %s",
+      async (version) => {
+        const result = await checkNodeVersion(version);
+        expect(result.status).toBe("pass");
+      },
+    );
+
+    it.each(["v20.18.1", "v21.7.3", "v22.18.0"])(
+      "fails on %s",
+      async (version) => {
+        const result = await checkNodeVersion(version);
+        expect(result.status).toBe("fail");
+        expect(result.message).toBe(`${version} (requires >=22.19.0)`);
+      },
+    );
   });
 
   describe("persistent service versioning", () => {
@@ -141,6 +180,7 @@ describe("doctor checks", () => {
       vi.stubEnv("ANTHROPIC_API_KEY", "");
       vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "");
       vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "");
+      vi.stubEnv("CLAUDE_CODE_USE_VERTEX", "");
       vi.stubEnv("AWS_REGION", "");
     });
 
@@ -148,11 +188,29 @@ describe("doctor checks", () => {
       vi.unstubAllEnvs();
     });
 
+    it("lists the optional Antigravity CLI only when it is installed", async () => {
+      mockExecSync.mockImplementation((cmd: string) => {
+        if (cmd === "claude --version") return "1.0.23";
+        if (cmd === "claude auth status") return "Logged in";
+        if (cmd === "agy --version") return "1.5.12";
+        throw new Error("not found");
+      });
+      const result = await checkCliProviders();
+      expect(result.message).toBe("2 of 3 available");
+      expect(result.providers.at(-1)).toMatchObject({
+        name: "Antigravity CLI",
+        installed: true,
+        version: "1.5.12",
+        authenticated: true,
+      });
+    });
+
     it("passes when both CLIs are installed and authenticated", async () => {
       mockExecSync.mockImplementation((cmd: string) => {
         if (cmd === "claude --version") return "1.0.23";
         if (cmd === "claude auth status") return "Logged in";
         if (cmd === "codex --version") return "0.104.0";
+        if (cmd === "agy --version") throw new Error("not found");
         return "";
       });
       const originalEnv = process.env.OPENAI_API_KEY;
@@ -236,6 +294,26 @@ describe("doctor checks", () => {
       expect(claude?.authenticated).toBe(false);
     });
 
+    it.each([true, false])("diagnoses DeepSeek credentials (configured=%s)", async (configured) => {
+      vi.stubEnv("BRIDGE_CLAUDE_BACKEND", "deepseek");
+      vi.stubEnv("DEEPSEEK_API_KEY", configured ? "test-key" : "");
+      vi.stubEnv("ANTHROPIC_API_KEY", "other-key");
+      mockExecSync.mockImplementation((cmd: string) => {
+        if (cmd === "claude --version") return "2.1.250";
+        throw new Error("command not found");
+      });
+      try {
+        const result = await checkCliProviders();
+        const claude = result.providers.find((p: ProviderResult) => p.name === "Claude Code CLI");
+        expect(claude?.authenticated).toBe(configured);
+        expect(claude?.authMessage).toContain("DeepSeek");
+        expect(claude?.authMessage).toContain(configured ? "not verified" : "DEEPSEEK_API_KEY");
+        expect(mockExecSync).not.toHaveBeenCalledWith("claude auth status", expect.anything());
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("reports Amazon Bedrock mode without asking for Anthropic credentials", async () => {
       vi.stubEnv("BRIDGE_ALLOW_CLAUDE_OAUTH", "");
       vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
@@ -257,6 +335,30 @@ describe("doctor checks", () => {
       expect(claude?.remediation).toBeUndefined();
       // Bedrock authenticates through AWS, so doctor must not probe Claude
       // Code's Anthropic login or call AWS to verify credentials.
+      expect(mockExecSync).not.toHaveBeenCalledWith(
+        "claude auth status",
+        expect.anything(),
+      );
+    });
+
+    it("reports Vertex AI mode without asking for Anthropic credentials", async () => {
+      vi.stubEnv("BRIDGE_ALLOW_CLAUDE_OAUTH", "");
+      vi.stubEnv("CLAUDE_CODE_USE_VERTEX", "1");
+      mockExecSync.mockImplementation((cmd: string) => {
+        if (cmd === "claude --version") return "2.1.250";
+        throw new Error("command not found");
+      });
+
+      const result = await checkCliProviders();
+      const claude = result.providers.find(
+        (provider: ProviderResult) => provider.name === "Claude Code CLI",
+      );
+
+      expect(result.status).toBe("pass");
+      expect(claude?.authenticated).toBe(true);
+      expect(claude?.authMessage).toContain("Google Vertex AI");
+      expect(claude?.authMessage).toContain("not verified");
+      expect(claude?.remediation).toBeUndefined();
       expect(mockExecSync).not.toHaveBeenCalledWith(
         "claude auth status",
         expect.anything(),
@@ -367,6 +469,67 @@ describe("doctor checks", () => {
     });
   });
 
+  describe("checkGitHubCli", () => {
+    it("passes when gh is installed and authenticated", async () => {
+      mockExecFile.mockImplementation(
+        (_cmd: string, args: string[], _opts: unknown, cb: Function) => {
+          if (args[0] === "--version") {
+            cb(null, "gh version 2.60.0 (2024-10-23)\n", "");
+          } else cb(null, "", "");
+        },
+      );
+      const result = await checkGitHubCli();
+      expect(result.status).toBe("pass");
+      expect(result.message).toContain("2.60.0");
+      expect(mockExecFile).toHaveBeenCalledWith(
+        "gh",
+        ["auth", "status", "--hostname", "github.com"],
+        expect.objectContaining({
+          env: expect.objectContaining({
+            GH_PROMPT_DISABLED: "1",
+            GH_NO_UPDATE_NOTIFIER: "1",
+          }),
+        }),
+        expect.any(Function),
+      );
+    });
+
+    it("warns with the error when gh exists but cannot run", async () => {
+      mockExecFile.mockImplementation(
+        (_cmd: string, _args: string[], _opts: unknown, cb: Function) => {
+          cb(Object.assign(new Error("spawn gh EACCES"), { code: "EACCES" }), "", "");
+        },
+      );
+      const result = await checkGitHubCli();
+      expect(result.status).toBe("warn");
+      expect(result.message).toContain("EACCES");
+      expect(result.message).not.toContain("Not installed");
+    });
+
+    it("warns when gh is installed but not authenticated", async () => {
+      mockExecFile.mockImplementation(
+        (_cmd: string, args: string[], _opts: unknown, cb: Function) => {
+          if (args[0] === "--version") cb(null, "gh version 2.60.0\n", "");
+          else cb(new Error("not logged in"), "", "");
+        },
+      );
+      const result = await checkGitHubCli();
+      expect(result.status).toBe("warn");
+      expect(result.remediation).toContain("gh auth login");
+    });
+
+    it("skips when gh is not installed", async () => {
+      mockExecFile.mockImplementation(
+        (_cmd: string, _args: string[], _opts: unknown, cb: Function) => {
+          cb(Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }), "", "");
+        },
+      );
+      const result = await checkGitHubCli();
+      expect(result.status).toBe("skip");
+      expect(result.remediation).toContain("cli.github.com");
+    });
+  });
+
   describe("checkDataDirectory", () => {
     it("passes when directory exists and is writable", async () => {
       mockExistsSync.mockReturnValue(true);
@@ -446,6 +609,122 @@ describe("doctor checks", () => {
       } finally {
         Object.defineProperty(process, "platform", { value: originalPlatform });
       }
+    });
+  });
+
+  describe("parsePmsetSleep", () => {
+    it("reads the idle sleep minutes and ignores the assertion suffix", () => {
+      const out = [
+        "System-wide power settings:",
+        "Currently in use:",
+        " displaysleep         10",
+        " sleep                1 (sleep prevented by coreaudiod)",
+        " disksleep            10",
+      ].join("\n");
+      expect(parsePmsetSleep(out)).toEqual({ idleSleepMinutes: 1, sleepDisabled: false });
+    });
+
+    it("detects SleepDisabled", () => {
+      const out = " SleepDisabled\t\t1\n sleep                0\n";
+      expect(parsePmsetSleep(out)).toEqual({ idleSleepMinutes: 0, sleepDisabled: true });
+    });
+
+    it("treats SleepDisabled 0 as not disabled", () => {
+      expect(parsePmsetSleep(" SleepDisabled 0\n sleep 0\n").sleepDisabled).toBe(false);
+    });
+
+    it("returns null when the sleep line is missing", () => {
+      expect(parsePmsetSleep("").idleSleepMinutes).toBeNull();
+    });
+  });
+
+  describe("evaluateSleepSettings", () => {
+    it("warns when idle sleep is enabled", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: 10, sleepDisabled: false }, false);
+      expect(r.status).toBe("warn");
+      expect(r.message).toContain("10 idle min");
+      expect(r.message).not.toContain("lid");
+      expect(r.remediation).toContain("caffeinate -s");
+    });
+
+    it("mentions the lid on laptops", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: 10, sleepDisabled: false }, true);
+      expect(r.status).toBe("warn");
+      expect(r.message).toContain("closing the lid");
+    });
+
+    it("passes with a lid note when idle sleep is off on a laptop", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: 0, sleepDisabled: false }, true);
+      expect(r.status).toBe("pass");
+      expect(r.message).toContain("closing the lid");
+    });
+
+    it("passes when idle sleep is off on a desktop", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: 0, sleepDisabled: false }, false);
+      expect(r).toMatchObject({ status: "pass", message: "Idle sleep off" });
+    });
+
+    it("passes when sleep is disabled system-wide", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: 10, sleepDisabled: true }, true);
+      expect(r.status).toBe("pass");
+      expect(r.message).toContain("disablesleep");
+    });
+
+    it("skips when the setting is unreadable", () => {
+      const r = evaluateSleepSettings({ idleSleepMinutes: null, sleepDisabled: false }, true);
+      expect(r.status).toBe("skip");
+    });
+  });
+
+  describe("checkSleep", () => {
+    let originalPlatform: string;
+    beforeEach(() => {
+      originalPlatform = process.platform;
+      Object.defineProperty(process, "platform", { value: "darwin" });
+    });
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    });
+
+    it("combines pmset and ioreg output", async () => {
+      mockExecFile.mockImplementation(
+        (cmd: string, _args: string[], _opts: unknown, cb: Function) => {
+          if (cmd === "pmset") cb(null, " sleep                5\n", "");
+          else cb(null, '"AppleClamshellState" = No\n', "");
+        },
+      );
+      const result = await checkSleep();
+      expect(result.status).toBe("warn");
+      expect(result.message).toContain("5 idle min");
+      expect(result.message).toContain("closing the lid");
+    });
+
+    it("treats ioreg failure as no lid", async () => {
+      mockExecFile.mockImplementation(
+        (cmd: string, _args: string[], _opts: unknown, cb: Function) => {
+          if (cmd === "pmset") cb(null, " sleep                0\n", "");
+          else cb(new Error("fail"), "", "");
+        },
+      );
+      const result = await checkSleep();
+      expect(result).toMatchObject({ status: "pass", message: "Idle sleep off" });
+    });
+
+    it("skips when pmset fails", async () => {
+      mockExecFile.mockImplementation(
+        (_cmd: string, _args: string[], _opts: unknown, cb: Function) => {
+          cb(new Error("not found"), "", "");
+        },
+      );
+      const result = await checkSleep();
+      expect(result.status).toBe("skip");
+    });
+
+    it("skips on non-macOS platforms", async () => {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      const result = await checkSleep();
+      expect(result.status).toBe("skip");
+      expect(mockExecFile).not.toHaveBeenCalled();
     });
   });
 

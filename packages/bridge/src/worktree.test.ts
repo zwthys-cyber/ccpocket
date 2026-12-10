@@ -272,12 +272,56 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     expect(existsSync(wt.worktreePath)).toBe(true);
   });
 
+  it("checks out an existing local branch", () => {
+    execFileSync("git", ["branch", "existing"], { cwd: projectDir });
+    const wt = createWorktree(projectDir, "sess-existing", "existing");
+    const head = execFileSync("git", ["branch", "--show-current"], {
+      cwd: wt.worktreePath,
+      encoding: "utf-8",
+    }).trim();
+    expect(head).toBe("existing");
+  });
+
+  it("creates a new branch when the name only matches a tag", () => {
+    execFileSync("git", ["tag", "v1"], { cwd: projectDir });
+    const wt = createWorktree(projectDir, "sess-tag", "v1");
+    expect(wt.branch).toBe("v1");
+    const head = execFileSync("git", ["branch", "--show-current"], {
+      cwd: wt.worktreePath,
+      encoding: "utf-8",
+    }).trim();
+    expect(head).toBe("v1");
+  });
+
   it("lists created worktrees", () => {
     createWorktree(projectDir, "s1");
     createWorktree(projectDir, "s2");
     const list = listWorktrees(projectDir);
     expect(list).toHaveLength(2);
     expect(list.map((w) => w.branch).sort()).toEqual(["ccpocket/s1", "ccpocket/s2"]);
+  });
+
+  it("ignores worktrees in a sibling directory that shares the prefix", () => {
+    const root = worktreesRoot(projectDir);
+    const inside = createWorktree(projectDir, "inside");
+    // `<project>-worktrees-legacy/` starts with `<project>-worktrees`, but it
+    // belongs to another checkout, not to this project's worktrees root.
+    const siblingRoot = `${root}-legacy`;
+    const outsidePath = join(siblingRoot, "legacy");
+    try {
+      execFileSync(
+        "git",
+        ["worktree", "add", "-b", "legacy-branch", outsidePath],
+        { cwd: projectDir },
+      );
+
+      const list = listWorktrees(projectDir);
+
+      expect(list.map((w) => w.worktreePath)).toEqual([inside.worktreePath]);
+      expect(list.map((w) => w.branch)).toEqual(["ccpocket/inside"]);
+    } finally {
+      rmSync(siblingRoot, { recursive: true, force: true });
+    }
   });
 
   it("removes a worktree", () => {

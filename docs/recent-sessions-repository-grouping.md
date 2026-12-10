@@ -1,6 +1,6 @@
 # Recent Sessions: grouping worktree sessions by repository
 
-Issue: [#256](https://github.com/K9i-0/ccpocket/issues/256)
+Issue: [#256](https://github.com/K9i-0/sozoro/issues/256)
 
 The app groups Recent Sessions by `projectPath`. The Bridge reports the main
 repository as `projectPath` for sessions that ran in a worktree and keeps the
@@ -13,7 +13,7 @@ Implemented in `packages/bridge/src/sessions-index.ts` (`groupEntriesByRepositor
 and `packages/bridge/src/repository-root.ts`.
 
 1. **Path patterns** (`normalizeWorktreePath`), no I/O:
-   - `<project>-worktrees/<branch>` (CC Pocket worktrees)
+   - `<project>-worktrees/<branch>` (Sozoro worktrees)
    - `<repo>/.claude/worktrees/<name>` (Claude Code desktop / `claude --worktree`)
 2. **git**, when the cwd still exists: `git rev-parse --show-toplevel --git-common-dir`.
    Only a checkout's top level is regrouped; a linked worktree maps to its main

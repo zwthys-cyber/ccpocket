@@ -2,7 +2,7 @@
 
 ## 自動化の範囲
 
-`submit-store-review.yml` の iOS job は、App Store Connect API を使う `asc` 4.9.2 を固定して実行する。ブラウザや Computer Use は使わない。
+`submit-store-review.yml` の iOS job は、App Store Connect API を使う `asc` 6.3.0 を固定して実行する。ブラウザや Computer Use は使わない。
 
 `inspect-store-state.yml` は `asc versions list --paginate` の結果から、新APIの `appVersionState=READY_FOR_DISTRIBUTION` または旧APIの `appStoreState=READY_FOR_SALE` で作成日時が最新のiOS版を選ぶ。新APIの状態があればそちらを優先し、`asc versions view --include-build` で正確なバージョンとbuild numberを取得する。新旧stateは同じ `--state` filterに混在できないため、CLI側ではfilterせずローカルで絞り込む。成果物 `ios-store-state` は公開状態だけを含み、認証情報やAPIの生レスポンスは含めない。
 
@@ -38,12 +38,12 @@ asc review doctor --app <app-id> --version-id <version-id> --platform IOS
 
 ## メタデータと課金商品
 
-`upload-metadata.yml` には `ios_version=X.Y.Z` を渡し、別の下書きバージョンへリリースノートを誤反映しない。審査refのiOSメタデータは対象候補タグを基準にする。
+`upload-metadata.yml` には `ios_version=X.Y.Z` を渡し、別の下書きバージョンへリリースノートを誤反映しない。提出refのiOSメタデータ（リリースノート以外）は対象候補タグと一致させる（SKILL.md の手順3）。
 
 英語、日本語、韓国語、簡体字中国語について次を確認する。
 
 - 概要、プロモーション用テキスト、このバージョンの最新情報
-- スクリーンショット、キーワード、サポートURL、プライバシーポリシー
+- スクリーンショット（iPhone・iPad は deliver、iPhone Duo は `upload_duo_screenshots` で asc が `APP_IPHONE_DUO` へ反映）、キーワード、サポートURL、プライバシーポリシー
 - App Reviewの連絡先、メモ、デモ動画、ログイン情報
 
 新しい課金商品がある場合は、アプリ内購入とサブスクリプションの状態、価格、ローカライズ、審査への追加を確認する。`asc validate iap` と `asc validate subscriptions` も利用する。
@@ -51,3 +51,23 @@ asc review doctor --app <app-id> --version-id <version-id> --platform IOS
 このworkflowが提出項目へ追加するのはアプリバージョンだけである。新規IAPまたはサブスクリプションを同じ審査へ含める必要がある場合は `ios_review_scope=INCLUDES_NEW_IAP_OR_SUBSCRIPTION` として事前検査を意図的に失敗させ、専用のreview item追加フローを準備する。既存商品の通常動作だけを含む更新は `APP_VERSION_ONLY` を選ぶ。
 
 Appleへの審査メッセージ返信など、App Store Connect APIで扱えない操作が必要なら、その操作だけを未完了として報告する。通常のビルド選択と審査提出はworkflowで完結させる。
+
+## 審査待ちの版を取り下げて新しい候補を出す
+
+App Store Connect は編集できる版を1つしか持てない。前の版が `WAITING_FOR_REVIEW` のまま新しい候補を出すと `asc versions create` が失敗するので、ユーザーが取り下げを依頼した場合に限り、先に `withdraw-ios-review.yml` を使う。依頼がなければ既存の審査を取り消さない。
+
+```bash
+gh workflow run withdraw-ios-review.yml \
+  --ref <target-ref> \
+  -f pending_version=<審査待ちの X.Y.Z> \
+  -f version=<新しい X.Y.Z> \
+  -f build_number=<N> \
+  -f confirmation='WITHDRAW <審査待ちの X.Y.Z> FOR <X.Y.Z>+<N>' \
+  -f expected_ref_sha=<review-sha>
+```
+
+`scripts/store-review/withdraw-ios.sh` が、審査提出の取り消し（`asc submit cancel`）→ 版が編集可能になるまで待機 → 版名の変更（`asc versions update --version`）→ 新しいビルドの添付、を行う。`WAITING_FOR_REVIEW` の版だけが対象で、審査が始まっている（`IN_REVIEW`）版は止める。途中で失敗しても、再実行すれば見つけた状態から続ける。
+
+成功後は通常どおり `upload-metadata.yml`（`ios_version=<新しい X.Y.Z>`）→ `submit-store-review.yml` の順に進める。
+
+同じ版の画像や説明文を差し替えるために審査を取り下げるときは、`pending_version` と `version` に同じ `X.Y.Z` を渡す（`confirmation='WITHDRAW X.Y.Z FOR X.Y.Z+N'`）。提出の取り消しとビルドの再添付だけを行い、版名は変えない。新しい `ios/v*` タグのビルドが TestFlight で処理済みであることが前提（未処理なら最大30分待つ）。

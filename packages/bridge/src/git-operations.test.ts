@@ -30,6 +30,8 @@ import {
   revertFiles,
   revertHunks,
   gitStatus,
+  gitLog,
+  gitCommitDiff,
 } from "./git-operations.js";
 
 // ---- Test Helpers ----
@@ -46,6 +48,19 @@ function createTempRepo(): string {
   execFileSync("git", ["add", "."], { cwd: dir });
   execFileSync("git", ["commit", "-m", "initial"], { cwd: dir });
   return dir;
+}
+
+/** Register a submodule-style gitlink (mode 160000) in the index. */
+function addGitlink(repo: string, path: string): void {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: repo,
+    encoding: "utf-8",
+  }).trim();
+  execFileSync(
+    "git",
+    ["update-index", "--add", "--cacheinfo", `160000,${head},${path}`],
+    { cwd: repo },
+  );
 }
 
 function createTempProject(): string {
@@ -349,6 +364,28 @@ describe("stageHunks", () => {
     expect(cachedDiff).toContain("new file mode 100644");
     expect(cachedDiff).toContain("+++ b/docs/あいう.md");
   });
+
+  it("preserves trailing whitespace on the last changed line", () => {
+    writeFileSync(join(repo, "ws.txt"), "first\nlast\n");
+    execFileSync("git", ["add", "ws.txt"], { cwd: repo });
+    execFileSync("git", ["commit", "-m", "add ws"], { cwd: repo });
+    writeFileSync(join(repo, "ws.txt"), "first\nlast   \n");
+
+    stageHunks(repo, [{ file: "ws.txt", hunkIndex: 0 }]);
+
+    const staged = execFileSync("git", ["show", ":ws.txt"], {
+      cwd: repo,
+      encoding: "utf-8",
+    });
+    expect(staged).toBe("first\nlast   \n");
+    expect(gitCmd(["diff", "--", "ws.txt"], repo)).toBe("");
+
+    unstageHunks(repo, [{ file: "ws.txt", hunkIndex: 0 }]);
+    expect(gitCmd(["diff", "--cached", "--", "ws.txt"], repo)).toBe("");
+
+    revertHunks(repo, [{ file: "ws.txt", hunkIndex: 0 }]);
+    expect(readFileSync(join(repo, "ws.txt"), "utf-8")).toBe("first\nlast\n");
+  });
 });
 
 describe("unstageFiles", () => {
@@ -622,6 +659,36 @@ describe("listGitFiles", () => {
     expect(files.join("\n")).not.toContain("\\347\\251");
   });
 
+  it("returns submodules with a trailing slash", async () => {
+    addGitlink(repo, "sub");
+    writeFileSync(join(repo, "untracked.txt"), "u\n");
+
+    expect(listGitFiles(repo).sort()).toEqual([
+      "initial.txt",
+      "sub/",
+      "untracked.txt",
+    ]);
+    const result = await listGitFilesForClient(repo, {
+      maxEntries: 10,
+      maxBytes: 1024,
+    });
+    expect(result.files.sort()).toEqual(["initial.txt", "sub/", "untracked.txt"]);
+  });
+
+  it("lists unmerged paths once", () => {
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+      cwd: repo,
+      input: "x\n",
+      encoding: "utf-8",
+    }).trim();
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: repo,
+      input: [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\tconflict.txt\n`).join(""),
+    });
+
+    expect(listGitFiles(repo).filter((f) => f === "conflict.txt")).toHaveLength(1);
+  });
+
   it("keeps paths with embedded newlines intact", () => {
     mkdirSync(join(repo, "docs"), { recursive: true });
     writeFileSync(join(repo, "docs", "line\nbreak.md"), "hello\n");
@@ -792,6 +859,40 @@ describe("listProjectFilesAndDirectories", () => {
       "initial.txt",
       "README.md",
     ]);
+  });
+
+  it("lists submodules as directory entries", async () => {
+    project = createTempRepo();
+    addGitlink(project, "vendor/sub");
+    writeFileSync(join(project, "README.md"), "\n");
+
+    await expect(listProjectFilesAndDirectories(project)).resolves.toEqual([
+      "initial.txt",
+      "README.md",
+      "vendor/",
+      "vendor/sub/",
+    ]);
+
+    const result = await listProjectFilesAndDirectoriesForClient(project, {
+      maxEntries: 20,
+      maxBytes: 4096,
+    });
+    expect(result.files).toContain("vendor/sub/");
+    expect(result.files).not.toContain("vendor/sub");
+    expect(result.ignored?.[result.files.indexOf("vendor/sub/")]).toBe(false);
+  });
+
+  it("keeps nested untracked repositories as directory entries", async () => {
+    project = createTempRepo();
+    const nested = join(project, "nested");
+    mkdirSync(nested);
+    execFileSync("git", ["init", "-q"], { cwd: nested });
+    writeFileSync(join(nested, "file.txt"), "x\n");
+
+    const files = await listProjectFilesAndDirectories(project);
+
+    expect(files).toContain("nested/");
+    expect(files).not.toContain("nested");
   });
 
   it("limits client entries after adding directory candidates", async () => {
@@ -1102,6 +1203,22 @@ describe("listBranches", () => {
       rmSync(worktree, { recursive: true, force: true });
     }
   });
+
+  it("lists only real branches when HEAD is detached", () => {
+    const before = listBranches(repo);
+    execFileSync("git", ["checkout", "--detach", "HEAD"], { cwd: repo });
+
+    const result = listBranches(repo);
+
+    // `git branch --list` prints `(HEAD detached at <sha>)` here. It is not a
+    // branch, and `checkoutBranch` cannot check it out.
+    expect(result.current).toBe("HEAD");
+    expect(result.branches).toEqual(before.branches);
+    expect(result.branches).toContain("feat/login");
+    for (const branch of result.branches) {
+      expect(branch.startsWith("(HEAD detached")).toBe(false);
+    }
+  });
 });
 
 describe("createBranch", () => {
@@ -1158,5 +1275,145 @@ describe("checkoutBranch", () => {
 
   it("throws for non-existent branch", () => {
     expect(() => checkoutBranch(repo, "nonexistent")).toThrow();
+  });
+});
+
+// ---- Commit history ----
+
+describe("gitLog", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = createTempRepo();
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  function commitFile(name: string, message: string[]): string {
+    writeFileSync(join(repo, name), `${name}\n`);
+    gitCmd(["add", "."], repo);
+    gitCmd(["commit", ...message.flatMap((m) => ["-m", m])], repo);
+    return gitCmd(["rev-parse", "HEAD"], repo);
+  }
+
+  it("lists commits newest first with message, author, parents and refs", () => {
+    const first = gitCmd(["rev-parse", "HEAD"], repo);
+    const second = commitFile("a.txt", ["feat: 追加", "body line 1\n\nbody line 2"]);
+    gitCmd(["tag", "v1"], repo);
+
+    const result = gitLog(repo);
+
+    expect(result.hasMore).toBe(false);
+    expect(result.commits.map((c) => c.hash)).toEqual([second, first]);
+    const [head, root] = result.commits;
+    expect(head.subject).toBe("feat: 追加");
+    expect(head.body).toBe("body line 1\n\nbody line 2");
+    expect(head.authorName).toBe("Test");
+    expect(Number.isNaN(Date.parse(head.authoredAt))).toBe(false);
+    expect(head.parents).toEqual([first]);
+    expect(second.startsWith(head.shortHash)).toBe(true);
+    expect(head.refs).toContain("tag: v1");
+    expect(head.refs.some((ref) => ref.startsWith("HEAD -> "))).toBe(true);
+    expect(root.subject).toBe("initial");
+    expect(root.body).toBe("");
+    expect(root.parents).toEqual([]);
+    expect(root.refs).toEqual([]);
+  });
+
+  it("pages with limit and skip", () => {
+    commitFile("a.txt", ["second"]);
+    commitFile("b.txt", ["third"]);
+
+    const page1 = gitLog(repo, { limit: 2 });
+    expect(page1.commits.map((c) => c.subject)).toEqual(["third", "second"]);
+    expect(page1.hasMore).toBe(true);
+
+    const page2 = gitLog(repo, { limit: 2, skip: 2 });
+    expect(page2.commits.map((c) => c.subject)).toEqual(["initial"]);
+    expect(page2.hasMore).toBe(false);
+  });
+
+  it("returns no commits for a repository without commits", () => {
+    const empty = createTempProject();
+    try {
+      execFileSync("git", ["init"], { cwd: empty });
+      expect(gitLog(empty)).toEqual({ commits: [], hasMore: false });
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  it("throws outside a git repository", () => {
+    const plain = createTempProject();
+    try {
+      expect(() => gitLog(plain)).toThrow(/not a git repository/i);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("gitCommitDiff", () => {
+  let repo: string;
+
+  beforeEach(() => {
+    repo = createTempRepo();
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it("returns the diff of a commit against its parent", async () => {
+    writeFileSync(join(repo, "initial.txt"), "changed\n");
+    writeFileSync(join(repo, "日本語.txt"), "new\n");
+    gitCmd(["add", "."], repo);
+    gitCmd(["commit", "-m", "second"], repo);
+    const head = gitCmd(["rev-parse", "HEAD"], repo);
+    // Later working-tree changes must not leak into a commit's diff.
+    writeFileSync(join(repo, "initial.txt"), "dirty\n");
+
+    const result = await gitCommitDiff(repo, head.slice(0, 8));
+
+    expect(result.commit).toBe(head);
+    expect(result.diff).toContain("-initial");
+    expect(result.diff).toContain("+changed");
+    expect(result.diff).toContain("b/日本語.txt");
+    expect(result.diff).not.toContain("dirty");
+  });
+
+  it("compares a root commit with the empty tree", async () => {
+    const root = gitCmd(["rev-parse", "HEAD"], repo);
+    const result = await gitCommitDiff(repo, root);
+    expect(result.diff).toContain("new file mode");
+    expect(result.diff).toContain("+initial");
+  });
+
+  it("shows a merge commit against its first parent", async () => {
+    const main = gitCmd(["branch", "--show-current"], repo);
+    gitCmd(["checkout", "-b", "feature"], repo);
+    writeFileSync(join(repo, "feature.txt"), "feature\n");
+    gitCmd(["add", "."], repo);
+    gitCmd(["commit", "-m", "feature"], repo);
+    gitCmd(["checkout", main], repo);
+    writeFileSync(join(repo, "main.txt"), "main\n");
+    gitCmd(["add", "."], repo);
+    gitCmd(["commit", "-m", "main"], repo);
+    gitCmd(["merge", "--no-ff", "-m", "merge", "feature"], repo);
+
+    const result = await gitCommitDiff(repo, gitCmd(["rev-parse", "HEAD"], repo));
+
+    expect(result.diff).toContain("b/feature.txt");
+    expect(result.diff).not.toContain("main.txt");
+  });
+
+  it("rejects anything that is not a commit hash", async () => {
+    await expect(gitCommitDiff(repo, "--output=/tmp/x")).rejects.toThrow(
+      /Invalid commit/,
+    );
+    await expect(gitCommitDiff(repo, "HEAD")).rejects.toThrow(/Invalid commit/);
+    await expect(gitCommitDiff(repo, "deadbeef")).rejects.toThrow();
   });
 });

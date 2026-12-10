@@ -1,5 +1,6 @@
+import { galleryReadUrl } from "./http-auth.js";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile, mkdir, copyFile, stat, unlink } from "node:fs/promises";
+import { readFile, writeFile, mkdir, copyFile, stat, unlink, rename } from "node:fs/promises";
 import { join, extname, basename, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -44,7 +45,10 @@ function projectNameFromPath(projectPath: string): string {
 }
 
 export class GalleryStore {
+  constructor(private readonly apiKey?: string) {}
   private index: GalleryImageMeta[] = [];
+  /** Serializes index writes so concurrent saves never interleave. */
+  private saveChain: Promise<void> = Promise.resolve();
 
   private async resolveReadablePath(filePath: string, projectPath: string): Promise<string | null> {
     const candidates: string[] = [];
@@ -78,8 +82,25 @@ export class GalleryStore {
     }
   }
 
-  private async saveIndex(): Promise<void> {
-    await writeFile(INDEX_FILE, JSON.stringify(this.index, null, 2), "utf-8");
+  private saveIndex(): Promise<void> {
+    const next = this.saveChain
+      .catch(() => {})
+      .then(async () => {
+        // Snapshot at write time so the last queued save persists the latest
+        // index. Write a temp file and rename it so a crash or overlapping
+        // write can never leave a truncated index.json behind.
+        const data = JSON.stringify(this.index, null, 2);
+        const tmp = `${INDEX_FILE}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(tmp, data, "utf-8");
+          await rename(tmp, INDEX_FILE);
+        } catch (err) {
+          await unlink(tmp).catch(() => {});
+          throw err;
+        }
+      });
+    this.saveChain = next;
+    return next;
   }
 
   async addImage(
@@ -185,7 +206,7 @@ export class GalleryStore {
       .sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
       .map((m) => ({
         id: m.id,
-        url: `/api/gallery/${m.id}`,
+        url: galleryReadUrl(`/api/gallery/${m.id}`, this.apiKey),
         mimeType: m.mimeType,
         projectPath: m.projectPath,
         projectName: projectNameFromPath(m.projectPath),
@@ -254,9 +275,11 @@ export class GalleryStore {
    */
   handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
     const url = req.url ?? "";
+    let pathname: string;
+    try { pathname = new URL(url, "http://localhost").pathname; } catch { return false; }
 
     // Match /api/gallery/:id (alphanumeric, hyphens, underscores)
-    const imageMatch = url.match(/^\/api\/gallery\/([a-zA-Z0-9_-]+)$/);
+    const imageMatch = pathname.match(/^\/api\/gallery\/([a-zA-Z0-9_-]+)$/);
 
     // GET /api/gallery/:id — serve image file
     if (imageMatch && req.method === "GET") {
@@ -309,7 +332,7 @@ export class GalleryStore {
         res.writeHead(200, {
           "Content-Type": meta.mimeType,
           "Content-Length": buffer.length,
-          "Cache-Control": "public, max-age=3600",
+          "Cache-Control": "private, max-age=3600",
         });
         res.end(buffer);
       })
@@ -399,7 +422,7 @@ export class GalleryStore {
   metaToInfo(meta: GalleryImageMeta): GalleryImageInfo {
     return {
       id: meta.id,
-      url: `/api/gallery/${meta.id}`,
+      url: galleryReadUrl(`/api/gallery/${meta.id}`, this.apiKey),
       mimeType: meta.mimeType,
       projectPath: meta.projectPath,
       projectName: projectNameFromPath(meta.projectPath),

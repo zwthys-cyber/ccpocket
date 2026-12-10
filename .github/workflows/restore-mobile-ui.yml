@@ -1,0 +1,109 @@
+name: Restore build 276 UI and build corrective IPA
+on:
+  push:
+    branches: [fix/restore-276-mobile-ui]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: restore-mobile-ui-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify restored UI and unchanged Bridge source
+        run: |
+          set -euo pipefail
+          baseline=585bbed85e3527ff955e4a2cf736e2a516d05610
+          git diff --exit-code "$baseline" HEAD -- apps/mobile ':(exclude)apps/mobile/pubspec.yaml' ':(exclude)apps/mobile/lib/services/bridge_service.dart' ':(exclude)apps/mobile/test/services/bridge_service_usage_test.dart'
+          git diff --exit-code 184995065b4ae00fe28f3419ef7ce5108cf1f8f4 HEAD -- packages/bridge
+          git diff "$baseline" HEAD -- apps/mobile > "$RUNNER_TEMP/mobile-restoration.diff"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.4'
+          cache: true
+      - name: Install dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Generate localizations
+        working-directory: apps/mobile
+        run: flutter gen-l10n
+      - name: Verify dependency resolution preserved tracked client inputs
+        run: git diff --exit-code -- apps/mobile
+      - name: Check corrective Dart changes formatting
+        working-directory: apps/mobile
+        run: dart format --output=none --set-exit-if-changed lib/services/bridge_service.dart test/services/bridge_service_usage_test.dart
+      - name: Analyze restored client
+        working-directory: apps/mobile
+        run: flutter analyze --no-fatal-infos
+      - name: Test restored client including theme and authenticated Gallery
+        working-directory: apps/mobile
+        run: flutter test --reporter compact
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mobile-restoration-source-diff-${{ github.sha }}
+          path: ${{ runner.temp }}/mobile-restoration.diff
+          if-no-files-found: error
+  ipa:
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.4'
+          cache: true
+      - name: Configure Firebase if available
+        env:
+          FIREBASE_DATA: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import os,base64,pathlib
+          value=os.environ.get('FIREBASE_DATA')
+          if value:
+              pathlib.Path('apps/mobile/ios/Runner/GoogleService-Info.plist').write_bytes(base64.b64decode(value))
+          else:
+              print('Firebase configuration missing: push notifications unavailable.')
+          PY
+      - working-directory: apps/mobile
+        run: flutter pub get
+      - working-directory: apps/mobile
+        run: flutter gen-l10n
+      - name: Verify dependency resolution preserved tracked client inputs
+        run: git diff --exit-code -- apps/mobile
+      - name: Build restored TrollStore app
+        working-directory: apps/mobile
+        run: flutter build ios --release --no-codesign --no-tree-shake-icons --dart-define=REVENUECAT_PUBLIC_KEY=
+      - name: Package and validate IPA
+        run: |
+          set -euo pipefail
+          app=apps/mobile/build/ios/iphoneos/Runner.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.zwthys.ccpocket
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = 'CC Pocket'
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = 1.141.1
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 278
+          mkdir -p "$RUNNER_TEMP/Payload" installers
+          cp -R "$app" "$RUNNER_TEMP/Payload/"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/Payload" installers/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa
+          (cd installers && shasum -a 256 *.ipa > SHA256SUMS)
+          git rev-parse HEAD > installers/BUILD_COMMIT
+          printf '%s\n' 'UI baseline: 585bbed85e3527ff955e4a2cf736e2a516d05610 (1.140.13+276)' > installers/UI_BASELINE
+          cp docs/mobile-ui-restoration-1.141.1.zh-CN.md installers/INSTALLATION.zh-CN.md
+          cp apps/mobile/pubspec.lock installers/pubspec.lock
+          cp apps/mobile/ios/Podfile.lock installers/Podfile.lock
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: CC-Pocket-1.141.1-278-TrollStore-${{ github.sha }}
+          path: installers/
+          if-no-files-found: error
+          retention-days: 30

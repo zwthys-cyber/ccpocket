@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import type { Provider, ServerMessage } from "./parser.js";
 import {
   getCodexAssistModel,
@@ -40,7 +40,6 @@ export interface AutoRenameTranscript {
 export interface AutoRenameOptions {
   provider: Provider;
   projectPath: string;
-  model?: string;
   transcript: AutoRenameTranscript;
 }
 
@@ -68,16 +67,61 @@ export function isAutoRenamePromptText(text: string): boolean {
   return text.trimStart().startsWith(AUTO_RENAME_PROMPT_SIGNATURE);
 }
 
+/** Opening line of a fenced code block: the fence plus an optional language tag. */
+const CODE_FENCE_OPEN_RE = /^(`{3,}|~{3,})[\w+.#-]*$/;
+/** Closing line of a fenced code block: the fence alone. */
+const CODE_FENCE_CLOSE_RE = /^(`{3,}|~{3,})$/;
+
+/** Index of the last non-blank line, or -1 when every line is blank. */
+function lastNonEmptyIndex(lines: readonly string[]): number {
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index]) return index;
+  }
+  return -1;
+}
+
+/**
+ * Drops a markdown code fence that wraps the whole answer.
+ *
+ * The prompt forbids markdown, but a model may still answer with a fenced
+ * block: either three lines (open / name / close) or one line holding all
+ * three. Both shapes must unwrap to the bare name; only the single-line shape
+ * was handled before, and it also swallowed the name's first word as a
+ * language tag.
+ */
+function unwrapCodeFence(output: string): string {
+  // Blank lines stay in the list. Removing them early turns an opening fence
+  // with no body (`` ```text `` and then blank lines) into a one-line answer,
+  // which would hand the language tag back as the name.
+  const lines = output.split("\n").map((part) => part.trim());
+  const first = lines.findIndex(Boolean);
+  if (first === -1) return "";
+  const last = lastNonEmptyIndex(lines);
+
+  // A single-line fence such as ```Name``` is not an opening line; it is
+  // unwrapped later together with the rest of the name line.
+  const opening = CODE_FENCE_OPEN_RE.exec(lines[first]);
+  if (!opening) return lines.slice(first, last + 1).join("\n");
+
+  const fence = opening[1];
+  const closing = CODE_FENCE_CLOSE_RE.exec(lines[last]);
+  const closed = closing !== null && closing[1] === fence;
+  // An unterminated fence still drops its opening line, which carries the
+  // language tag as well as the backticks. A fence with no body unwraps to
+  // nothing, so the tag is never returned as the name.
+  return lines.slice(first + 1, closed ? last : undefined).join("\n");
+}
+
 export function sanitizeAutoRenameName(output: string): string | null {
-  const line = output
+  const line = unwrapCodeFence(output)
     .split("\n")
     .map((part) => part.trim())
     .find(Boolean);
   if (!line) return null;
 
   let name = line
-    .replace(/^```(?:\w+)?\s*/, "")
-    .replace(/\s*```$/, "")
+    .replace(/^(`{3,}|~{3,})\s*/, "")
+    .replace(/\s*(`{3,}|~{3,})$/, "")
     .trim();
   name = stripWrapping(name, '"');
   name = stripWrapping(name, "'");
@@ -101,33 +145,71 @@ export function sanitizeAutoRenameName(output: string): string | null {
   return name || null;
 }
 
-export function generateAutoRenameName(
+/** Upper bound for a single auto-rename CLI invocation. */
+export const AUTO_RENAME_TIMEOUT_MS = 45_000;
+
+/**
+ * Ask Codex for a session name. Claude and Antigravity title their own
+ * sessions, so no name is generated for them.
+ */
+export async function generateAutoRenameName(
   options: AutoRenameOptions,
-): string | null {
+): Promise<string | null> {
+  if (options.provider !== "codex") return null;
   const cwd = resolve(options.projectPath);
   const prompt = buildAutoRenamePrompt(options.transcript);
-  const output =
-    options.provider === "codex"
-      ? runCodexAutoRename(cwd, prompt)
-      : execFileSync(
-          "claude",
-          ["-p", ...(options.model ? ["--model", options.model] : []), prompt],
-          {
-            cwd,
-            encoding: "utf-8",
-            maxBuffer: 1024 * 1024,
-          },
-        );
-  return sanitizeAutoRenameName(output);
+  return sanitizeAutoRenameName(await runCodexAutoRename(cwd, prompt));
 }
 
-function runCodexAutoRename(cwd: string, prompt: string): string {
+/**
+ * Run a CLI asynchronously so a slow or stalled helper never blocks the
+ * Bridge event loop. The child is killed once AUTO_RENAME_TIMEOUT_MS elapses.
+ */
+function runCli(
+  command: string,
+  args: string[],
+  cwd: string,
+  input?: string,
+): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const child = execFile(
+      command,
+      args,
+      {
+        cwd,
+        encoding: "utf-8",
+        maxBuffer: 1024 * 1024,
+        timeout: AUTO_RENAME_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+        windowsHide: true,
+      },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolvePromise(stdout);
+      },
+    );
+    if (child.stdin) {
+      child.stdin.on("error", () => {
+        // The child may exit before consuming stdin; the exec callback
+        // reports the real failure.
+      });
+      child.stdin.end(input ?? "");
+    }
+  });
+}
+
+async function runCodexAutoRename(
+  cwd: string,
+  prompt: string,
+): Promise<string> {
   const outputDir = mkdtempSync(join(tmpdir(), "ccpocket-auto-rename-"));
   const outputPath = join(outputDir, "session-name.txt");
 
   try {
-    execFileSync(
-      "codex",
+    const cli = resolveCodexAutoRenameCommand(
       [
         "exec",
         "--skip-git-repo-check",
@@ -139,17 +221,38 @@ function runCodexAutoRename(cwd: string, prompt: string): string {
         outputPath,
         "-",
       ],
-      {
-        cwd,
-        encoding: "utf-8",
-        input: prompt,
-        maxBuffer: 1024 * 1024,
-      },
+      cwd,
     );
+    await runCli(cli.command, cli.args, cwd, prompt);
     return readFileSync(outputPath, "utf-8");
   } finally {
     rmSync(outputDir, { recursive: true, force: true });
   }
+}
+
+export function resolveCodexAutoRenameCommand(
+  args: string[],
+  cwd: string,
+  platform = process.platform,
+  searchPath = process.env.PATH ?? "",
+): { command: string; args: string[] } {
+  if (platform === "win32") {
+    // Windows resolves relative PATH entries from the child's working directory.
+    for (const entry of [cwd, ...searchPath.split(";")]) {
+      const dir = win32.resolve(cwd, entry.trim().replace(/^"(.*)"$/, "$1"));
+      const executable = win32.join(dir, "codex.exe");
+      if (existsSync(executable)) return { command: executable, args };
+      const script = win32.join(
+        dir, "node_modules", "@openai", "codex", "bin", "codex.js",
+      );
+      if (existsSync(win32.join(dir, "codex.cmd")) && existsSync(script)) {
+        // execFile cannot execute npm's .cmd shim. Use its JS entry point
+        // with the current Node runtime, keeping arguments out of a shell.
+        return { command: process.execPath, args: [script, ...args] };
+      }
+    }
+  }
+  return { command: "codex", args };
 }
 
 function limitText(text: string, maxChars: number): string {

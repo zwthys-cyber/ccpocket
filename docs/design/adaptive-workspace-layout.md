@@ -21,6 +21,7 @@ resizing. There is no device-model or orientation-specific navigation tree.
 | Composer and hooks | Text, selection/composition, attachments/sketches, focus and completion overlays | Session screen |
 | `ChatMessageList` / scroll controller | Visible-message anchor, latest/history reading mode, scroll state | Session screen |
 | Tool screen / tool Cubit | Explorer location, Git mode/selection/scroll, gallery position | Tool entry |
+| Terminal screen / `TerminalCubit` | Tabs, emulator buffers, attachment to Bridge PTYs | Terminal entry (the bottom slot; see [terminal.md](terminal.md)) |
 | Session list | Search input, scroll, filters and expansion | Workspace |
 | `DraftService` and existing caches | Durable drafts and session-specific navigation snapshots | Their existing service lifetimes |
 
@@ -62,6 +63,23 @@ and center are visible together, with an optional right tool pane. Minimum usabl
 widths are 260 for the list, 360 for the center, and 240 for the tool, plus dividers.
 The user's preferred tool width is retained when temporary window constraints
 clamp its displayed width.
+
+The split threshold is a user setting (Settings → Appearance → Split view width,
+`settings_multi_pane_breakpoint`), 640–1200 in steps of 2. The default stays at
+862, the width where list, center and tool fit together; resetting removes the
+stored override. A lower threshold exists for narrow windows such as iPad mini
+(A20 Pro, 1158×756pt) landscape Split View, which leaves 773pt for the app.
+Between the threshold and 862, list and center are shown side by side, and an
+open tool pane covers the list (center and tool remain, center ≥ 360). The
+list stays mounted underneath without input, like a covered compact list, and
+`isLeftPaneVisible` reports false so the center owns the window controls. Closing
+the tool reveals the list again. The slider commits on drag end so the layout
+does not switch under the finger while crossing the current window width.
+The track marks the highest selectable threshold that still splits the current
+window (the current usable width rounded down to a step), and a button sets the
+value to it. The mark uses the discrete thumb position formula, so the thumb
+covers it exactly when matched. Both are hidden when the window is narrower
+than 640.
 
 Horizontal safe-area insets are excluded from the breakpoint calculation and
 allocated only to panes touching the physical window edge. Interior panes remove

@@ -1,13 +1,19 @@
 # Offline demo
 
-CC Pocket's connection screen includes **Try without connecting** (Japanese:
-**接続せずに試す**). It is available in release builds to all users, without a
-Bridge server, AI account, or purchase.
+Sozoro's connection screen includes **Try without connecting** (Japanese:
+**接続せずに試す**) on iOS (iPhone and iPad). It is available in release builds
+to all iOS users, without a Bridge server, AI account, or purchase.
 
 The walkthrough shows a sample request, an edit approval or rejection, and a
 code diff. A custom message starts the same scripted example; it is not sent to
 an AI. A persistent banner identifies the sample behavior. Starting again or
 leaving the screen discards the demo input and state.
+
+The entry exists so App Store reviewers can see the interaction model without
+a Bridge. It shows little of the real app, and starting a Bridge is not hard,
+so Android, macOS, Linux, Windows, and web do not show it
+(`_showDemoEntry` in `connect_form.dart`). The demo screen itself is not
+platform-specific.
 
 ## Implementation boundary
 

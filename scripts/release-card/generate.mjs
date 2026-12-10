@@ -15,7 +15,7 @@ const localeConfig = {
     lang: "en",
     outputLocale: "en",
     eyebrow: "New Release",
-    titlePrefix: "CC Pocket",
+    titlePrefix: "Sozoro",
     sectionTitle: "What's new",
     tagline: "Codex and Claude from your phone",
   },
@@ -24,7 +24,7 @@ const localeConfig = {
     lang: "ja",
     outputLocale: "ja",
     eyebrow: "新バージョン",
-    titlePrefix: "CC Pocket",
+    titlePrefix: "Sozoro",
     sectionTitle: "今回の変更点",
     tagline: "スマホから Codex と Claude を操作",
   },
@@ -36,7 +36,7 @@ function usage() {
 Options:
   --locales en-US,ja      Locales to render. Default: en-US,ja
   --version 1.86.1        Override version. Default: apps/mobile/pubspec.yaml
-  --out-dir docs/images   Output directory. Default: docs/images
+  --out-dir tmp/release-card  Output directory. Default: tmp/release-card
 
 Examples:
   node scripts/release-card/generate.mjs
@@ -60,7 +60,7 @@ const requestedLocales = (readArg("--locales") ?? "en-US,ja")
   .map((locale) => locale.trim())
   .filter(Boolean);
 const version = readArg("--version") ?? readVersion();
-const outputDir = path.resolve(root, readArg("--out-dir") ?? "docs/images");
+const outputDir = path.resolve(root, readArg("--out-dir") ?? "tmp/release-card");
 const iconPath = path.resolve(root, "docs/images/cc-pocket-icon.png");
 const tempDir = path.resolve(scriptDir, ".tmp");
 
@@ -345,7 +345,7 @@ function renderHtml({ config, notes, version, iconPath }) {
     <section class="content">
       <div class="brand-row">
         <img class="icon" src="${pathToFileURL(iconPath).href}" alt="">
-        <div class="brand-name">CC Pocket</div>
+        <div class="brand-name">Sozoro</div>
         <div class="tagline">${escapeHtml(config.tagline)}</div>
       </div>
 

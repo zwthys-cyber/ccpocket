@@ -2,7 +2,7 @@
 
 ## Scope
 
-CC Pocket can download any regular file visible in Explorer from the active
+Sozoro can download any regular file visible in Explorer from the active
 project, show transfer progress, cancel an in-flight transfer, and pass the
 completed file to the platform share sheet. On iOS and Android the share sheet
 also provides Save to Files and Open In actions. The action is available on
@@ -25,9 +25,12 @@ separate write-destination, overwrite, and agent-conflict design.
 }
 ```
 
-`filePath` is project-relative. Absolute paths and paths that resolve outside
-`projectPath` are rejected even when another configured Bridge root would allow
-them.
+`filePath` may be project-relative or absolute. By default, the resolved file
+(including symlink targets) must stay within `BRIDGE_ALLOWED_DIRS` or
+`BRIDGE_READONLY_DIRS`—the same readable boundary used for file preview,
+markdown images, and Finder reveal—while `projectPath` itself must still be an
+allowed directory. Setting `BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS=1` opts in to
+downloading regular files outside those roots as well.
 
 ### Bridge to Client
 
@@ -70,8 +73,10 @@ sheet finishes.
 
 ## Security
 
-The Bridge performs both lexical and canonical containment checks against the
-requested project and `BRIDGE_ALLOWED_DIRS`. The media store pins the validated
+The Bridge performs both lexical and canonical containment checks against
+`BRIDGE_ALLOWED_DIRS` and `BRIDGE_READONLY_DIRS` (matching file preview and
+reveal), while requiring the selected `projectPath` itself to be an allowed
+directory. The media store pins the validated
 file identity (device and inode), registered size, and canonical path. HTTP
 serving opens with `O_NOFOLLOW` where available and rejects files whose path,
 identity, or size changed after registration. The app independently rejects a

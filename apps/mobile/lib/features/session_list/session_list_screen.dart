@@ -24,6 +24,7 @@ import '../../services/app_update_service.dart';
 import '../../services/bridge_endpoint_probe.dart';
 import '../../services/bridge_service.dart';
 import '../../services/connection_url_parser.dart';
+import '../../services/notification_service.dart';
 import '../../services/platform_environment_service.dart';
 import '../../services/server_discovery_service.dart';
 import '../../services/ssh_bridge_tunnel_service.dart';
@@ -391,10 +392,21 @@ class _SessionListScreenState extends State<SessionListScreen>
 
     // Feed active session updates to the unseen tracker.
     final activeCubit = context.read<ActiveSessionsCubit>();
-    _unseenCubit.updateSessions(activeCubit.state);
-    _activeSessionsSub = activeCubit.stream.listen(_unseenCubit.updateSessions);
+    _updateUnseenSessions(activeCubit.state);
+    _activeSessionsSub = activeCubit.stream.listen(_updateUnseenSessions);
     unawaited(_loadMacOSNativeAppBannerState());
     _checkAppUpdate();
+  }
+
+  void _updateUnseenSessions(List<SessionInfo> sessions) {
+    final isForeground =
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _unseenCubit.updateSessions(
+      sessions,
+      visibleSessionId: isForeground
+          ? NotificationService.instance.activeSessionId
+          : null,
+    );
   }
 
   Future<void> _loadMacOSNativeAppBannerState() async {
@@ -1700,7 +1712,7 @@ class _SessionListScreenState extends State<SessionListScreen>
     final url = context.read<BridgeService>().lastUrl;
     final machine = _machineForBridgeUrl(machines, url);
     if (machine != null) return machine.displayName;
-    return _bridgeLabelFromUrl(url);
+    return bridgeEndpointLabel(url);
   }
 
   Machine? _machineForBridgeUrl(List<MachineWithStatus> machines, String? url) {
@@ -1715,13 +1727,6 @@ class _SessionListScreenState extends State<SessionListScreen>
       }
     }
     return null;
-  }
-
-  String? _bridgeLabelFromUrl(String? url) {
-    final uri = _bridgeUri(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    final port = uri.hasPort ? uri.port : 8765;
-    return formatHostPort(uri.host, port);
   }
 
   Uri? _bridgeUri(String? url) {
@@ -1837,8 +1842,9 @@ class _SessionListScreenState extends State<SessionListScreen>
         showConnectedUI ||
         _isAutoConnecting ||
         connectionState == BridgeConnectionState.connecting;
+    final theme = Theme.of(context);
     final chrome = resolveWorkspacePaneChrome(
-      platform: Theme.of(context).platform,
+      platform: theme.platform,
       isAdaptiveWorkspace: false,
       isLeftPaneVisible: true,
       slot: WorkspacePaneSlot.center,
@@ -1863,7 +1869,7 @@ class _SessionListScreenState extends State<SessionListScreen>
           ? PreferredSize(
               preferredSize: Size.fromHeight(
                 resolveWorkspacePaneChrome(
-                  platform: Theme.of(context).platform,
+                  platform: theme.platform,
                   isAdaptiveWorkspace: true,
                   isLeftPaneVisible: true,
                   slot: WorkspacePaneSlot.left,
@@ -1911,23 +1917,27 @@ class _SessionListScreenState extends State<SessionListScreen>
                 ],
               ),
             ),
-      body: body,
-      floatingActionButtonLocation: widget.embedded
-          ? FloatingActionButtonLocation.startFloat
-          : FloatingActionButtonLocation.endFloat,
-      floatingActionButton:
-          showConnectedUI && MediaQuery.of(context).viewInsets.bottom == 0
-          ? Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: FloatingActionButton.extended(
-                key: const ValueKey('new_session_fab'),
-                heroTag: null,
-                onPressed: _showNewSessionDialog,
-                icon: const Icon(Icons.add),
-                label: const Text('New'),
+      // The floating home toolbar can scroll away. Keep the display cutout
+      // and status bar outside the viewport even while the toolbar is hidden.
+      // Keep the scroll subtree mounted when the layout switches panes.
+      body: showConnectedUI
+          ? AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarBrightness: theme.brightness,
+                statusBarIconBrightness: theme.brightness == Brightness.dark
+                    ? Brightness.light
+                    : Brightness.dark,
+              ),
+              child: SafeArea(
+                top: !widget.embedded,
+                left: !widget.embedded,
+                right: !widget.embedded,
+                bottom: false,
+                child: body,
               ),
             )
-          : null,
+          : body,
     );
   }
 
@@ -2125,6 +2135,8 @@ class _SessionListScreenState extends State<SessionListScreen>
                   forceElevated: innerBoxIsScrolled,
                   toolbarHeight: chrome.toolbarHeight,
                   bridgeLabel: connectedBridgeLabel,
+                  isConnected:
+                      connectionState == BridgeConnectionState.connected,
                 ),
               ],
         body: content,

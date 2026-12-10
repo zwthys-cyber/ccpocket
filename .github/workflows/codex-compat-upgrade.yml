@@ -1,0 +1,99 @@
+name: Codex compatibility upgrade
+on:
+  push:
+    branches: [fix/codex-installed-compat]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codex-compat-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      mobile: ${{ steps.paths.outputs.mobile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - id: paths
+        run: |
+          if git diff --name-only HEAD^ HEAD | grep -q '^apps/mobile/'; then
+            echo 'mobile=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'mobile=false' >> "$GITHUB_OUTPUT"
+          fi
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.23.0'
+          cache: npm
+      - name: Install backup verification dependency
+        run: sudo apt-get update && sudo apt-get install -y age
+      - run: node --test scripts/linux/*.test.mjs
+      - run: npm ci
+      - run: npm run test:bridge
+      - run: npx tsc --noEmit -p packages/bridge/tsconfig.json
+      - run: npm run bridge:build
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Check native Codex protocol on a clean runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts @openai/codex@0.174.0
+          CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" node scripts/verify-codex-installed.mjs
+      - name: Verify older Codex compatibility
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex-old" --ignore-scripts @openai/codex@0.157.0
+          ALLOW_UNSUPPORTED_PLUGIN_INSTALLED=1 CODEX_BIN="$RUNNER_TEMP/codex-old/node_modules/.bin/codex" node scripts/verify-codex-installed.mjs
+      - name: Package Linux x64 production runtime
+        run: |
+          git rev-parse HEAD > BUILD_COMMIT
+          npm prune --omit=dev --ignore-scripts
+          tar -czf bridge-linux-x64.tar.gz BUILD_COMMIT package.json package-lock.json packages/bridge/package.json packages/bridge/dist node_modules
+          sha256sum bridge-linux-x64.tar.gz > bridge-linux-x64.tar.gz.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bridge-linux-x64-${{ github.sha }}
+          path: |
+            bridge-linux-x64.tar.gz
+            bridge-linux-x64.tar.gz.sha256
+            BUILD_COMMIT
+          if-no-files-found: error
+  flutter:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.4'
+          cache: true
+      - working-directory: apps/mobile
+        run: flutter pub get
+      - working-directory: apps/mobile
+        run: flutter analyze --no-fatal-infos
+      - working-directory: apps/mobile
+        run: flutter test
+  linux-runtime:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['almalinux:9', 'rockylinux:9', 'ubuntu:24.04', 'debian:12-slim']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: bridge-linux-x64-${{ github.sha }}
+      - name: Verify runtime and HTTP authentication in disposable Linux container
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: docker run --rm -v "$PWD:/artifact:ro" "$DISTRO" bash /artifact/scripts/linux/runtime-smoke.sh

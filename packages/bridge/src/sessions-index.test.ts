@@ -17,11 +17,17 @@ import {
   normalizeWorktreePath,
   scanJsonlDir,
   getAllRecentSessions,
+  getPinnedCodexSessions,
+  selectPinnedRecentSessions,
   getCodexSessionIndexMetadata,
+  claudeAbandonedBranchUuids,
   getCodexSessionHistory,
   loadCodexSessionNames,
   extractMessageImages,
   codexThreadToSessionHistory,
+  getSessionHistory,
+  getClaudeSessionAiTitle,
+  getClaudeSessionName,
 } from "./sessions-index.js";
 import { buildAutoRenamePrompt } from "./auto-rename.js";
 
@@ -52,6 +58,33 @@ describe("pathToSlug", () => {
 });
 
 describe("codexThreadToSessionHistory", () => {
+  it("keeps context compaction items as markers", () => {
+    const history = codexThreadToSessionHistory({
+      turns: [
+        {
+          startedAt: 1700000000,
+          completedAt: 1700000001,
+          items: [
+            { type: "userMessage", id: "u1", content: [{ type: "text", text: "hello" }] },
+            { type: "contextCompaction", id: "c1" },
+            { type: "agentMessage", id: "a1", text: "hi" },
+          ],
+        },
+      ],
+    });
+    expect(history.map((message) => message.role)).toEqual([
+      "user",
+      "compaction",
+      "assistant",
+    ]);
+    expect(history[1]).toMatchObject({
+      role: "compaction",
+      uuid: "c1",
+      content: [],
+      compaction: {},
+    });
+  });
+
   it("converts official thread turns into display history", () => {
     const history = codexThreadToSessionHistory({
       turns: [
@@ -404,6 +437,58 @@ describe("scanJsonlDir", () => {
     expect(result[0].name).toBeUndefined();
   });
 
+  it("keeps scanning past the newest message for a cleared tail title", async () => {
+    const sessionId = "cleared-title-after-message";
+    const lines = [
+      JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "hello title" }],
+        },
+        cwd: "/my/project",
+        gitBranch: "main",
+        sessionId,
+        timestamp: "2026-01-01T00:00:00.000Z",
+      }),
+      JSON.stringify({ type: "custom-title", customTitle: "Old", sessionId }),
+      // >24KB of filler pushes the cleared title out of the 16KB head and
+      // into the 8KB tail, past the small-file read path.
+      ...Array.from({ length: 30 }, (_, i) =>
+        JSON.stringify({
+          type: "assistant",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: `${i}:${"x".repeat(1024)}` }],
+          },
+          sessionId,
+          timestamp: "2026-01-01T00:00:01.000Z",
+        }),
+      ),
+      // The cleared title sits before the newest message, so a reverse scan
+      // that stops at the first timestamped line never reaches it.
+      JSON.stringify({ type: "custom-title", customTitle: "", sessionId }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "newest message" }],
+        },
+        sessionId,
+        timestamp: "2026-01-01T00:00:02.000Z",
+      }),
+    ];
+    const filePath = join(testDir, `${sessionId}.jsonl`);
+    writeFileSync(filePath, lines.join("\n") + "\n");
+    expect(statSync(filePath).size).toBeGreaterThan(24 * 1024);
+
+    const result = await scanJsonlDir(testDir);
+    expect(result).toHaveLength(1);
+    expect(result[0].firstPrompt).toBe("hello title");
+    expect(result[0].modified).toBe("2026-01-01T00:00:02.000Z");
+    expect(result[0].name).toBeUndefined();
+  });
+
   it("excludes Claude auto-rename helper sessions", async () => {
     const lines = [
       JSON.stringify({
@@ -682,6 +767,87 @@ describe("scanJsonlDir", () => {
     expect(result[0].projectPath).toBe("/Users/test/original-project");
     expect(result[0].gitBranch).toBe("main");
     expect(result[0].firstPrompt).toBe("restore this session correctly");
+  });
+
+  it("decodes JSON escapes in a Windows cwd", async () => {
+    // JSON.stringify writes each backslash as "\\", as Claude Code does in
+    // Windows transcripts. projectPath must be the real path, not the escaped
+    // string body, so it matches the path the Bridge resolves on resume.
+    const windowsCwd = "C:\\Users\\dev\\demo";
+    writeFileSync(
+      join(testDir, "windows-cwd.jsonl"),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: "windows session" },
+        cwd: windowsCwd,
+        gitBranch: "main",
+        timestamp: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const result = await scanJsonlDir(testDir);
+    expect(result).toHaveLength(1);
+    expect(result[0].projectPath).toBe(windowsCwd);
+    expect(result[0].resumeCwd).toBeUndefined();
+  });
+
+  it("normalizes an escaped Windows worktree cwd and keeps the decoded resumeCwd", async () => {
+    const worktreeCwd = "C:\\Users\\dev\\demo\\.claude\\worktrees\\feature";
+    writeFileSync(
+      join(testDir, "windows-worktree.jsonl"),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: "windows worktree session" },
+        cwd: worktreeCwd,
+        gitBranch: "feature",
+        timestamp: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+
+    const result = await scanJsonlDir(testDir);
+    expect(result).toHaveLength(1);
+    expect(result[0].projectPath).toBe("C:\\Users\\dev\\demo");
+    expect(result[0].resumeCwd).toBe(worktreeCwd);
+  });
+
+  it("decodes a Windows cwd found by the streaming fallback", async () => {
+    const windowsCwd = "C:\\Users\\dev\\big-image-project";
+    const largePadding = "x".repeat(20000); // > 16KB
+    const lines = [
+      JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", data: largePadding } },
+            { type: "text", text: "windows image session" },
+          ],
+        },
+        cwd: windowsCwd,
+        gitBranch: "main",
+        sessionId: "windows-large-session",
+        timestamp: "2026-03-01T00:00:00.000Z",
+      }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Done." }],
+        },
+        cwd: windowsCwd,
+        sessionId: "windows-large-session",
+        timestamp: "2026-03-01T00:00:01.000Z",
+      }),
+    ];
+    writeFileSync(
+      join(testDir, "windows-large-session.jsonl"),
+      lines.join("\n"),
+    );
+
+    const result = await scanJsonlDir(testDir);
+    expect(result).toHaveLength(1);
+    expect(result[0].projectPath).toBe(windowsCwd);
+    expect(result[0].resumeCwd).toBeUndefined();
   });
 
   it("skips jsonl files when sessionId is excluded", async () => {
@@ -1534,6 +1700,73 @@ describe("codex sessions integration", () => {
       lastPrompt: "latest prompt",
       summary: expect.stringMatching(/^latest summary/),
     });
+  });
+
+  it("follows reverted Codex rollout segments (thread/revert, Codex App edit)", async () => {
+    const threadId = "019c56c0-d4d8-7b22-9e3c-200664d680aa";
+    const segmentId = "019c56c0-d4d8-7b22-9e3c-200664d680bb";
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    const line = (type: string, payload: unknown) =>
+      `${JSON.stringify({ timestamp: "2026-02-13T10:00:00.000Z", type, payload })}\n`;
+    const user = (text: string) => line("event_msg", { type: "user_message", message: text });
+    const answer = (text: string) =>
+      line("response_item", {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      });
+    const meta = line("session_meta", { id: threadId, cwd: "/tmp/p" });
+    const keep = meta + user("ONE") + answer("one");
+    const basePath = join(codexDir, `rollout-2026-02-13T10-00-00-${threadId}.jsonl`);
+    writeFileSync(basePath, keep + user("TWO") + answer("two"));
+    const segmentPath = join(
+      codexDir,
+      `rollout-2026-02-13T10-01-00-${threadId}_${segmentId}.jsonl`,
+    );
+    const segmentKeep =
+      line("session_meta", {
+        id: threadId,
+        cwd: "/tmp/p",
+        history_base: {
+          thread_id: threadId,
+          end_byte_offset: Buffer.byteLength(keep),
+        },
+      }) + user("EDITED") + answer("edited");
+    writeFileSync(segmentPath, segmentKeep + user("RETRACTED"));
+    // A retract right after: the newest segment holds only metadata.
+    const leafPath = join(
+      codexDir,
+      `rollout-2026-02-13T10-02-00-${threadId}_019c56c0-d4d8-7b22-9e3c-200664d680cc.jsonl`,
+    );
+    writeFileSync(
+      leafPath,
+      line("session_meta", {
+        id: threadId,
+        cwd: "/tmp/p",
+        history_base: {
+          thread_id: segmentId,
+          end_byte_offset: Buffer.byteLength(segmentKeep),
+        },
+      }),
+    );
+    // Reverted segments can be written after the segment replacing them.
+    utimesSync(leafPath, new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+    utimesSync(segmentPath, new Date(1_700_000_050_000), new Date(1_700_000_050_000));
+    utimesSync(basePath, new Date(1_700_000_100_000), new Date(1_700_000_100_000));
+
+    const metadata = await getCodexSessionIndexMetadata([threadId]);
+    expect(metadata.get(threadId)).toMatchObject({
+      firstPrompt: "ONE",
+      lastPrompt: "EDITED",
+    });
+
+    const history = await getCodexSessionHistory(threadId);
+    expect(
+      history.filter((m) => m.role === "user").map((m) =>
+        (m.content as Array<{ text?: string }>).map((b) => b.text).join(""),
+      ),
+    ).toEqual(["ONE", "EDITED"]);
   });
 
   it("reads codex history from jsonl", async () => {
@@ -2590,7 +2823,281 @@ describe("claude namedOnly optimization", () => {
     expect(result.sessions.map((s) => s.sessionId)).toEqual(["real-s1"]);
   });
 
-  it("skips jsonl-only Claude directories when namedOnly=true", async () => {
+  function claudeUserLine(text: string, timestamp: string): string {
+    return JSON.stringify({
+      type: "user",
+      message: { role: "user", content: text },
+      cwd: "/tmp/project-a",
+      timestamp,
+    });
+  }
+
+  function claudeTitleLine(sessionId: string, customTitle: string): string {
+    return JSON.stringify({ type: "custom-title", customTitle, sessionId });
+  }
+
+  it("includes jsonl-only Claude sessions renamed via a custom-title line", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "renamed.jsonl"),
+      [
+        claudeUserLine("renamed session", "2026-02-13T12:00:00.000Z"),
+        claudeTitleLine("renamed", "Renamed in ccpocket"),
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(projectDir, "unnamed.jsonl"),
+      claudeUserLine("unnamed session", "2026-02-13T12:30:00.000Z") + "\n",
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      namedOnly: true,
+      limit: 200,
+    });
+
+    expect(result.sessions.map((s) => [s.sessionId, s.name])).toEqual([
+      ["renamed", "Renamed in ccpocket"],
+    ]);
+  });
+
+  it("uses the tail custom title of large jsonl-only Claude sessions", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
+    mkdirSync(projectDir, { recursive: true });
+    const filler = Array.from({ length: 40 }, (_, i) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "x".repeat(1024) }] },
+        timestamp: `2026-02-13T12:${String(i).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+    writeFileSync(
+      join(projectDir, "large.jsonl"),
+      [
+        claudeUserLine("large session", "2026-02-13T11:59:00.000Z"),
+        ...filler,
+        claudeTitleLine("large", "Named at the end"),
+      ].join("\n") + "\n",
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      namedOnly: true,
+      limit: 200,
+    });
+
+    expect(result.sessions.map((s) => [s.sessionId, s.name])).toEqual([
+      ["large", "Named at the end"],
+    ]);
+  });
+
+  it("excludes jsonl-only Claude sessions whose custom title was cleared", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "cleared.jsonl"),
+      [
+        claudeUserLine("cleared session", "2026-02-13T12:00:00.000Z"),
+        claudeTitleLine("cleared", "Old name"),
+        claudeTitleLine("cleared", ""),
+      ].join("\n") + "\n",
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      namedOnly: true,
+      limit: 200,
+    });
+
+    expect(result.sessions).toEqual([]);
+  });
+
+  it("includes indexed Claude sessions named only in their JSONL", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "indexed.jsonl"),
+      [
+        claudeUserLine("indexed session", "2026-02-13T12:00:00.000Z"),
+        claudeTitleLine("indexed", "JSONL name"),
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(projectDir, "not-indexed.jsonl"),
+      [
+        claudeUserLine("not indexed session", "2026-02-13T13:00:00.000Z"),
+        claudeTitleLine("not-indexed", "Unindexed name"),
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(projectDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            sessionId: "indexed",
+            fullPath: join(projectDir, "indexed.jsonl"),
+            fileMtime: Date.now(),
+            firstPrompt: "indexed session",
+            messageCount: 1,
+            created: "2026-02-13T12:00:00.000Z",
+            modified: "2026-02-13T12:00:00.000Z",
+            gitBranch: "main",
+            projectPath: "/tmp/project-a",
+            isSidechain: false,
+          },
+        ],
+      }),
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      namedOnly: true,
+      limit: 200,
+    });
+
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.name]).sort(),
+    ).toEqual([
+      ["indexed", "JSONL name"],
+      ["not-indexed", "Unindexed name"],
+    ]);
+  });
+
+  it("treats a cleared tail title as overriding an earlier head title", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", pathToSlug("/tmp/project-a"));
+    mkdirSync(projectDir, { recursive: true });
+    const filler = Array.from({ length: 40 }, (_, i) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "x".repeat(1024) }] },
+        timestamp: `2026-02-13T12:${String(i).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+    writeFileSync(
+      join(projectDir, "cleared-large.jsonl"),
+      [
+        claudeUserLine("large session", "2026-02-13T11:59:00.000Z"),
+        claudeTitleLine("cleared-large", "Old name"),
+        ...filler,
+        claudeTitleLine("cleared-large", ""),
+      ].join("\n") + "\n",
+    );
+
+    await expect(
+      getClaudeSessionName("/tmp/project-a", "cleared-large"),
+    ).resolves.toBeUndefined();
+  });
+
+  function claudeAiTitleLine(sessionId: string, aiTitle: string): string {
+    return JSON.stringify({ type: "ai-title", aiTitle, sessionId });
+  }
+
+  function claudeFiller(lines: number): string[] {
+    return Array.from({ length: lines }, (_, i) =>
+      JSON.stringify({
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "x".repeat(1024) }] },
+        timestamp: `2026-02-13T12:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+  }
+
+  it("shows an unnamed Claude session under Claude's own title", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", pathToSlug("/tmp/project-a"));
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "titled.jsonl"),
+      [
+        claudeUserLine("fix the login form", "2026-02-13T12:00:00.000Z"),
+        claudeAiTitleLine("titled", "Old \"login\" title"),
+        claudeAiTitleLine("titled", "Login form \"fix\""),
+      ].join("\n") + "\n",
+    );
+    // The user's name wins, wherever Claude's title sits in the transcript.
+    writeFileSync(
+      join(projectDir, "user-named.jsonl"),
+      [
+        claudeUserLine("update dependencies", "2026-02-13T12:10:00.000Z"),
+        claudeTitleLine("user-named", "My name"),
+        claudeAiTitleLine("user-named", "Dependency update"),
+      ].join("\n") + "\n",
+    );
+    // Clearing the name goes back to Claude's title.
+    writeFileSync(
+      join(projectDir, "cleared.jsonl"),
+      [
+        claudeUserLine("write the docs", "2026-02-13T12:20:00.000Z"),
+        claudeAiTitleLine("cleared", "Docs"),
+        claudeTitleLine("cleared", "My docs"),
+        claudeTitleLine("cleared", ""),
+      ].join("\n") + "\n",
+    );
+
+    const result = await getAllRecentSessions({ provider: "claude", limit: 200 });
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.name]).sort(),
+    ).toEqual([
+      ["cleared", "Docs"],
+      ["titled", 'Login form "fix"'],
+      ["user-named", "My name"],
+    ]);
+
+    // Claude's title is not a name the user gave.
+    const named = await getAllRecentSessions({
+      provider: "claude",
+      namedOnly: true,
+      limit: 200,
+    });
+    expect(named.sessions.map((s) => s.sessionId)).toEqual(["user-named"]);
+    await expect(
+      getClaudeSessionName("/tmp/project-a", "titled"),
+    ).resolves.toBeUndefined();
+    await expect(
+      getClaudeSessionAiTitle("/tmp/project-a", "titled"),
+    ).resolves.toBe('Login form "fix"');
+    await expect(
+      getClaudeSessionAiTitle("/tmp/project-a", "missing"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("finds Claude's title beyond the regular tail of a large transcript", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", pathToSlug("/tmp/project-a"));
+    mkdirSync(projectDir, { recursive: true });
+    // The title sits about 40KB from both ends: outside the 16KB head and
+    // the 8KB tail.
+    writeFileSync(
+      join(projectDir, "deep-title.jsonl"),
+      [
+        claudeUserLine("large session", "2026-02-13T11:59:00.000Z"),
+        ...claudeFiller(40),
+        claudeAiTitleLine("deep-title", "Deep title"),
+        ...claudeFiller(40),
+      ].join("\n") + "\n",
+    );
+    // No title within reach: the session stays unnamed.
+    writeFileSync(
+      join(projectDir, "no-title.jsonl"),
+      [
+        claudeUserLine("untitled session", "2026-02-13T11:58:00.000Z"),
+        ...claudeFiller(40),
+      ].join("\n") + "\n",
+    );
+
+    const result = await getAllRecentSessions({ provider: "claude", limit: 200 });
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.name]).sort(),
+    ).toEqual([
+      ["deep-title", "Deep title"],
+      ["no-title", undefined],
+    ]);
+    await expect(
+      getClaudeSessionAiTitle("/tmp/project-a", "deep-title"),
+    ).resolves.toBe("Deep title");
+  });
+
+  it("excludes unnamed jsonl-only Claude sessions when namedOnly=true", async () => {
     const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
     mkdirSync(projectDir, { recursive: true });
     writeFileSync(
@@ -2680,6 +3187,74 @@ describe("claude namedOnly optimization", () => {
     expect(result.sessions[0].firstPrompt).toBe("Please inspect this screenshot.");
   });
 
+  it("shows indexed Claude sessions under Claude's own title", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
+    mkdirSync(projectDir, { recursive: true });
+
+    const userLine = JSON.stringify({
+      type: "user",
+      message: { role: "user", content: "hello" },
+      cwd: "/tmp/project-a",
+      gitBranch: "main",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      uuid: "user-1",
+    });
+    const indexEntry = (sessionId: string, customTitle?: string) => ({
+      sessionId,
+      fullPath: join(projectDir, `${sessionId}.jsonl`),
+      fileMtime: Date.now(),
+      firstPrompt: "hello",
+      messageCount: 1,
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-01-01T00:00:00.000Z",
+      gitBranch: "main",
+      projectPath: "/tmp/project-a",
+      isSidechain: false,
+      ...(customTitle ? { customTitle } : {}),
+    });
+    const aiTitle = (sessionId: string) =>
+      JSON.stringify({ type: "ai-title", aiTitle: "Claude title", sessionId });
+    writeFileSync(
+      join(projectDir, "indexed-ai.jsonl"),
+      [userLine, aiTitle("indexed-ai")].join("\n"),
+    );
+    // A name in the index is the user's and wins.
+    writeFileSync(
+      join(projectDir, "indexed-named.jsonl"),
+      [userLine, aiTitle("indexed-named")].join("\n"),
+    );
+    writeFileSync(
+      join(projectDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          indexEntry("indexed-ai"),
+          indexEntry("indexed-named", "Index name"),
+        ],
+      }),
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      projectPath: "/tmp/project-a",
+      limit: 200,
+    });
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.name]).sort(),
+    ).toEqual([
+      ["indexed-ai", "Claude title"],
+      ["indexed-named", "Index name"],
+    ]);
+
+    const named = await getAllRecentSessions({
+      provider: "claude",
+      projectPath: "/tmp/project-a",
+      namedOnly: true,
+      limit: 200,
+    });
+    expect(named.sessions.map((s) => s.sessionId)).toEqual(["indexed-named"]);
+  });
+
   it("hydrates indexed Claude session names from JSONL custom-title entries", async () => {
     const projectDir = join(tempHome, ".claude", "projects", "-tmp-project-a");
     mkdirSync(projectDir, { recursive: true });
@@ -2733,6 +3308,247 @@ describe("claude namedOnly optimization", () => {
     expect(result.sessions).toHaveLength(1);
     expect(result.sessions[0].sessionId).toBe(sessionId);
     expect(result.sessions[0].name).toBe("SDK title");
+  });
+});
+
+describe("claude cleared custom titles", () => {
+  const oldHome = process.env.HOME;
+  const tempHome = mkdtempSync(join(tmpdir(), "ccpocket-test-claude-title-home-"));
+  const projectPath = "/tmp/project-a";
+  const staleIndexName = "Stale index name";
+
+  beforeEach(() => {
+    process.env.HOME = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  function projectDir(): string {
+    return join(tempHome, ".claude", "projects", pathToSlug(projectPath));
+  }
+
+  function userLine(sessionId: string): string {
+    return JSON.stringify({
+      type: "user",
+      sessionId,
+      message: { role: "user", content: `prompt for ${sessionId}` },
+      cwd: projectPath,
+      gitBranch: "main",
+      timestamp: "2026-02-13T11:00:00.000Z",
+    });
+  }
+
+  function assistantLine(sessionId: string, index: number): string {
+    return JSON.stringify({
+      type: "assistant",
+      sessionId,
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: `${index}:${"x".repeat(1024)}` }],
+      },
+      timestamp: "2026-02-13T11:30:00.000Z",
+    });
+  }
+
+  function titleLine(sessionId: string, customTitle: string): string {
+    return JSON.stringify({ type: "custom-title", customTitle, sessionId });
+  }
+
+  // 24 filler lines (~28KB) push every trailing title past HEAD_BYTES (16KB),
+  // so the fast parser and the title lookup see them only in the 8KB tail.
+  function fillerLines(sessionId: string): string[] {
+    return Array.from({ length: 24 }, (_, i) => assistantLine(sessionId, i));
+  }
+
+  function writeTranscript(sessionId: string, lines: string[]): void {
+    const dir = projectDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sessionId}.jsonl`), lines.join("\n") + "\n");
+  }
+
+  function writeIndex(sessionId: string, customTitle: string): void {
+    const dir = projectDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            sessionId,
+            fullPath: join(dir, `${sessionId}.jsonl`),
+            fileMtime: Date.now(),
+            firstPrompt: `prompt for ${sessionId}`,
+            customTitle,
+            messageCount: 2,
+            created: "2026-02-13T11:00:00.000Z",
+            modified: "2026-02-13T11:30:00.000Z",
+            gitBranch: "main",
+            projectPath,
+            isSidechain: false,
+          },
+        ],
+      }),
+    );
+  }
+
+  async function listRecent(options: { namedOnly?: boolean } = {}) {
+    return getAllRecentSessions({
+      provider: "claude",
+      projectPath,
+      namedOnly: options.namedOnly,
+      limit: 200,
+    });
+  }
+
+  describe.each([
+    { label: "small (<24KB)", large: false },
+    { label: "large (>24KB)", large: true },
+  ])("$label transcript", ({ large }) => {
+    function transcriptLines(
+      sessionId: string,
+      tailLines: string[],
+      headLines: string[] = [],
+    ): string[] {
+      return [
+        userLine(sessionId),
+        ...headLines,
+        ...(large ? fillerLines(sessionId) : []),
+        ...tailLines,
+      ];
+    }
+
+    it("ignores a stale index title when the JSONL title was cleared", async () => {
+      writeTranscript(
+        "cleared-title",
+        transcriptLines("cleared-title", [
+          titleLine("cleared-title", "Older JSONL title"),
+          titleLine("cleared-title", ""),
+        ]),
+      );
+      writeIndex("cleared-title", staleIndexName);
+
+      await expect(
+        getClaudeSessionName(projectPath, "cleared-title"),
+      ).resolves.toBeUndefined();
+    });
+
+    it("ignores a stale index title when a cleared tail clears a head title", async () => {
+      writeTranscript(
+        "cleared-head-title",
+        transcriptLines(
+          "cleared-head-title",
+          [titleLine("cleared-head-title", "")],
+          [titleLine("cleared-head-title", "Head JSONL title")],
+        ),
+      );
+      writeIndex("cleared-head-title", staleIndexName);
+
+      await expect(
+        getClaudeSessionName(projectPath, "cleared-head-title"),
+      ).resolves.toBeUndefined();
+    });
+
+    it("returns no name for a cleared title without an index entry", async () => {
+      writeTranscript(
+        "cleared-no-index",
+        transcriptLines("cleared-no-index", [
+          titleLine("cleared-no-index", "Older JSONL title"),
+          titleLine("cleared-no-index", ""),
+        ]),
+      );
+
+      await expect(
+        getClaudeSessionName(projectPath, "cleared-no-index"),
+      ).resolves.toBeUndefined();
+    });
+
+    it("falls back to the index title when the JSONL has no title line", async () => {
+      writeTranscript("index-only-name", transcriptLines("index-only-name", []));
+      writeIndex("index-only-name", staleIndexName);
+
+      await expect(
+        getClaudeSessionName(projectPath, "index-only-name"),
+      ).resolves.toBe(staleIndexName);
+
+      const result = await listRecent({ namedOnly: true });
+      expect(result.sessions.map((s) => [s.sessionId, s.name])).toEqual([
+        ["index-only-name", staleIndexName],
+      ]);
+    });
+
+    it("prefers the newest JSONL title over the index title", async () => {
+      writeTranscript(
+        "renamed-indexed",
+        transcriptLines("renamed-indexed", [
+          titleLine("renamed-indexed", "Older JSONL title"),
+          titleLine("renamed-indexed", "Newest JSONL title"),
+        ]),
+      );
+      writeIndex("renamed-indexed", staleIndexName);
+
+      await expect(
+        getClaudeSessionName(projectPath, "renamed-indexed"),
+      ).resolves.toBe("Newest JSONL title");
+
+      const result = await listRecent({ namedOnly: true });
+      expect(result.sessions.map((s) => [s.sessionId, s.name])).toEqual([
+        ["renamed-indexed", "Newest JSONL title"],
+      ]);
+    });
+
+    it("excludes an indexed session whose JSONL title was cleared from namedOnly", async () => {
+      writeTranscript(
+        "cleared-indexed",
+        transcriptLines("cleared-indexed", [
+          titleLine("cleared-indexed", "Older JSONL title"),
+          titleLine("cleared-indexed", ""),
+        ]),
+      );
+      writeIndex("cleared-indexed", staleIndexName);
+
+      const result = await listRecent({ namedOnly: true });
+      expect(result.sessions).toEqual([]);
+    });
+
+    it("does not resurrect an older tail title after a cleared title", async () => {
+      writeTranscript(
+        "cleared-jsonl-only",
+        transcriptLines("cleared-jsonl-only", [
+          titleLine("cleared-jsonl-only", "Older tail title"),
+          titleLine("cleared-jsonl-only", ""),
+        ]),
+      );
+
+      const result = await listRecent();
+      expect(result.sessions.map((s) => s.sessionId)).toEqual(["cleared-jsonl-only"]);
+      expect(result.sessions[0].name).toBeUndefined();
+    });
+
+    it("keeps a newest message from hiding a cleared tail title", async () => {
+      writeTranscript(
+        "cleared-before-newest",
+        transcriptLines(
+          "cleared-before-newest",
+          [
+            titleLine("cleared-before-newest", ""),
+            assistantLine("cleared-before-newest", 99),
+          ],
+          [titleLine("cleared-before-newest", "Old")],
+        ),
+      );
+      writeIndex("cleared-before-newest", staleIndexName);
+
+      const result = await listRecent();
+      expect(result.sessions.map((s) => s.sessionId)).toEqual(["cleared-before-newest"]);
+      expect(result.sessions[0].name).toBeUndefined();
+      await expect(
+        getClaudeSessionName(projectPath, "cleared-before-newest"),
+      ).resolves.toBeUndefined();
+    });
   });
 });
 
@@ -2883,6 +3699,135 @@ describe("recent sessions grouped by git repository", () => {
     );
   });
 
+  it("reuses parsed Codex rollouts until the file changes", async () => {
+    const threadId = "019c56c0-d4d8-7b22-9e3c-2006640000d1";
+    writeCodexSession(threadId, repo);
+    const find = async () =>
+      (await getAllRecentSessions({ limit: 50 })).sessions.find(
+        (s) => s.sessionId === threadId,
+      );
+
+    const first = await find();
+    expect(first?.firstPrompt).toBe(`prompt in ${repo}`);
+    // Cached results are clones: mutating one listing must not leak.
+    first!.firstPrompt = "mutated";
+    first!.projectPath = "/elsewhere";
+    const second = await find();
+    expect(second?.firstPrompt).toBe(`prompt in ${repo}`);
+    expect(second?.projectPath).toBe(repo);
+
+    // Rewriting the rollout (new size) is picked up.
+    const other = join(work, "other-cwd");
+    mkdirSync(other);
+    writeCodexSession(threadId, other);
+    const third = await find();
+    expect(third?.firstPrompt).toBe(`prompt in ${other}`);
+  });
+
+  it("excludes non-interactive codex exec rollouts like thread/list", async () => {
+    const execId = "019c56c0-d4d8-7b22-9e3c-2006640000e1";
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, `rollout-2026-02-13T12-00-00-${execId}.jsonl`),
+      [
+        JSON.stringify({
+          timestamp: "2026-02-13T12:00:00.000Z",
+          type: "session_meta",
+          payload: { id: execId, cwd: repo, source: "exec" },
+        }),
+        JSON.stringify({
+          timestamp: "2026-02-13T12:00:01.000Z",
+          type: "event_msg",
+          payload: { type: "user_message", message: "image helper" },
+        }),
+      ].join("\n"),
+    );
+    writeCodexSession("019c56c0-d4d8-7b22-9e3c-2006640000e2", repo);
+
+    const ids = (await getAllRecentSessions({ limit: 50 })).sessions.map(
+      (s) => s.sessionId,
+    );
+    expect(ids).toContain("019c56c0-d4d8-7b22-9e3c-2006640000e2");
+    expect(ids).not.toContain(execId);
+  });
+
+  it("sorts newest first even when an entry has no modified time", async () => {
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    const writeRollout = (threadId: string, time: string) =>
+      writeFileSync(
+        join(codexDir, `rollout-2026-02-13T12-00-00-${threadId}.jsonl`),
+        [
+          JSON.stringify({
+            timestamp: time,
+            type: "session_meta",
+            payload: { id: threadId, cwd: repo },
+          }),
+          JSON.stringify({
+            timestamp: time,
+            type: "event_msg",
+            payload: { type: "user_message", message: `prompt ${threadId}` },
+          }),
+        ].join("\n"),
+      );
+    const older = "019c56c0-d4d8-7b22-9e3c-2006640000f1";
+    const newer = "019c56c0-d4d8-7b22-9e3c-2006640000f2";
+    writeRollout(older, "2026-02-10T00:00:00.000Z");
+    writeRollout(newer, "2026-02-12T00:00:00.000Z");
+    // A Claude transcript without any timestamp has modified "".
+    const claudeDir = join(tempHome, ".claude", "projects", pathToSlug(repo));
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(
+      join(claudeDir, "aaaaaaaa-0000-0000-0000-000000000001.jsonl"),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: "no timestamp" },
+        cwd: repo,
+      }),
+    );
+
+    const ids = (await getAllRecentSessions({ limit: 50 })).sessions.map(
+      (s) => s.sessionId,
+    );
+    expect(ids.indexOf(newer)).toBeLessThan(ids.indexOf(older));
+    expect(ids.indexOf(older)).toBeLessThan(
+      ids.indexOf("aaaaaaaa-0000-0000-0000-000000000001"),
+    );
+  });
+
+  it("takes activity time and last prompt from the newest rollout segment", async () => {
+    const threadId = "019c56c0-d4d8-7b22-9e3c-2006640000a9";
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    const line = (time: string, type: string, payload: object) =>
+      JSON.stringify({ timestamp: time, type, payload });
+    writeFileSync(
+      join(codexDir, `rollout-2026-02-13T10-00-00-${threadId}.jsonl`),
+      [
+        line("2026-02-13T10:00:00.000Z", "session_meta", { id: threadId, cwd: repo, git: { branch: "main" } }),
+        line("2026-02-13T10:00:01.000Z", "event_msg", { type: "user_message", message: "first prompt" }),
+        line("2026-02-13T10:00:02.000Z", "event_msg", { type: "agent_message", message: "early summary" }),
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(
+        codexDir,
+        `rollout-2026-02-13T12-00-00-${threadId}_019c56c1-0000-7000-8000-0000000000a9.jsonl`,
+      ),
+      [
+        line("2026-02-13T12:00:00.000Z", "session_meta", { id: threadId, cwd: repo }),
+        line("2026-02-13T12:30:00.000Z", "event_msg", { type: "user_message", message: "latest prompt" }),
+      ].join("\n"),
+    );
+
+    const entry = (await getAllRecentSessions({ limit: 50 })).sessions.find(
+      (s) => s.sessionId === threadId,
+    );
+    expect(entry?.modified).toBe("2026-02-13T12:30:00.000Z");
+    expect(entry?.lastPrompt).toBe("latest prompt");
+  });
+
   it("keeps separate repositories that only share a name prefix", async () => {
     const other = join(work, "app-stats");
     mkdirSync(other);
@@ -2897,5 +3842,968 @@ describe("recent sessions grouped by git repository", () => {
     );
     expect(entry?.projectPath).toBe(other);
     expect(entry?.resumeCwd).toBeUndefined();
+  });
+});
+
+describe("getSessionHistory stale index paths", () => {
+  const oldHome = process.env.HOME;
+  let tempHome: string;
+
+  beforeEach(() => {
+    tempHome = mkdtempSync(join(tmpdir(), "ccpocket-history-stale-"));
+    process.env.HOME = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  function projectsDir(): string {
+    return join(tempHome, ".claude", "projects");
+  }
+
+  function userLine(text: string): string {
+    return JSON.stringify({
+      type: "user",
+      uuid: `u-${text}`,
+      message: { role: "user", content: text },
+    });
+  }
+
+  it("ignores a recorded path that no longer exists", async () => {
+    // The project moved, so the old project's index still points at the
+    // previous location while the transcript now lives in the new one.
+    const oldDir = join(projectsDir(), "-a-old-project");
+    const newDir = join(projectsDir(), "-z-new-project");
+    mkdirSync(oldDir, { recursive: true });
+    mkdirSync(newDir, { recursive: true });
+    writeFileSync(
+      join(oldDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            sessionId: "moved-session",
+            fullPath: join(oldDir, "moved-session.jsonl"),
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(newDir, "moved-session.jsonl"),
+      userLine("still readable"),
+    );
+
+    const history = await getSessionHistory("moved-session");
+
+    expect(history.map((message) => message.role)).toEqual(["user"]);
+    expect(history[0].content).toEqual([{ type: "text", text: "still readable" }]);
+  });
+
+  it("keeps using a recorded path that exists", async () => {
+    const projectDir = join(projectsDir(), "-tmp-project");
+    // The transcript does not follow the `<sessionId>.jsonl` naming rule, so
+    // only the index entry can resolve it.
+    mkdirSync(join(projectDir, "nested"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "nested", "transcript.jsonl"),
+      userLine("indexed"),
+    );
+    writeFileSync(
+      join(projectDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            sessionId: "indexed-session",
+            fullPath: join(projectDir, "nested", "transcript.jsonl"),
+          },
+        ],
+      }),
+    );
+
+    const history = await getSessionHistory("indexed-session");
+
+    expect(history[0].content).toEqual([{ type: "text", text: "indexed" }]);
+  });
+});
+
+describe("getSessionHistory non-prompt user entries", () => {
+  const oldHome = process.env.HOME;
+  let tempHome: string;
+
+  beforeEach(() => {
+    tempHome = mkdtempSync(join(tmpdir(), "ccpocket-history-"));
+    process.env.HOME = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("marks task notifications and interrupt markers as meta", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project");
+    mkdirSync(projectDir, { recursive: true });
+    const user = (content: unknown, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        type: "user",
+        uuid: `u-${Math.random()}`,
+        message: { role: "user", content },
+        ...extra,
+      });
+    writeFileSync(
+      join(projectDir, "session-1.jsonl"),
+      [
+        user([{ type: "text", text: "Investigate the bridge" }]),
+        user([{ type: "text", text: "[Request interrupted by user]" }]),
+        user("[Request interrupted by user for tool use]"),
+        user("<task-notification>\n<task-id>a1</task-id>\n</task-notification>", {
+          promptSource: "system",
+        }),
+        user([{ type: "text", text: "Follow up" }]),
+      ].join("\n"),
+    );
+
+    const history = await getSessionHistory("session-1");
+    const prompts = history
+      .filter((message) => message.role === "user" && !message.isMeta)
+      .map((message) => (message.content[0] as { text: string }).text);
+
+    expect(prompts).toEqual(["Investigate the bridge", "Follow up"]);
+    expect(history.filter((message) => message.isMeta)).toHaveLength(3);
+  });
+
+  it("keeps compaction boundaries with their summary", async () => {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project");
+    mkdirSync(projectDir, { recursive: true });
+    // Shape cut from a real `/compact` transcript.
+    writeFileSync(
+      join(projectDir, "session-compact.jsonl"),
+      [
+        { type: "user", uuid: "u1", parentUuid: null, message: { role: "user", content: "Reply with just: ok" } },
+        { type: "assistant", uuid: "a1", parentUuid: "u1", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
+        {
+          type: "system",
+          subtype: "compact_boundary",
+          uuid: "b1",
+          parentUuid: null,
+          logicalParentUuid: "a1",
+          isMeta: false,
+          timestamp: "2026-11-07T02:36:23.000Z",
+          compactMetadata: { trigger: "manual", preTokens: 21935, postTokens: 7722, durationMs: 5995 },
+        },
+        {
+          type: "user",
+          uuid: "s1",
+          parentUuid: "b1",
+          isCompactSummary: true,
+          isVisibleInTranscriptOnly: true,
+          message: { role: "user", content: "This session is being continued.\n\nSummary:\n1. Reply with ok." },
+        },
+        { type: "user", uuid: "u2", parentUuid: "s1", message: { role: "user", content: "Next question" } },
+      ].map((entry) => JSON.stringify(entry)).join("\n"),
+    );
+
+    const history = await getSessionHistory("session-compact");
+    expect(history.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "compaction",
+      "user",
+    ]);
+    expect(history[2]).toEqual({
+      role: "compaction",
+      uuid: "b1",
+      timestamp: "2026-11-07T02:36:23.000Z",
+      content: [],
+      compaction: {
+        trigger: "manual",
+        preTokens: 21935,
+        postTokens: 7722,
+        summary: "1. Reply with ok.",
+      },
+    });
+  });
+
+  it("restores narration thinking as assistant text", async () => {
+    // Signature headers captured from a real Claude Code transcript.
+    const NARRATION_SIGNATURE = "CAQSmAgKEQgTGAI4AUIJbmFycmF0aW9uEgwuh3SmO2yKTiIVkQgaDANm";
+    const THINKING_SIGNATURE = "CAQSpwYKEAgTGAI4AUIIdGhpbmtpbmcSDKet1CC8vZtTRUUgdxoMm2MU";
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "session-2.jsonl"),
+      JSON.stringify({
+        type: "assistant",
+        uuid: "a-1",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "hidden", signature: THINKING_SIGNATURE },
+            { type: "thinking", thinking: "Running checks now.\n", signature: NARRATION_SIGNATURE },
+          ],
+        },
+      }),
+    );
+
+    const history = await getSessionHistory("session-2");
+    expect(history).toHaveLength(1);
+    expect(history[0].content).toEqual([
+      { type: "text", text: "Running checks now." },
+    ]);
+  });
+});
+
+describe("selectPinnedRecentSessions", () => {
+  it("keeps provider-qualified matches in listing order", () => {
+    const entries = [
+      { provider: "claude", sessionId: "a" },
+      { provider: "codex", sessionId: "a" },
+      { provider: "claude", sessionId: "b" },
+    ];
+    expect(
+      selectPinnedRecentSessions(entries, new Set(["codex:a", "claude:b"])),
+    ).toEqual([entries[1], entries[2]]);
+  });
+});
+
+describe("pinned recent sessions", () => {
+  const oldHome = process.env.HOME;
+  const oldUserProfile = process.env.USERPROFILE;
+  let tempHome: string;
+
+  beforeEach(() => {
+    tempHome = mkdtempSync(join(tmpdir(), "ccpocket-test-pinned-home-"));
+    process.env.HOME = tempHome;
+    process.env.USERPROFILE = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    process.env.USERPROFILE = oldUserProfile;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  function writeCodexRollout(
+    id: string,
+    timestamp: string,
+    prompt: string,
+    cwd = "/tmp/pinned-project",
+  ): void {
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, `rollout-2026-02-13T00-00-00-${id}.jsonl`),
+      [
+        JSON.stringify({ timestamp, type: "session_meta", payload: { id, cwd } }),
+        JSON.stringify({
+          timestamp,
+          type: "event_msg",
+          payload: { type: "user_message", message: prompt },
+        }),
+      ].join("\n"),
+    );
+  }
+
+  function writeCodexNames(names: Record<string, string>): void {
+    mkdirSync(join(tempHome, ".codex"), { recursive: true });
+    writeFileSync(
+      join(tempHome, ".codex", "session_index.jsonl"),
+      Object.entries(names)
+        .map(([id, name]) => JSON.stringify({ id, thread_name: name }))
+        .join("\n"),
+    );
+  }
+
+  function writeClaudeIndex(
+    entries: Array<{ sessionId: string; modified: string; customTitle?: string }>,
+  ): void {
+    const projectDir = join(tempHome, ".claude", "projects", "-tmp-claude-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: entries.map((entry) => ({
+          sessionId: entry.sessionId,
+          fullPath: join(projectDir, `${entry.sessionId}.jsonl`),
+          fileMtime: Date.now(),
+          firstPrompt: `${entry.sessionId} prompt`,
+          ...(entry.customTitle ? { customTitle: entry.customTitle } : {}),
+          messageCount: 2,
+          created: entry.modified,
+          modified: entry.modified,
+          gitBranch: "main",
+          projectPath: "/tmp/claude-project",
+          isSidechain: false,
+        })),
+      }),
+    );
+  }
+
+  it("returns a pinned Claude session beyond the first page", async () => {
+    writeClaudeIndex([
+      { sessionId: "newest", modified: "2026-02-13T12:00:00.000Z" },
+      { sessionId: "middle", modified: "2026-02-13T11:00:00.000Z" },
+      { sessionId: "oldest-pinned", modified: "2026-02-13T10:00:00.000Z" },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      limit: 1,
+      pinnedSessionKeys: new Set(["claude:oldest-pinned"]),
+    });
+
+    expect(result.sessions.map((s) => s.sessionId)).toEqual(["newest"]);
+    expect(result.hasMore).toBe(true);
+    expect(result.pinnedSessions?.map((s) => s.sessionId)).toEqual([
+      "oldest-pinned",
+    ]);
+  });
+
+  it("omits pinnedSessions when no pins were requested", async () => {
+    writeClaudeIndex([
+      { sessionId: "only", modified: "2026-02-13T12:00:00.000Z" },
+    ]);
+
+    const result = await getAllRecentSessions({ provider: "claude" });
+
+    expect(result.pinnedSessions).toBeUndefined();
+  });
+
+  it("applies provider, namedOnly and search filters to pinned sessions", async () => {
+    writeClaudeIndex([
+      {
+        sessionId: "claude-named",
+        modified: "2026-02-13T12:00:00.000Z",
+        customTitle: "Deploy fix",
+      },
+      { sessionId: "claude-unnamed", modified: "2026-02-13T11:00:00.000Z" },
+    ]);
+    writeCodexRollout("codex-pin", "2026-02-13T10:00:00.000Z", "deploy codex");
+    const pins = new Set([
+      "claude:claude-named",
+      "claude:claude-unnamed",
+      "codex:codex-pin",
+    ]);
+
+    const claudeOnly = await getAllRecentSessions({
+      provider: "claude",
+      limit: 1,
+      pinnedSessionKeys: pins,
+    });
+    expect(claudeOnly.pinnedSessions?.map((s) => s.sessionId)).toEqual([
+      "claude-named",
+      "claude-unnamed",
+    ]);
+
+    const namedOnly = await getAllRecentSessions({
+      namedOnly: true,
+      limit: 1,
+      pinnedSessionKeys: pins,
+    });
+    expect(namedOnly.pinnedSessions?.map((s) => s.sessionId)).toEqual([
+      "claude-named",
+    ]);
+
+    const searched = await getAllRecentSessions({
+      searchQuery: "codex",
+      limit: 1,
+      pinnedSessionKeys: pins,
+    });
+    expect(searched.pinnedSessions?.map((s) => s.sessionId)).toEqual([
+      "codex-pin",
+    ]);
+  });
+
+  it("excludes archived pinned sessions", async () => {
+    writeCodexRollout("newer", "2026-02-13T12:00:00.000Z", "newer");
+    writeCodexRollout("archived-pin", "2026-02-13T10:00:00.000Z", "old");
+
+    const result = await getAllRecentSessions({
+      provider: "codex",
+      limit: 1,
+      archivedSessionIds: new Set(["archived-pin"]),
+      pinnedSessionKeys: new Set(["codex:archived-pin"]),
+    });
+
+    expect(result.pinnedSessions).toEqual([]);
+  });
+
+  it("looks up pinned Codex threads in thread/list shape", async () => {
+    const worktreeCwd = "/tmp/pinned-project-worktrees/feature";
+    writeCodexRollout("wt-pin", "2026-02-13T10:00:00.000Z", "fix bug", worktreeCwd);
+    writeCodexRollout("unrelated", "2026-02-13T11:00:00.000Z", "other");
+    writeCodexNames({ "wt-pin": "Worktree fix" });
+
+    const result = await getPinnedCodexSessions({ threadIds: ["wt-pin"] });
+
+    expect(result).toEqual([
+      expect.objectContaining({
+        sessionId: "wt-pin",
+        provider: "codex",
+        name: "Worktree fix",
+        projectPath: worktreeCwd,
+        resumeCwd: worktreeCwd,
+      }),
+    ]);
+  });
+
+  it("filters pinned Codex threads like the listing", async () => {
+    writeCodexRollout("named", "2026-02-13T12:00:00.000Z", "deploy it");
+    writeCodexRollout("unnamed", "2026-02-13T11:00:00.000Z", "deploy too");
+    writeCodexRollout("archived", "2026-02-13T10:00:00.000Z", "deploy");
+    writeCodexRollout(
+      "elsewhere",
+      "2026-02-13T09:00:00.000Z",
+      "deploy",
+      "/tmp/other-project",
+    );
+    writeCodexNames({ named: "Named thread", archived: "Archived thread" });
+    const threadIds = ["named", "unnamed", "archived", "elsewhere"];
+    const archivedSessionIds = new Set(["archived"]);
+
+    const all = await getPinnedCodexSessions({ threadIds, archivedSessionIds });
+    expect(all.map((s) => s.sessionId)).toEqual([
+      "named",
+      "unnamed",
+      "elsewhere",
+    ]);
+
+    const projectScoped = await getPinnedCodexSessions({
+      threadIds,
+      archivedSessionIds,
+      projectPath: "/tmp/pinned-project",
+      namedOnly: true,
+    });
+    expect(projectScoped.map((s) => s.sessionId)).toEqual(["named"]);
+
+    const searched = await getPinnedCodexSessions({
+      threadIds,
+      archivedSessionIds,
+      searchQuery: "TOO",
+    });
+    expect(searched.map((s) => s.sessionId)).toEqual(["unnamed"]);
+  });
+});
+
+describe("recent session search", () => {
+  const oldHome = process.env.HOME;
+  const oldUserProfile = process.env.USERPROFILE;
+  let tempHome: string;
+  const claudeProject = "/tmp/search-project-alpha";
+
+  beforeEach(() => {
+    tempHome = mkdtempSync(join(tmpdir(), "ccpocket-test-search-home-"));
+    process.env.HOME = tempHome;
+    process.env.USERPROFILE = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    process.env.USERPROFILE = oldUserProfile;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  interface ClaudeFixture {
+    sessionId: string;
+    modified: string;
+    created?: string;
+    firstPrompt?: string;
+    customTitle?: string;
+    summary?: string;
+    gitBranch?: string;
+    transcript?: unknown[];
+  }
+
+  function writeClaude(entries: ClaudeFixture[]): void {
+    const projectDir = join(tempHome, ".claude", "projects", pathToSlug(claudeProject));
+    mkdirSync(projectDir, { recursive: true });
+    for (const entry of entries) {
+      writeFileSync(
+        join(projectDir, `${entry.sessionId}.jsonl`),
+        (entry.transcript ?? []).map((line) => JSON.stringify(line)).join("\n"),
+      );
+    }
+    writeFileSync(
+      join(projectDir, "sessions-index.json"),
+      JSON.stringify({
+        version: 1,
+        entries: entries.map((entry) => ({
+          sessionId: entry.sessionId,
+          fullPath: join(projectDir, `${entry.sessionId}.jsonl`),
+          fileMtime: Date.now(),
+          firstPrompt: entry.firstPrompt ?? `${entry.sessionId} prompt`,
+          ...(entry.customTitle ? { customTitle: entry.customTitle } : {}),
+          ...(entry.summary ? { summary: entry.summary } : {}),
+          messageCount: 2,
+          created: entry.created ?? entry.modified,
+          modified: entry.modified,
+          gitBranch: entry.gitBranch ?? "main",
+          projectPath: claudeProject,
+          isSidechain: false,
+        })),
+      }),
+    );
+  }
+
+  function writeCodexRollout(
+    id: string,
+    timestamp: string,
+    lines: unknown[],
+    fileStamp = "2026-02-13T00-00-00",
+  ): void {
+    const codexDir = join(tempHome, ".codex", "sessions", "2026", "02", "13");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, `rollout-${fileStamp}-${id}.jsonl`),
+      [
+        { timestamp, type: "session_meta", payload: { id, cwd: "/tmp/codex-proj" } },
+        {
+          timestamp,
+          type: "event_msg",
+          payload: { type: "user_message", message: `${id} prompt` },
+        },
+        ...lines.map((line) => ({ timestamp, ...(line as object) })),
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n"),
+    );
+  }
+
+  const user = (text: string) => ({
+    type: "user",
+    message: { role: "user", content: text },
+  });
+  const assistant = (text: string) => ({
+    type: "assistant",
+    message: { role: "assistant", content: [{ type: "text", text }] },
+  });
+  const toolResult = (text: string) => ({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "t1", content: text }],
+    },
+  });
+
+  it("reports the first matching metadata field in priority order", async () => {
+    writeClaude([
+      {
+        sessionId: "by-name",
+        modified: "2026-02-13T12:00:00.000Z",
+        customTitle: "Kiwi title",
+        firstPrompt: "kiwi prompt",
+      },
+      {
+        sessionId: "by-prompt",
+        modified: "2026-02-13T11:00:00.000Z",
+        firstPrompt: "add kiwi support",
+        summary: "kiwi summary",
+      },
+      {
+        sessionId: "by-summary",
+        modified: "2026-02-13T10:00:00.000Z",
+        summary: "Kiwi refactor",
+      },
+      {
+        sessionId: "by-branch",
+        modified: "2026-02-13T09:00:00.000Z",
+        gitBranch: "feat/kiwi",
+      },
+      { sessionId: "no-match", modified: "2026-02-13T08:00:00.000Z" },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "KIWI",
+    });
+
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.searchMatch?.field]),
+    ).toEqual([
+      ["by-name", "name"],
+      ["by-prompt", "firstPrompt"],
+      ["by-summary", "summary"],
+      ["by-branch", "branch"],
+    ]);
+  });
+
+  it("matches the project folder name and leaves searchMatch off without a query", async () => {
+    writeClaude([{ sessionId: "s1", modified: "2026-02-13T12:00:00.000Z" }]);
+
+    const searched = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "project-alp",
+    });
+    expect(searched.sessions).toEqual([
+      expect.objectContaining({
+        sessionId: "s1",
+        searchMatch: { field: "project" },
+      }),
+    ]);
+
+    const unsearched = await getAllRecentSessions({ provider: "claude" });
+    expect(unsearched.sessions[0]).not.toHaveProperty("searchMatch");
+  });
+
+  it("does not match parent directories of the project path", async () => {
+    writeClaude([{ sessionId: "s1", modified: "2026-02-13T12:00:00.000Z" }]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "tmp",
+    });
+    expect(result.sessions).toEqual([]);
+  });
+
+  it("attaches searchMatch to pinned sessions", async () => {
+    writeClaude([
+      { sessionId: "newest", modified: "2026-02-13T12:00:00.000Z", firstPrompt: "fig a" },
+      { sessionId: "pinned", modified: "2026-02-13T10:00:00.000Z", gitBranch: "fig" },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "fig",
+      limit: 1,
+      pinnedSessionKeys: new Set(["claude:pinned"]),
+    });
+    expect(result.pinnedSessions).toEqual([
+      expect.objectContaining({ sessionId: "pinned", searchMatch: { field: "branch" } }),
+    ]);
+  });
+
+  it("searches transcript text only with searchContent", async () => {
+    writeClaude([
+      {
+        sessionId: "user-hit",
+        modified: "2026-02-13T12:00:00.000Z",
+        transcript: [user("please migrate the Mango schema")],
+      },
+      {
+        sessionId: "tool-only",
+        modified: "2026-02-13T11:00:00.000Z",
+        transcript: [user("run it"), toolResult("mango in tool output")],
+      },
+      {
+        sessionId: "assistant-hit",
+        modified: "2026-02-13T10:00:00.000Z",
+        transcript: [user("hi"), assistant("The mango column is gone")],
+      },
+      {
+        sessionId: "meta-hit",
+        modified: "2026-02-13T09:00:00.000Z",
+        firstPrompt: "mango title",
+      },
+    ]);
+
+    const metadataOnly = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "mango",
+    });
+    expect(metadataOnly.sessions.map((s) => s.sessionId)).toEqual(["meta-hit"]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "mango",
+      searchContent: true,
+    });
+    expect(
+      result.sessions.map((s) => [s.sessionId, s.searchMatch]),
+    ).toEqual([
+      ["user-hit", { field: "content", snippet: "please migrate the Mango schema" }],
+      ["assistant-hit", { field: "content", snippet: "The mango column is gone" }],
+      ["meta-hit", { field: "firstPrompt" }],
+    ]);
+    expect(result.hasMore).toBe(false);
+    expect(result.contentSearchIncomplete).toBeUndefined();
+  });
+
+  it("paginates content matches newest first", async () => {
+    writeClaude(
+      Array.from({ length: 5 }, (_, i) => ({
+        sessionId: `s${i}`,
+        modified: `2026-02-13T1${5 - i}:00:00.000Z`,
+        transcript: [user(i === 2 ? "unrelated" : "needle here")],
+      })),
+    );
+
+    const page = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "needle",
+      searchContent: true,
+      limit: 2,
+      offset: 1,
+    });
+    expect(page.sessions.map((s) => s.sessionId)).toEqual(["s1", "s3"]);
+    expect(page.hasMore).toBe(true);
+  });
+
+  it("returns hasMore when the content search file bound is hit", async () => {
+    writeClaude(
+      Array.from({ length: 4 }, (_, i) => ({
+        sessionId: `s${i}`,
+        modified: `2026-02-13T1${5 - i}:00:00.000Z`,
+        transcript: [user(i === 0 || i === 3 ? "needle" : "miss")],
+      })),
+    );
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "needle",
+      searchContent: true,
+      limit: 10,
+      contentSearchLimits: { maxFiles: 2 },
+    });
+    expect(result.sessions.map((s) => s.sessionId)).toEqual(["s0"]);
+    expect(result.hasMore).toBe(true);
+    expect(result.contentSearchIncomplete).toBe(true);
+  });
+
+  it("searches every Codex rollout segment of a thread", async () => {
+    const assistantLine = (text: string) => ({
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      },
+    });
+    // Whichever segment the listing keeps for a thread, the other segment's
+    // transcript must still be searched: one thread has the hit in its first
+    // segment, the other in its continuation.
+    const first = "019c56c0-d4d8-7b22-9e3c-200664d68aaa";
+    const second = "019c56c0-d4d8-7b22-9e3c-200664d68ccc";
+    writeCodexRollout(first, "2026-02-13T10:00:00.000Z", [
+      assistantLine("papaya in the first segment"),
+      assistantLine("final words"),
+    ]);
+    writeCodexRollout(
+      first,
+      "2026-02-13T12:00:00.000Z",
+      [assistantLine("later")],
+      "2026-02-13T11-00-00",
+    );
+    writeCodexRollout(second, "2026-02-13T09:00:00.000Z", [
+      assistantLine("early"),
+    ]);
+    writeCodexRollout(
+      second,
+      "2026-02-13T09:30:00.000Z",
+      [assistantLine("papaya in the continuation"), assistantLine("bye")],
+      "2026-02-13T09-30-00",
+    );
+    writeCodexRollout("019c56c0-d4d8-7b22-9e3c-200664d68bbb", "2026-02-13T08:00:00.000Z", [
+      {
+        type: "response_item",
+        payload: { type: "function_call_output", output: "papaya from a tool" },
+      },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "codex",
+      searchQuery: "papaya",
+      searchContent: true,
+    });
+    expect(
+      result.sessions
+        .map((s) => [s.sessionId, s.searchMatch] as const)
+        .sort((a, b) => a[0].localeCompare(b[0])),
+    ).toEqual([
+      [first, { field: "content", snippet: "papaya in the first segment" }],
+      [second, { field: "content", snippet: "papaya in the continuation" }],
+    ]);
+  });
+
+  it("content-searches pinned sessions outside the page", async () => {
+    writeClaude([
+      {
+        sessionId: "newest",
+        modified: "2026-02-13T12:00:00.000Z",
+        transcript: [user("guava")],
+      },
+      {
+        sessionId: "pinned",
+        modified: "2026-02-13T10:00:00.000Z",
+        transcript: [assistant("guava again")],
+      },
+      {
+        sessionId: "pinned-miss",
+        modified: "2026-02-13T09:00:00.000Z",
+        transcript: [user("nothing")],
+      },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "guava",
+      searchContent: true,
+      limit: 1,
+      pinnedSessionKeys: new Set(["claude:pinned", "claude:pinned-miss"]),
+    });
+    expect(result.sessions.map((s) => s.sessionId)).toEqual(["newest"]);
+    expect(result.pinnedSessions).toEqual([
+      expect.objectContaining({
+        sessionId: "pinned",
+        searchMatch: { field: "content", snippet: "guava again" },
+      }),
+    ]);
+  });
+
+  it("applies sessionFilter (e.g. a created date range) before content search", async () => {
+    writeClaude([
+      {
+        sessionId: "old-created",
+        created: "2026-01-01T00:00:00.000Z",
+        modified: "2026-02-13T12:00:00.000Z",
+        transcript: [user("lime")],
+      },
+      {
+        sessionId: "new-created",
+        created: "2026-02-13T00:00:00.000Z",
+        modified: "2026-02-13T11:00:00.000Z",
+        transcript: [user("lime")],
+      },
+    ]);
+
+    const result = await getAllRecentSessions({
+      provider: "claude",
+      searchQuery: "lime",
+      searchContent: true,
+      sessionFilter: (s) => s.created >= "2026-02-01",
+    });
+    expect(result.sessions.map((s) => s.sessionId)).toEqual(["new-created"]);
+  });
+});
+
+describe("claudeAbandonedBranchUuids", () => {
+  const entry = (
+    type: "user" | "assistant" | "attachment",
+    uuid: string,
+    parentUuid: string | null,
+    content: unknown = type === "user" ? "prompt" : [{ type: "text", text: "a" }],
+  ) => JSON.stringify({ type, uuid, parentUuid, message: { role: type, content } });
+
+  it("drops turns abandoned by an edit and keeps the new branch", () => {
+    const lines = [
+      entry("user", "u1", null, "ONE"),
+      entry("assistant", "a1", "u1"),
+      entry("attachment", "x1", "a1"),
+      entry("user", "u2", "x1", "TWO"),
+      entry("assistant", "a2", "u2"),
+      entry("user", "u3", "a2", "THREE"),
+      entry("user", "u2b", "a1", "EDITED"),
+      entry("assistant", "a2b", "u2b"),
+    ];
+    expect(claudeAbandonedBranchUuids(lines)).toEqual(new Set(["u2", "a2", "u3"]));
+  });
+
+  it("keeps parallel tool call siblings", () => {
+    const lines = [
+      entry("user", "u1", null, "go"),
+      entry("assistant", "t1", "u1", [{ type: "tool_use", id: "1", name: "Read", input: {} }]),
+      entry("assistant", "t2", "u1", [{ type: "tool_use", id: "2", name: "Read", input: {} }]),
+      entry("user", "r1", "t1", [{ type: "tool_result", tool_use_id: "1", content: "x" }]),
+      entry("user", "r2", "t2", [{ type: "tool_result", tool_use_id: "2", content: "y" }]),
+      entry("assistant", "a1", "r2"),
+    ];
+    expect(claudeAbandonedBranchUuids(lines)).toBeNull();
+  });
+
+  it("does not filter when the chain to the latest entry is broken", () => {
+    const lines = [
+      entry("user", "u1", null, "ONE"),
+      entry("assistant", "a1", "u1"),
+      entry("user", "u2", "missing", "TWO"),
+    ];
+    expect(claudeAbandonedBranchUuids(lines)).toBeNull();
+  });
+});
+
+describe("Claude session away_summary recap extraction", () => {
+  const oldHome = process.env.HOME;
+  const oldUserProfile = process.env.USERPROFILE;
+  let tempHome: string;
+  const projectPath = "/tmp/claude-recap-proj";
+
+  beforeEach(() => {
+    tempHome = mkdtempSync(join(tmpdir(), "ccpocket-recap-home-"));
+    process.env.HOME = tempHome;
+    process.env.USERPROFILE = tempHome;
+  });
+
+  afterEach(() => {
+    process.env.HOME = oldHome;
+    process.env.USERPROFILE = oldUserProfile;
+    rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("includes only the trailing away_summary as a recap entry and omits superseded ones", async () => {
+    const dir = join(tempHome, ".claude", "projects", pathToSlug(projectPath));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "recap-sess.jsonl"),
+      [
+        {
+          type: "user",
+          uuid: "u1",
+          message: { role: "user", content: [{ type: "text", text: "Fix bug" }] },
+        },
+        {
+          type: "assistant",
+          uuid: "a1",
+          message: { role: "assistant", content: [{ type: "text", text: "Fixed part 1" }] },
+        },
+        {
+          type: "system",
+          subtype: "away_summary",
+          uuid: "aw-old",
+          content: "Old superseded away summary",
+        },
+        {
+          type: "user",
+          uuid: "u2",
+          message: { role: "user", content: [{ type: "text", text: "Continue" }] },
+        },
+        {
+          type: "assistant",
+          uuid: "a2",
+          message: { role: "assistant", content: [{ type: "text", text: "All done" }] },
+        },
+        {
+          type: "system",
+          subtype: "away_summary",
+          uuid: "aw-mid",
+          content: "Earlier trailing summary",
+        },
+        {
+          type: "system",
+          subtype: "away_summary",
+          uuid: "aw-latest",
+          timestamp: "2026-11-20T03:00:00.000Z",
+          content: "Finished fixing the bug and verified all tests pass.",
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n"),
+    );
+
+    const history = await getSessionHistory("recap-sess", projectPath);
+    const recaps = history.filter((m) => m.role === "recap");
+    expect(recaps).toEqual([
+      {
+        role: "recap",
+        uuid: "aw-latest",
+        timestamp: "2026-11-20T03:00:00.000Z",
+        recap: {
+          content: "Finished fixing the bug and verified all tests pass.",
+          source: "away_summary",
+        },
+        content: [],
+      },
+    ]);
   });
 });

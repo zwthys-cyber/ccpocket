@@ -80,6 +80,10 @@ function restoreEnvVar(key: string, value: string | undefined): void {
 
 describe("CodexProcess (app-server)", () => {
   beforeEach(() => {
+    vi.spyOn(CodexProcess.prototype as any, "createCompletionClient")
+      .mockImplementation(async function (this: CodexProcess) { return this; });
+    vi.spyOn(CodexProcess.prototype as any, "stopCompletionClient")
+      .mockImplementation(() => {});
     spawnMock.mockReset();
     fakeChildren.length = 0;
     temporaryPaths.length = 0;
@@ -88,6 +92,51 @@ describe("CodexProcess (app-server)", () => {
       fakeChildren.push(child);
       return child;
     });
+  });
+
+  it("waits for a stopped private app-server to exit before reporting shutdown", async () => {
+    process.env.BRIDGE_CODEX_APP_SERVER_MODE = "private";
+    spawnMock.mockImplementation(() => {
+      const child = new FakeChildProcess();
+      // A real app-server exits some time after SIGTERM.
+      child.kill = () => {
+        child.killed = true;
+        return true;
+      };
+      fakeChildren.push(child);
+      return child;
+    });
+    const proc = new CodexProcess("linux");
+    proc.start("/tmp/shutdown-project");
+    proc.waitUntilReady().catch(() => {});
+    proc.stop();
+
+    let settled = false;
+    const waiting = proc.waitForShutdown(5_000).then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    fakeChildren[0].emit("exit", 0);
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
+  it("bounds the shutdown wait when the app-server never exits", async () => {
+    process.env.BRIDGE_CODEX_APP_SERVER_MODE = "private";
+    spawnMock.mockImplementation(() => {
+      const child = new FakeChildProcess();
+      child.kill = () => true;
+      fakeChildren.push(child);
+      return child;
+    });
+    const proc = new CodexProcess("linux");
+    proc.start("/tmp/shutdown-project");
+    proc.waitUntilReady().catch(() => {});
+    proc.stop();
+
+    await expect(proc.waitForShutdown(10)).rejects.toThrow("shutdown timed out");
   });
 
   it("trusts and reloads an idle private thread without accepting input on the old process", async () => {
@@ -136,6 +185,105 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it.each([false, true])("preserves inherited Ultrafast settings before input (resume=%s)", async (resume) => {
+    const proc = new CodexProcess("linux");
+    const requests: Array<{ method: string; params: any }> = [];
+    vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      const method = args[0] as string;
+      const params = args[1];
+      requests.push({ method, params });
+      if (method === "thread/start" || method === "thread/resume") {
+        return { thread: { id: "thread-inherited", model: "gpt-6-astra" },
+          model: "gpt-6-astra", serviceTier: "ultrafast" };
+      }
+      if (method === "model/list") return { data: [{ model: "gpt-6-astra",
+        serviceTiers: [{ id: "ultrafast", name: "Ultrafast" }] }], nextCursor: null };
+      return {};
+    });
+    try {
+      proc.start("/tmp/inherited-tier", resume ? { threadId: "thread-inherited", profile: "custom" } : {});
+      await proc.waitUntilReady();
+      expect(proc.serviceTier).toBe("ultrafast");
+      expect(requests.some((request) => request.method === "turn/start")).toBe(false);
+      proc.sendInput("continue");
+      await tick();
+      expect(requests.find((request) => request.method === "turn/start")?.params.serviceTier).toBe("ultrafast");
+    } finally { proc.stop(); }
+  });
+
+  it("rejects a requested tier that the thread response silently downgraded", async () => {
+    const proc = new CodexProcess("linux");
+    const messages: any[] = [];
+    proc.on("message", (message) => messages.push(message));
+    const request = vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "thread/start") return { thread: { id: "thread-downgraded" },
+        model: "gpt-6-astra", serviceTier: "default" };
+      return {};
+    });
+    try {
+      proc.start("/tmp/rejected-tier", { model: "gpt-6-astra", serviceTier: "ultrafast" });
+      await expect(proc.waitUntilReady()).rejects.toThrow('after "ultrafast" was requested');
+      expect(request.mock.calls.some((call) => call[0] === "turn/start")).toBe(false);
+      expect(messages.some((message) => message.type === "system" && message.subtype === "init")).toBe(false);
+    } finally { proc.stop(); }
+  });
+
+  it.each([undefined, null])("rejects an unconfirmed requested Ultrafast tier (%s)", async (serviceTier) => {
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "thread/start") return { thread: { id: "thread-unconfirmed" },
+        model: "gpt-6-astra", serviceTier };
+      return {};
+    });
+    try {
+      proc.start("/tmp/unconfirmed-tier", { model: "gpt-6-astra", serviceTier: "ultrafast" });
+      await expect(proc.waitUntilReady()).rejects.toThrow('did not confirm requested speed "ultrafast"');
+      expect(request.mock.calls.some((call) => call[0] === "turn/start")).toBe(false);
+    } finally { proc.stop(); }
+  });
+
+  it.each([undefined, "default"])("keeps legacy Fast response compatibility (%s)", async (serviceTier) => {
+    const proc = new CodexProcess("linux");
+    vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "thread/start") return { thread: { id: "thread-legacy-fast" },
+        model: "gpt-6-luna", serviceTier };
+      return {};
+    });
+    try {
+      proc.start("/tmp/legacy-fast", { model: "gpt-6-luna", serviceTier: "fast" });
+      await proc.waitUntilReady();
+      expect(proc.serviceTier).toBe(serviceTier === undefined ? "fast" : "standard");
+    } finally { proc.stop(); }
+  });
+
+  it("rejects an unrequested upgrade from Fast to an extended tier", async () => {
+    const proc = new CodexProcess("linux");
+    vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "thread/start") return { thread: { id: "thread-upgraded" },
+        model: "gpt-6-astra", serviceTier: "ultrafast" };
+      return {};
+    });
+    try {
+      proc.start("/tmp/unrequested-tier", { model: "gpt-6-astra", serviceTier: "fast" });
+      await expect(proc.waitUntilReady()).rejects.toThrow('after "fast" was requested');
+    } finally { proc.stop(); }
+  });
+
+  it("rejects an inherited unsupported tier before accepting input", async () => {
+    const proc = new CodexProcess("linux");
+    vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "thread/resume") return { thread: { id: "thread-unavailable" },
+        model: "gpt-6-luna", serviceTier: "ultrafast" };
+      if (args[0] === "model/list") return { data: [{ model: "gpt-6-luna",
+        serviceTiers: [{ id: "priority", name: "Fast" }] }], nextCursor: null };
+      return {};
+    });
+    try {
+      proc.start("/tmp/unavailable-tier", { threadId: "thread-unavailable" });
+      await expect(proc.waitUntilReady()).rejects.toThrow('is not available for model "gpt-6-luna"');
+    } finally { proc.stop(); }
+  });
+
   it("normalizes unsupported GPT-6 Astra reasoning efforts to low", () => {
     expect(
       normalizeCodexReasoningEffortForModel("gpt-6-astra", "none"),
@@ -152,6 +300,7 @@ describe("CodexProcess (app-server)", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     stopManagedCodexAppServers();
     restoreCodexAppServerEnv();
     for (const child of fakeChildren) {
@@ -378,6 +527,103 @@ describe("CodexProcess (app-server)", () => {
         }),
       ),
     ).toBe("invalid thread id");
+  });
+
+  it("reports context compaction as status and a marker", () => {
+    const proc = new CodexProcess("linux");
+    const messages: Array<Record<string, unknown>> = [];
+    const statuses: string[] = [];
+    proc.on("message", (message) =>
+      messages.push(message as Record<string, unknown>),
+    );
+    proc.on("status", (status) => statuses.push(status));
+    (proc as any)._threadId = "thread-1";
+
+    (proc as any).handleNotification("turn/started", {
+      threadId: "thread-1",
+      turn: { id: "turn-1" },
+    });
+    (proc as any).handleNotification("item/started", {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      item: { type: "contextCompaction", id: "compact-1" },
+    });
+    expect(proc.status).toBe("compacting");
+    (proc as any).handleNotification("item/completed", {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      item: { type: "contextCompaction", id: "compact-1" },
+    });
+
+    expect(proc.status).toBe("running");
+    expect(statuses.slice(-3)).toEqual(["running", "compacting", "running"]);
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "context_compaction",
+        id: "compact-1",
+        provider: "codex",
+      }),
+    );
+  });
+
+  it("reports terminals and child agents that outlive the turn", () => {
+    const proc = new CodexProcess("linux");
+    const messages: Array<Record<string, unknown>> = [];
+    proc.on("message", (message) =>
+      messages.push(message as Record<string, unknown>),
+    );
+    (proc as any)._threadId = "thread-1";
+
+    (proc as any).handleNotification("turn/started", {
+      threadId: "thread-1",
+      turn: { id: "turn-1" },
+    });
+    (proc as any).handleNotification("item/started", {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      item: {
+        type: "commandExecution",
+        id: "cmd-1",
+        command: "npm run dev",
+        cwd: "/tmp",
+        processId: "pty-1",
+        source: "unifiedExecStartup",
+        status: "inProgress",
+      },
+    });
+    (proc as any).handleNotification("thread/started", {
+      thread: { id: "child-1", parentThreadId: "thread-1", agentNickname: "Scout" },
+    });
+    (proc as any).handleNotification("turn/completed", {
+      threadId: "thread-1",
+      turn: { id: "turn-1", status: "completed" },
+    });
+    expect(proc.status).toBe("idle");
+
+    // A child agent's turn does not drive the parent session.
+    (proc as any).handleNotification("turn/started", {
+      threadId: "child-1",
+      turn: { id: "child-turn" },
+    });
+    expect(proc.status).toBe("idle");
+    (proc as any).handleNotification("turn/completed", {
+      threadId: "child-1",
+      turn: { id: "child-turn", status: "completed" },
+    });
+
+    const snapshots = messages
+      .filter((message) => message.type === "background_tasks")
+      .map((message) => message.tasks);
+    expect(snapshots).toEqual([
+      [
+        { taskId: "cmd-1", taskType: "codex_terminal", description: "npm run dev" },
+        { taskId: "child-1", taskType: "codex_agent", description: "Scout" },
+      ],
+      [{ taskId: "cmd-1", taskType: "codex_terminal", description: "npm run dev" }],
+    ]);
+    expect(
+      messages.filter((message) => message.type === "result"),
+    ).toHaveLength(1);
   });
 
   it("finalizes streamed agent text before turn completion", () => {
@@ -831,6 +1077,41 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("rejects readiness and pending RPCs when Codex CLI spawn fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const proc = new CodexProcess("linux");
+    proc.on("message", () => {});
+    const exits: Array<number | null> = [];
+    proc.on("exit", (code) => exits.push(code));
+
+    try {
+      proc.start("/tmp/project-missing-codex");
+      const ready = proc.waitUntilReady();
+
+      const err = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      fakeChildren[0].emit("error", err);
+
+      await expect(ready).rejects.toThrow(/Codex CLI is not installed/);
+      expect((proc as any).pendingRpc.size).toBe(0);
+      expect((proc as any).transport).toBeNull();
+      expect(fakeChildren[0].killed).toBe(true);
+      expect(exits.length).toBeGreaterThan(0);
+
+      const initialized = proc.initializeOnly("/tmp/project-missing-codex");
+      const err2 = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+      err2.code = "ENOENT";
+      fakeChildren[1].emit("error", err2);
+      await expect(initialized).rejects.toThrow(/Codex CLI is not installed/);
+      await expect(proc.waitUntilReady()).rejects.toThrow(
+        /Codex CLI is not installed/,
+      );
+    } finally {
+      errorSpy.mockRestore();
+      proc.stop();
+    }
+  });
+
   it("starts codex app-server and sends initialize + thread/start", async () => {
     const proc = new CodexProcess("linux");
     const messages: unknown[] = [];
@@ -1190,6 +1471,8 @@ describe("CodexProcess (app-server)", () => {
       expect(messages.filter((message) => message.type === "result")).toEqual([
         expect.objectContaining({ type: "result", subtype: "error" }),
       ]);
+      expect(child.killed).toBe(true);
+      expect(() => child.emit("error", new Error("late child error"))).not.toThrow();
     } finally {
       proc.stop();
       errorSpy.mockRestore();
@@ -1478,6 +1761,60 @@ describe("CodexProcess (app-server)", () => {
 
     proc.stop();
   });
+
+  it.each([
+    ["before", ["response", "started", "completed"]],
+    ["after", ["started", "completed", "response"]],
+  ])(
+    "does not reinstate a completed turn id from a turn/start response delivered %s its completion",
+    async (_label, order) => {
+      const proc = new CodexProcess("linux");
+      proc.on("message", () => {});
+      proc.start("/tmp/project-fast-turn");
+      const child = fakeChildren[0];
+
+      await tick();
+      const initReq = nextOutgoingRequest(child);
+      child.stdout.emit("data", `${JSON.stringify({ id: initReq.id, result: {} })}\n`);
+      await tick();
+      nextOutgoingNotification(child);
+      const threadReq = nextOutgoingRequest(child);
+      child.stdout.emit(
+        "data",
+        `${JSON.stringify({ id: threadReq.id, result: { thread: { id: "thr_fast" } } })}\n`,
+      );
+      await tick();
+
+      proc.sendInput("hello");
+      await tick();
+      const turnReq = nextOutgoingRequest(child);
+      expect(turnReq.method).toBe("turn/start");
+
+      const lines: Record<string, string> = {
+        response: JSON.stringify({
+          id: turnReq.id,
+          result: { turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        started: JSON.stringify({
+          method: "turn/started",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "inProgress", items: [] } },
+        }),
+        completed: JSON.stringify({
+          method: "turn/completed",
+          params: { threadId: "thr_fast", turn: { id: "turn_fast", status: "completed", items: [] } },
+        }),
+      };
+      // Same stdout chunk: the RPC response resolves in a microtask after
+      // every notification in the chunk has already been handled.
+      child.stdout.emit("data", `${order.map((key) => lines[key]).join("\n")}\n`);
+      await tick();
+
+      expect((proc as any).pendingTurnId).toBeNull();
+      expect(proc.status).toBe("idle");
+
+      proc.stop();
+    },
+  );
 
   it("handles managed app-server spawn errors without crashing", () => {
     process.env.BRIDGE_CODEX_APP_SERVER_MODE = "managed";
@@ -1883,6 +2220,29 @@ describe("CodexProcess (app-server)", () => {
     );
   });
 
+  it("disposes the fork helper before returning its thread", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    (proc as any)._projectPath = "/tmp/fork-project";
+    const result = { threadId: "fork", thread: { id: "fork" } };
+    vi.spyOn(CodexProcess.prototype, "initializeOnly").mockImplementation(async function (this: CodexProcess) {
+      (this as any).transport = { stop: vi.fn(), stopAndWait: async () => { disposed = true; } };
+    });
+    let disposed = false;
+    const operation = vi.spyOn(CodexProcess.prototype as any, "forkThreadOnConnection").mockImplementation(async function (this: CodexProcess, ordinal: unknown, source: unknown) {
+      expect(this).not.toBe(proc);
+      expect((this as any).isCatalogClient).toBe(true);
+      expect(ordinal).toBe(1);
+      expect(source).toBe("source");
+      expect(disposed).toBe(false);
+      return result;
+    });
+    expect(await proc.forkThreadAtUserTurn(1)).toEqual(result);
+    expect(disposed).toBe(true);
+    expect(proc.sessionId).toBe("source");
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
   it("forks through a stored turn without hydrating the fork response", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -1893,7 +2253,7 @@ describe("CodexProcess (app-server)", () => {
     vi.spyOn(proc, "readThread")
       .mockResolvedValueOnce({ turns: [first, second] })
       .mockResolvedValueOnce({ id: "fork", turns: [first] });
-    const fork = proc.forkThreadAtUserTurn(1);
+    const fork = (proc as any).forkThreadOnConnection(1);
     await tick();
     const req = nextOutgoingRequest(child);
     expect(req).toMatchObject({ method: "thread/fork", params: {
@@ -1904,13 +2264,96 @@ describe("CodexProcess (app-server)", () => {
     expect(proc.sessionId).toBe("source");
   });
 
+  it.each([true, false])("handles a missing turn/start acknowledgement safely (started=%s)", async (started) => {
+    vi.useFakeTimers();
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const internal = proc as any;
+    internal._threadId = "thread";
+    const loop = internal.runInputLoop();
+    try {
+      proc.sendInput("one message");
+      await tick();
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+      if (started) internal.handleNotification("turn/started", { threadId: "thread", turn: { id: "turn" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (started) {
+        expect(proc.status).toBe("running");
+        expect(proc.isWaitingForInput).toBe(false);
+        expect(internal.pendingTurnId).toBe("turn");
+        internal.handleNotification("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed" } });
+        await tick();
+        expect(proc.isWaitingForInput).toBe(true);
+      } else {
+        expect(internal.stopped).toBe(true);
+        expect(proc.isWaitingForInput).toBe(false);
+      }
+      expect(outgoingRequests(child).filter(r => r.method === "turn/start")).toHaveLength(1);
+    } finally {
+      proc.stop();
+      await loop;
+      vi.useRealTimers();
+    }
+  });
+
+  it("interrupts a turn as soon as it starts when stop came first", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "thread";
+    (proc as any).pendingTurnCompletion = { resolve: () => {}, reject: () => {} };
+    const request = vi.spyOn(proc as any, "request").mockResolvedValue({});
+
+    proc.interrupt();
+    expect(request).not.toHaveBeenCalled();
+
+    (proc as any).handleNotification("turn/started", { turn: { id: "turn-1" } });
+    expect(request).toHaveBeenCalledWith("turn/interrupt", {
+      threadId: "thread",
+      turnId: "turn-1",
+    });
+  });
+
+  it("rewinds in place with thread/revert before the target turn", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    const turns = [1, 2, 3].map((n) => ({ id: `turn${n}`, status: "completed", items: [{ type: "userMessage", content: [{ type: "text", text: String(n) }] }] }));
+    vi.spyOn(proc, "readThread").mockResolvedValue({ turns });
+    const request = vi.spyOn(proc as any, "request").mockResolvedValue({ thread: { id: "source" } });
+    await proc.rewindBeforeUserTurn(2);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("thread/revert", { threadId: "source", beforeTurnId: "turn2" });
+  });
+
+  it("falls back to thread/rollback when revert is unavailable", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    const turns = [1, 2, 3].map((n) => ({ id: `turn${n}`, status: "completed", items: [{ type: "userMessage", content: [{ type: "text", text: String(n) }] }] }));
+    vi.spyOn(proc, "readThread").mockResolvedValue({ turns });
+    const request = vi.spyOn(proc as any, "request")
+      .mockRejectedValueOnce(new CodexRpcError("thread/revert", { code: -32600, message: "not paginated" }))
+      .mockResolvedValueOnce({ thread: { id: "source" } });
+    await proc.rewindBeforeUserTurn(2);
+    expect(request).toHaveBeenLastCalledWith("thread/rollback", { threadId: "source", numTurns: 2 });
+  });
+
+  it("refuses to rewind inside a steered turn or while running", async () => {
+    const proc = new CodexProcess("linux");
+    (proc as any)._threadId = "source";
+    vi.spyOn(proc, "readThread").mockResolvedValue({ turns: [{ id: "turn1", items: ["first", "steer"].map((text) => ({ type: "userMessage", content: [{ type: "text", text }] })) }] });
+    const request = vi.spyOn(proc as any, "request");
+    await expect(proc.rewindBeforeUserTurn(2)).rejects.toThrow("multiple user messages");
+    (proc as any).pendingTurnId = "turn1";
+    await expect(proc.rewindBeforeUserTurn(1)).rejects.toThrow("running");
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("rejects a fork when an older server ignores the boundary", async () => {
     const proc = new CodexProcess("linux");
     (proc as any)._threadId = "source";
     const turns = [1, 2].map((n) => ({ id: `turn${n}`, items: [{ type: "userMessage", content: [{ type: "text", text: String(n) }] }] }));
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns });
     vi.spyOn(proc as any, "request").mockResolvedValue({ thread: { id: "fork" } });
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("update Codex CLI");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("update Codex CLI");
   });
 
   it("rejects targets inside a turn with steered user messages", async () => {
@@ -1918,7 +2361,7 @@ describe("CodexProcess (app-server)", () => {
     (proc as any)._threadId = "source";
     vi.spyOn(proc, "readThread").mockResolvedValue({ turns: [{ id: "turn1", items: ["first", "steer"].map((text) => ({ type: "userMessage", content: [{ type: "text", text }] })) }] });
     const request = vi.spyOn(proc as any, "request");
-    await expect(proc.forkThreadAtUserTurn(1)).rejects.toThrow("multiple user messages");
+    await expect((proc as any).forkThreadOnConnection(1)).rejects.toThrow("multiple user messages");
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -2555,6 +2998,7 @@ describe("CodexProcess (app-server)", () => {
         supportedReasoningEfforts: ["low", "medium", "max", "ultra"],
         defaultReasoningEffort: "medium",
         supportedServiceTiers: ["fast"],
+        serviceTierMetadata: [{ id: "fast", name: "Fast", description: "1.5x speed" }],
         defaultServiceTier: "fast",
       },
       {
@@ -2562,6 +3006,7 @@ describe("CodexProcess (app-server)", () => {
         supportedReasoningEfforts: ["low", "medium"],
         defaultReasoningEffort: "low",
         supportedServiceTiers: [],
+        serviceTierMetadata: [],
       },
     ]);
     proc.stop();
@@ -3266,6 +3711,64 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("declines MCP form elicitations when rejected", async () => {
+    const proc = new CodexProcess("linux");
+    proc.on("message", () => {});
+
+    proc.start("/tmp/project-elicitation-reject");
+    const child = fakeChildren[0];
+
+    await tick();
+    const initReq = nextOutgoingRequest(child);
+    child.stdout.emit(
+      "data",
+      `${JSON.stringify({ id: initReq.id, result: {} })}\n`,
+    );
+    await tick();
+    nextOutgoingNotification(child);
+    const threadReq = nextOutgoingRequest(child);
+    child.stdout.emit(
+      "data",
+      `${JSON.stringify({ id: threadReq.id, result: { thread: { id: "thr_elicit" } } })}\n`,
+    );
+
+    await tick();
+    child.stdout.emit(
+      "data",
+      `${JSON.stringify({
+        id: "req-elicit-reject",
+        method: "mcpServer/elicitation/request",
+        params: {
+          threadId: "thr_elicit",
+          turnId: "turn_elicit",
+          serverName: "codex_apps",
+          mode: "form",
+          message: "Enter a note",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              note: { type: "string", title: "Note" },
+            },
+            required: ["note"],
+          },
+        },
+      })}\n`,
+    );
+    await tick();
+
+    expect(proc.getPendingPermission("req-elicit-reject")).toBeDefined();
+    expect(proc.reject("req-elicit-reject")).toBe(true);
+    await tick();
+
+    const response = nextOutgoingResponse(child);
+    expect(response).toEqual({
+      id: "req-elicit-reject",
+      result: { action: "decline", content: null, _meta: null },
+    });
+
+    proc.stop();
+  });
+
   it("maps MCP elicitation form requests to answer flow", async () => {
     const proc = new CodexProcess("linux");
     const messages: unknown[] = [];
@@ -3414,6 +3917,139 @@ describe("CodexProcess (app-server)", () => {
     expect(nextOutgoingResponse(child)).toEqual({
       id: "time-1",
       result: { currentTimeAt: expect.any(Number) },
+    });
+    proc.stop();
+  });
+
+  it("offers the session tools when a thread is created, not when one is resumed", async () => {
+    const sessionTools = {
+      definitions: [
+        {
+          name: "send_message",
+          description: "Send",
+          params: {
+            to: { type: "string" as const, description: "who", required: true },
+          },
+        },
+      ],
+      call: vi.fn(),
+    };
+    const startThread = async (options: Record<string, unknown>) => {
+      const proc = new CodexProcess("linux");
+      proc.start("/tmp/project-tools", options);
+      const child = fakeChildren.at(-1)!;
+      await tick();
+      const initReq = nextOutgoingRequest(child);
+      child.stdout.emit("data", `${JSON.stringify({ id: initReq.id, result: {} })}\n`);
+      await tick();
+      const request = nextOutgoingRequest(child);
+      proc.stop();
+      return request;
+    };
+
+    const created = await startThread({ sessionTools });
+    expect(created.method).toBe("thread/start");
+    expect((created.params as Record<string, unknown>).dynamicTools).toEqual([
+      {
+        type: "function",
+        name: "send_message",
+        description: "Send",
+        inputSchema: {
+          type: "object",
+          properties: { to: { type: "string", description: "who" } },
+          required: ["to"],
+          additionalProperties: false,
+        },
+      },
+    ]);
+
+    const resumed = await startThread({ sessionTools, threadId: "thr_old" });
+    expect(resumed.method).toBe("thread/resume");
+    expect(resumed.params).not.toHaveProperty("dynamicTools");
+
+    const plain = await startThread({});
+    expect(plain.params).not.toHaveProperty("dynamicTools");
+  });
+
+  it("shows a session tool call under the name every agent uses", () => {
+    const proc = new CodexProcess("linux");
+    const messages: any[] = [];
+    proc.on("message", (msg) => messages.push(msg));
+    const item = {
+      type: "dynamicToolCall",
+      id: "dyn_send",
+      tool: "send_message",
+      arguments: { to: "Render", message: "Scene 1 is ready" },
+    };
+    (proc as any).handleNotification("item/started", { item });
+    (proc as any).handleNotification("item/completed", {
+      item: {
+        ...item,
+        status: "completed",
+        success: true,
+        contentItems: [{ type: "inputText", text: "Delivered to \"Render\"" }],
+      },
+    });
+    expect(messages[0].message.content[0]).toEqual({
+      type: "tool_use",
+      id: "dyn_send",
+      name: "mcp__ccpocket__send_message",
+      input: { to: "Render", message: "Scene 1 is ready" },
+    });
+    expect(messages.find((msg) => msg.type === "tool_result")).toMatchObject({
+      toolUseId: "dyn_send",
+      toolName: "mcp__ccpocket__send_message",
+      // Plain text, without the status lines other dynamic tools get.
+      content: 'Delivered to "Render"',
+    });
+    proc.stop();
+  });
+
+  it("answers dynamic tool calls with the session tools", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const call = vi.fn(async () => ({ text: "Delivered", isError: false }));
+    (proc as any).sessionTools = {
+      definitions: [{ name: "send_message", description: "", params: {} }],
+      call,
+    };
+
+    (proc as any).handleServerRequest("tool-1", "item/tool/call", {
+      tool: "send_message",
+      arguments: { to: "b", message: "hi" },
+    });
+    await tick();
+    expect(call).toHaveBeenCalledWith("send_message", { to: "b", message: "hi" });
+    expect(nextOutgoingResponse(child)).toEqual({
+      id: "tool-1",
+      result: {
+        success: true,
+        contentItems: [{ type: "inputText", text: "Delivered" }],
+      },
+    });
+    proc.stop();
+  });
+
+  it("answers a dynamic tool call even when messaging is off", async () => {
+    // The tools stay in the thread; without an answer the turn would hang.
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+
+    (proc as any).handleServerRequest("tool-2", "item/tool/call", {
+      tool: "send_message",
+      arguments: {},
+    });
+    await tick();
+    expect(nextOutgoingResponse(child)).toEqual({
+      id: "tool-2",
+      result: {
+        success: false,
+        contentItems: [
+          { type: "inputText", text: expect.stringContaining("turned off") },
+        ],
+      },
     });
     proc.stop();
   });
@@ -4652,6 +5288,57 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("isolates an oversized catalog from the conversation and releases its helper", async () => {
+    vi.mocked((CodexProcess.prototype as any).createCompletionClient).mockRestore();
+    vi.mocked((CodexProcess.prototype as any).stopCompletionClient).mockRestore();
+    process.env.BRIDGE_CODEX_APP_SERVER_MODE = "private";
+    const proc = new CodexProcess("linux");
+    const parent = new FakeChildProcess();
+    attachFakeTransport(proc as any, parent);
+    const core = (proc as any).request("thread/read", { threadId: "active-thread", includeTurns: false });
+    const coreRequest = outgoingRequests(parent)[0];
+    const fetch = (proc as any).fetchCompletionEntities("/tmp/catalog-isolation");
+    await tick();
+    const helper = fakeChildren.at(-1)!;
+    const init = await waitForOutgoingRequest(helper, "initialize");
+    helper.stdout.emit("data", JSON.stringify({ id: init.id, result: {} }) + "\n");
+    await tick();
+    helper.stdout.emit("data", JSON.stringify({ method: "app/list/updated", params: {} }) + "\n");
+    await tick();
+    expect(fakeChildren).toHaveLength(1);
+    expect(outgoingRequests(parent).map(r => r.method)).toEqual(["thread/read"]);
+    const plugin = await waitForOutgoingRequest(helper, "plugin/installed");
+    expect(plugin.params).toEqual({ cwds: ["/tmp/catalog-isolation"] });
+    expect(outgoingRequests(helper).some(r => r.method === "plugin/list")).toBe(false);
+    // A valid JSON-RPC plugin response spread across chunks, exceeding the
+    // unchanged 64 Mi-character bound before the final newline arrives.
+    helper.stdout.emit("data", `{"id":${plugin.id},"result":{"marketplaces":[],"padding":"`);
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", "x".repeat(32 * 1024 * 1024));
+    helper.stdout.emit("data", '"}}\n');
+    await fetch;
+    expect(helper.killed).toBe(true);
+    expect(parent.killed).toBe(false);
+    expect((proc as any).stopped).toBe(false);
+    expect((proc as any).completionClient).toBeNull();
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: coreRequest.id, result: { thread: { id: "active-thread" } } }) + "\n");
+    await expect(core).resolves.toEqual({ thread: { id: "active-thread" } });
+    proc.stop();
+  });
+
+  it("drops timed-out catalog RPCs and ignores late responses", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const request = (proc as any).request("plugin/installed", { cwds: ["/tmp"] }, 1);
+    await expect(request).rejects.toThrow("timed out");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    const sent = outgoingRequests(child)[0];
+    (proc as any).handleStdoutChunk(JSON.stringify({ id: sent.id, result: { marketplaces: [] } }) + "\n");
+    expect((proc as any).pendingRpc.size).toBe(0);
+    proc.stop();
+  });
+
   it("ignores completion entity update echoes during fetch cooldown", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
@@ -4671,7 +5358,7 @@ describe("CodexProcess (app-server)", () => {
     expect(outgoingRequests(child).map((request) => request.method)).toEqual([
       "skills/list",
       "app/list",
-      "plugin/list",
+      "plugin/installed",
     ]);
 
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
@@ -4683,8 +5370,8 @@ describe("CodexProcess (app-server)", () => {
     expect(appsReq.method).toBe("app/list");
     emitRpc({ method: "app/list/updated", params: {} });
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
-    expect(pluginsReq.method).toBe("plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
+    expect(pluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: pluginsReq.id, result: { marketplaces: [] } });
     await fetchPromise;
     await tick();
@@ -4710,9 +5397,9 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: refetchAppsReq.id, result: { data: [] } });
     const refetchPluginsReq = await waitForOutgoingRequest(
       child,
-      "plugin/list",
+      "plugin/installed",
     );
-    expect(refetchPluginsReq.method).toBe("plugin/list");
+    expect(refetchPluginsReq.method).toBe("plugin/installed");
     emitRpc({ id: refetchPluginsReq.id, result: { marketplaces: [] } });
     await tick();
 
@@ -4736,7 +5423,7 @@ describe("CodexProcess (app-server)", () => {
     ) as Promise<void>;
     const skillsReq = await waitForOutgoingRequest(child, "skills/list");
     const appsReq = await waitForOutgoingRequest(child, "app/list");
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
 
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     await tick();
@@ -4758,7 +5445,7 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("emits installed enabled plugins from plugin/list as completion entities", async () => {
+  it("emits installed enabled plugins from plugin/installed as completion entities", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4779,7 +5466,7 @@ describe("CodexProcess (app-server)", () => {
     emitRpc({ id: skillsReq.id, result: { data: [] } });
     const appsReq = await waitForOutgoingRequest(child, "app/list");
     emitRpc({ id: appsReq.id, result: { data: [] } });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       result: {
@@ -4850,7 +5537,28 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("keeps skills and apps when plugin/list fails", async () => {
+  it("publishes apps and installed plugins even when skills fail", async () => {
+    const proc = new CodexProcess("linux");
+    const child = new FakeChildProcess();
+    attachFakeTransport(proc as any, child);
+    const messages: unknown[] = [];
+    proc.on("message", message => messages.push(message));
+    const internal = proc as any;
+    const fetch = internal.fetchCompletionEntities("/tmp/catalog-partial");
+    const apps = await waitForOutgoingRequest(child, "app/list");
+    const plugin = await waitForOutgoingRequest(child, "plugin/installed");
+    const skills = await waitForOutgoingRequest(child, "skills/list");
+    internal.handleRpcResponse({ id: apps.id, result: { data: [{ id: "github-app", name: "GitHub", description: "fixture" }] } });
+    internal.handleRpcResponse({ id: plugin.id, result: { marketplaces: [{ name: "fixture", plugins: [{ id: "github@fixture", name: "github", installed: true, enabled: true }] }] } });
+    await tick();
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    internal.handleRpcResponse({ id: skills.id, error: { code: -32601, message: "Unsupported skills" } });
+    await fetch;
+    expect(messages).toContainEqual(expect.objectContaining({ subtype: "supported_commands", apps: ["github-app"], plugins: ["github"] }));
+    proc.stop();
+  });
+
+  it("keeps skills and apps when plugin/installed fails", async () => {
     const proc = new CodexProcess("linux");
     const child = new FakeChildProcess();
     fakeChildren.push(child);
@@ -4912,12 +5620,13 @@ describe("CodexProcess (app-server)", () => {
         ],
       },
     });
-    const pluginsReq = await waitForOutgoingRequest(child, "plugin/list");
+    const pluginsReq = await waitForOutgoingRequest(child, "plugin/installed");
     emitRpc({
       id: pluginsReq.id,
       error: { code: -32601, message: "unknown method" },
     });
     await fetchPromise;
+    expect(outgoingRequests(child).some(request => request.method === "plugin/list")).toBe(false);
 
     expect(messages).toContainEqual(
       expect.objectContaining({
@@ -4930,6 +5639,121 @@ describe("CodexProcess (app-server)", () => {
     );
 
     proc.stop();
+  });
+
+  it("emits mcptoolcall and websearch on item/started without duplicating assistant on item/completed, and forwards mcp progress", () => {
+    const proc = new CodexProcess();
+    const internal = proc as any;
+    const messages: Record<string, unknown>[] = [];
+    proc.on("message", (m) => messages.push(m as unknown as Record<string, unknown>));
+
+    internal.handleNotification("item/started", {
+      item: {
+        id: "ws-1",
+        type: "webSearch",
+        query: "claude code recap",
+      },
+    });
+    internal.handleNotification("item/completed", {
+      item: {
+        id: "ws-1",
+        type: "webSearch",
+        query: "claude code recap",
+      },
+    });
+
+    internal.handleNotification("item/started", {
+      item: {
+        id: "mcp-1",
+        type: "mcpToolCall",
+        server: "github",
+        tool: "search_issues",
+        arguments: { q: "live activity" },
+      },
+    });
+    internal.handleNotification("item/mcpToolCall/progress", {
+      itemId: "mcp-1",
+      message: "Fetching page 2 of issues",
+    });
+    internal.handleNotification("item/completed", {
+      item: {
+        id: "mcp-1",
+        type: "mcpToolCall",
+        server: "github",
+        tool: "search_issues",
+        arguments: { q: "live activity" },
+        result: { content: [{ type: "text", text: "found 3" }] },
+      },
+    });
+
+    const assistants = messages.filter((m) => m.type === "assistant");
+    expect(assistants).toHaveLength(2);
+    expect((assistants[0].message as any).content[0]).toMatchObject({
+      type: "tool_use",
+      id: "ws-1",
+      name: "WebSearch",
+      input: { query: "claude code recap" },
+    });
+    expect((assistants[1].message as any).content[0]).toMatchObject({
+      type: "tool_use",
+      id: "mcp-1",
+      name: "mcp:github/search_issues",
+      input: { q: "live activity" },
+    });
+
+    const activities = messages.filter((m) => m.type === "agent_activity");
+    expect(activities).toEqual([
+      {
+        type: "agent_activity",
+        activity: { summary: "Fetching page 2 of issues", toolUseId: "mcp-1" },
+      },
+      { type: "agent_activity", activity: null },
+    ]);
+  });
+
+  it("deduplicates streamed reasoning on item/completed and supports summaryPartAdded and string summaries", () => {
+    const proc = new CodexProcess();
+    const internal = proc as any;
+    const thinking: string[] = [];
+    proc.on("message", (m) => {
+      if (m.type === "thinking_delta") thinking.push(m.text);
+    });
+
+    internal.handleNotification("item/reasoning/summaryTextDelta", {
+      itemId: "r-1",
+      delta: "First thought",
+    });
+    internal.handleNotification("item/reasoning/summaryPartAdded", {
+      itemId: "r-1",
+      summaryIndex: 1,
+    });
+    internal.handleNotification("item/reasoning/summaryTextDelta", {
+      itemId: "r-1",
+      delta: "Second thought",
+    });
+    internal.handleNotification("item/completed", {
+      item: {
+        id: "r-1",
+        type: "reasoning",
+        summary: ["First thought", "Second thought"],
+      },
+    });
+
+    // Unstreamed reasoning item falls back to item/completed summary array.
+    internal.handleNotification("item/completed", {
+      item: {
+        id: "r-2",
+        type: "reasoning",
+        summary: ["Fallback part A", "Fallback part B"],
+      },
+    });
+
+    expect(thinking).toEqual([
+      "First thought",
+      "\n\n",
+      "Second thought",
+      "Fallback part A\nFallback part B",
+    ]);
   });
 });
 

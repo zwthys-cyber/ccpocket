@@ -5,5 +5,5 @@ export const BRIDGE_STABLE_SETUP_COMMAND =
   `npx --yes ${BRIDGE_STABLE_PACKAGE_SPEC} setup`;
 
 export function usesUnboundedBridgeLatest(contents: string): boolean {
-  return /@ccpocket\/bridge@latest(?:\s|['"<]|$)/.test(contents);
+  return /(?:@ccpocket\/bridge|sozoro-bridge)@latest(?:\s|['"<]|$)/.test(contents);
 }

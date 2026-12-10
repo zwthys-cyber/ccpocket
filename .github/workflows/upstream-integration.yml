@@ -1,0 +1,112 @@
+name: Upstream integration verification
+on:
+  push:
+    branches: [upgrade/upstream-20261208-ci]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: upstream-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unchanged source and previous successful test steps
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet 831f10ae5a71bfff6a32ea34cd621e6bf418f67a HEAD -- . ':(exclude).github/workflows/upstream-integration.yml'; then
+            echo 'reuse=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api repos/zwthys-cyber/ccpocket/actions/runs/48223223099/jobs > "$RUNNER_TEMP/test-proof.json"
+          python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/test-proof.json")); steps={s["name"]:s["conclusion"] for j in d["jobs"] for s in j["steps"]}; names=["Type check merged Bridge","Test merged Bridge","Build merged Bridge","Audit production dependencies","Run flutter analyze --no-fatal-infos","Run flutter test"]; assert all(steps.get(n)=="success" for n in names),steps'
+          echo 'reuse=true' >> "$GITHUB_OUTPUT"
+      - name: Merge pinned upstream with reviewed fork resolutions
+        id: merge
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/upstream-integration/resolutions.tar.gz ]; then
+            echo 'merged=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cp scripts/upstream-integration/resolutions.tar.gz "$RUNNER_TEMP/resolutions.tar.gz"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/K9i-0/ccpocket.git e2dcf534f93016310ccba84e47fa6c6b8159679d:refs/remotes/upstream/main
+          test "$(git rev-parse refs/remotes/upstream/main)" = e2dcf534f93016310ccba84e47fa6c6b8159679d
+          git merge --no-commit --no-ff refs/remotes/upstream/main || test -f .git/MERGE_HEAD
+          tar -xzf "$RUNNER_TEMP/resolutions.tar.gz" --no-same-owner
+          git restore --source=HEAD --staged --worktree -- .github/workflows
+          git add -A
+          test -z "$(git diff --name-only --diff-filter=U)"
+          echo 'merged=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.23.0'
+          cache: npm
+      - run: npm ci
+      - id: flutter-version
+        run: echo "version=$(sed -n 's/^flutter = "\([^"]*\)"/\1/p' .mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: ${{ steps.flutter-version.outputs.version }}
+          cache: true
+      - working-directory: apps/mobile
+        run: flutter pub get
+      - working-directory: apps/mobile
+        run: flutter gen-l10n
+      - working-directory: apps/mobile
+        run: dart run tool/protocol_surface.dart
+      - name: Type check merged Bridge
+        run: npx tsc --noEmit -p packages/bridge/tsconfig.json
+      - name: Test merged Bridge
+        if: steps.proof.outputs.reuse != 'true'
+        run: npm run test:bridge
+      - name: Build merged Bridge
+        run: npm run bridge:build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - working-directory: apps/mobile
+        run: flutter analyze --no-fatal-infos
+      - working-directory: apps/mobile
+        if: steps.proof.outputs.reuse != 'true'
+        run: flutter test
+      - name: Publish verified merge source on the integration branch
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git rm scripts/upstream-integration/resolutions.tar.gz
+          git add -A
+          printf '%s\n' e2dcf534f93016310ccba84e47fa6c6b8159679d > UPSTREAM_COMMIT
+          git add UPSTREAM_COMMIT
+          verified_tree=$(git write-tree)
+          verified_commit=$(git commit-tree "$verified_tree" -p HEAD -m 'feat(upgrade): synchronize upstream e2dcf534 preserving fork customizations')
+          git merge --quit
+          git reset --soft "$verified_commit"
+          git -c credential.helper='!gh auth git-credential' push origin HEAD:upgrade/upstream-20261208-ci
+      - name: Package verified merged Linux x64 runtime
+        run: |
+          git rev-parse HEAD > BUILD_COMMIT
+          npm prune --omit=dev --ignore-scripts
+          tar -czf bridge-linux-x64-upstream.tar.gz BUILD_COMMIT package.json package-lock.json packages/bridge/package.json packages/bridge/dist packages/bridge/relay node_modules
+          sha256sum bridge-linux-x64-upstream.tar.gz > bridge-linux-x64-upstream.tar.gz.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bridge-linux-x64-upstream-${{ github.run_id }}
+          path: |
+            bridge-linux-x64-upstream.tar.gz
+            bridge-linux-x64-upstream.tar.gz.sha256
+            BUILD_COMMIT
+          if-no-files-found: error
+

@@ -1,10 +1,1320 @@
+## [1.141.1] - 2026-12-10
+
+### Fixed
+- Restore the complete 1.140.13+276 mobile client: Mist Blue themes, screens, controls, icons, fonts, localization and stored setting keys.
+- Retain authenticated Gallery uploads in the restored client; keep build 276's authenticated deletion and duplicate-request handling.
+- Keep the upgraded Bridge source unchanged. This corrective IPA deliberately excludes the upstream mobile UI migration shipped in 1.141.0.
+
+## [1.141.0] - 2026-12-10
+
+### Added
+- Updated mobile client for the maintained Bridge 1.133.0 integration, including newer session, queue and catalog interfaces.
+
+### Fixed
+- Authenticate Gallery uploads and deletion requests while preserving signed image links.
+- Preserve CC Pocket installation links, reset-credit controls and compatibility with the server-side DeepSeek backend.
+- Align settings widgets and localization with Flutter 3.50.2 / material_ui.
+
 # Changelog
 
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.213.0] - 2026-12-08
+
+### Added
+
+- Antigravity: added "Fork session" in the session overflow menu for idle Antigravity sessions (`antigravity_fork_v1`, `agy` 1.5.23+), branching the conversation from its current end into a new session while keeping the original running.
+- Antigravity: added an escalation reason badge in the approval bar, session card approval area, and expanded permission bubble when `auto` or `accept-edits` mode escalates a tool call for approval (`autoReview` metadata, `agy` 1.5.25+), localized in English, Japanese, Korean, and Chinese.
+
+### Changed
+
+- Dependencies: bumped `purchases_flutter` and minor/patch Flutter packages, and synced `expectedBridgeVersion` to `1.133.0`.
+
+### Fixed
+
+- Media: adapted the fullscreen image viewer layout and SafeArea handling to the image's aspect ratio and screen orientation.
+- Media: matched fullscreen video playback orientation to the video's aspect ratio.
+
+## [1.212.3] - 2026-12-07
+
+### Changed
+
+- Performance (Android): throttled active chat and session-list status animations to a shared 15Hz clock, replaced heavy Material progress indicators with a lightweight rounded-arc spinner, cached the Sozoro logo neon glow offscreen, and flattened non-blurred floating chat chrome shadows to dramatically reduce GPU, CPU, and power usage during active turns and `/compact`.
+
+### Fixed
+
+- Mobile: updated app background/resume lifecycle tracking synchronously on lifecycle state changes so resume callbacks and background state detection remain reliable even when frame builds are suppressed while paused or hidden.
+
+## [1.212.2] - 2026-12-07
+
+### Fixed
+
+- Mobile: preserved the session list and open workspace overlays across background connection suspension and foreground resume (avoiding machine-picker flashes and full-screen loading skeletons), delayed reconnect banners and status indicators briefly for fast resumes, and prevented redundant session list skeleton reloads when Bridge capabilities re-announce after reconnect.
+
+## [1.212.1] - 2026-12-07
+
+### Fixed
+
+- Media: restored background playback for video previews and kept SSH tunnels alive while media is actively playing in the background (suspending tunnels when paused or stopped, and resuming them when playback resumes from lock screen controls).
+
+## [1.212.0] - 2026-12-07
+
+### Added
+
+- Settings: added a "Frosted glass effect" toggle under Appearance to control backdrop blur on floating chat bars (off by default on Android to save GPU and battery, on by default on other platforms).
+- Sketch: remembers the selected drawing tool, color, and stroke width across sessions.
+
+### Changed
+
+- Chat: moved the Terminal action from the session app bar into the overflow menu.
+- Performance: reduced GPU, CPU, and battery usage during chat scrolling, Markdown streaming, and background time — including shared backdrop blur passes when frosted glass is enabled, opaque floating chat bars when disabled, lazily built session lists, deferred audio/media initialization on Android, and suspending background connections, timers, and idle animations.
+
+### Fixed
+
+- Mobile: prevented background WebSocket reconnect attempts during the background suspend grace window.
+
+## [1.211.0] - 2026-12-06
+
+### Added
+
+- Terminal: a terminal that runs on the Bridge machine, opened from the terminal button of a session (requires Bridge 1.132.0 or later). On desktop it is a resizable pane under the chat that can stay open next to the right pane (`⌘J` / `Ctrl+J`); on mobile it opens full screen. It starts in the session's project, keeps its tabs while you switch sessions, and comes back after a reconnect. On mobile a key bar adds Esc, Tab, Ctrl and Alt (tap for one key, double tap to lock), `^C`, `^D`, arrows, `| - / ~`, paste and hide keyboard, and a Copy button appears while text is selected.
+- Session list: a session card shows a terminal icon while a terminal is running in the session's directory (requires Bridge 1.132.0 or later).
+
+## [1.210.0] - 2026-12-06
+
+### Added
+
+- GitHub: added an Actions tab to monitor workflow runs, filter by workflow, and inspect job and step progress with automatic refresh while runs are active (requires Bridge 1.131.0 or later).
+- GitHub: added comment count badges and GitHub label colors to Issue and PR lists.
+
+### Changed
+
+- GitHub: redesigned the Issue and PR detail sheet with a GitHub-style Open/Draft header, PR branch and diff stats, and a vertical conversation timeline.
+- Prompt history: opens instantly using an in-memory cache with improved search and sheet UX.
+
+### Fixed
+
+- Session list: prevented transient empty history states during recent session loading and matched loading skeletons to the compact recent card layout.
+- Typography: resolved CJK glyph locale from platform locales when using a non-CJK UI language.
+
+## [1.209.0] - 2026-12-05
+
+### Changed
+
+- Session list: the usage summary no longer shows the "Remaining" / "Used" label, which leaves more room for the windows. A window with 30% or less remaining shows its percentage in orange, and in red at 10% or less.
+- Settings: the usage card uses the same colors as the session list summary: green, then orange and red as the remaining amount runs low.
+
+## [1.208.0] - 2026-12-05
+
+### Changed
+
+- Session list: in the history list sorted by date, a card under a date header shows the time of its last update instead of repeating the date. Pinned cards and the view grouped by project still show the date.
+
+## [1.207.0] - 2026-12-05
+
+### Changed
+
+- Claude sessions are named by the title Claude gives them. With Bridge 1.130.0 or later the title appears a few seconds after the first prompt, for every Claude session, and a name you give a session still wins.
+- Removed the "Auto Rename (Claude)" setting. It had the Bridge generate a name with an extra Claude request after the first turn, which is no longer needed. On a Bridge older than 1.130.0, Claude sessions are no longer named automatically; update the Bridge to get the titles.
+
+## [1.206.1] - 2026-12-05
+
+### Fixed
+
+- Updated Flutter to 3.50.2, which fixes a crash on Windows while images load during animations, slow rendering and freezes on Linux, and a crash on iOS when the app shuts down.
+
+## [1.206.0] - 2026-12-05
+
+### Added
+
+- Logo: the Sozoro logo (three double rings) replaces the "Sozoro" text in the session list header. Its style is chosen in Settings > Appearance: Standard, Theme color or Mono.
+- Session list: the header shows the name of the connected Mac or PC with the connection status below it, such as "Connected over LAN" or "Connected over Tailscale". While reconnecting, the status takes the place of the reconnect banner.
+- Connections: each saved Mac or PC has an icon you choose when editing it: laptop, desktop or server.
+- App icon: Supporters choose from four new icons of the rings (light or dark, theme color or mono). A previously selected Supporter icon moves to its closest new one.
+
+### Changed
+
+- The app says "Mac or PC" where it used to say "Bridge" or "machine" for the connection target. The connect screen is titled "Connect to your Mac or PC" and shows the logo on a laptop.
+- iOS: "Try without connecting" moved to the bottom of the connect screen as small text.
+
+## [1.205.0] - 2026-12-04
+
+### Added
+
+- Chat: the session title shows the project name on a second line. A session without a name says so in the title, like its card in the list.
+
+### Changed
+
+- Chat: the mode bar is one button. It shows the tool's mark, the model and the effort in the tool's color, with permission, sandbox and plan mode as icons, and opens one settings sheet. Permission, sandbox and plan mode are changed in that sheet, below the model settings.
+
+## [1.204.0] - 2026-12-04
+
+### Added
+
+- Desktop: Up / Ctrl+P in an empty composer steps back through the project's prompts, and Down / Ctrl+N steps forward. Cmd+Shift+H (Ctrl+Shift+H) opens the prompt history, which now has a search field and opens as a floating palette over the chat. After you pick a prompt, the composer is focused with the caret at the end.
+- Desktop: the permission mode pickers for Claude, Codex and Antigravity open as a keyboard palette. A number key picks an option at once, arrows or Ctrl+P/N move the selection, and Enter picks it.
+- Desktop: adding a machine opens a sheet with one field that takes a pairing link, a Bridge URL or a bare address. An API key in the input is hidden, and the API key field appears only when the Bridge requires one. The full form is still available for SSH startup and for editing saved machines.
+- Composer: the skill button is shown for Claude and Antigravity too.
+- Chat: the tool's mark sits left of the model name in the mode bar, and the session title no longer takes the tool's color.
+- Tooltips of controls that have a keyboard shortcut show its keys.
+
+### Changed
+
+- Session list: the recent sessions layout defaults to the list, and the remote git badge is on by default.
+- Mac first-run screen: manual machine setup is a button right under the local Bridge card.
+- The offline demo is offered on iOS only.
+
+### Fixed
+
+- A new Antigravity session shows the model, level and mode it was started with while the agent starts, instead of Default with no model.
+- macOS: Prompt History and Permission Mode in the Session menu did nothing.
+- macOS: the first launch showed a black window until the notification prompt was answered.
+- The composer's trigger buttons open their completion list when the composer is not focused, and the skill list stays open before skills are reported.
+- Holding Enter after picking a permission mode no longer confirms the restart.
+
+## [1.203.0] - 2026-12-04
+
+### Added
+
+- Session messaging: when an agent reads another session's latest messages, the chat shows it as one line that opens that session. When an agent postpones its reply to another session, the chat shows that as one line too.
+
+These need Bridge 1.129.0 or later.
+
+## [1.202.0] - 2026-12-04
+
+### Added
+
+- Settings: "Session list usage items" under usage lets you choose which limits (5h, 1w and per-model) each tool shows in the session list header, with a preview at the width of the list. "Smart display" (on by default) keeps the previous rule of showing only 1w for a tool whose weekly limit is used up.
+- Session list: the left edge of a running session card is lit in the color of its status.
+
+### Changed
+
+- Usage: tools in the session list header and the usage settings card now follow the tab order of the new session sheet. With the default order, Codex comes before Claude.
+- Usage: once you customize the session list usage items, a tool that appears later is not shown in the header until you select it.
+
+## [1.201.0] - 2026-12-04
+
+### Added
+
+- Git: a history button in the Git screen opens the commits of the project, newest first. Selecting a commit shows its message and diff.
+- Files: text files can be edited from the file preview. Save with the button or Cmd/Ctrl+S. If the file was changed after you opened it (for example by an agent), you choose between reloading it and overwriting it.
+- Settings: "AI settings files" under Agents lists the global settings of Claude Code and Codex (CLAUDE.md, settings.json, config.toml, AGENTS.md, skills, commands, hooks and more) and opens them in the editor. Credentials and history are never listed.
+
+These features need Bridge 1.128.0 or later.
+
+## [1.200.0] - 2026-12-03
+
+### Added
+
+- Settings: added "Pinned running sessions first" to move pinned sessions and sessions of pinned projects to the top of the running sessions list.
+
+### Changed
+
+- Session list: pinning a session or a project no longer moves running sessions to the top by default. Recent sessions keep their pinned section.
+- iOS: the image attachment sheet now matches the look of the native paste control.
+
+### Fixed
+
+- Session cards: Claude model ids of any family are now shortened, so ids such as claude-fable-5-2 no longer appear in full.
+
+## [1.199.3] - 2026-12-03
+
+### Fixed
+
+- macOS: fixed the release build so the Swift Package Manager change from 1.199.2 ships on macOS as well. 1.199.2 was not released for macOS.
+
+## [1.199.2] - 2026-12-03
+
+### Changed
+
+- iOS / macOS: plugins are now integrated through Swift Package Manager instead of CocoaPods. The media player (media_kit) is pinned to an unreleased upstream commit that adds Swift Package Manager support, which also updates the bundled libmpv on Android.
+- Local Bridge: the pairing QR code is now drawn by the app itself instead of the unmaintained qr_flutter package.
+
+## [1.199.1] - 2026-12-03
+
+### Fixed
+
+- Session cards: idle status dots now render at full opacity, so sessions that were already stopped when the list opened no longer look dimmer than ones that stopped later.
+
+## [1.199.0] - 2026-12-03
+
+### Added
+
+- Local Bridge: added a direct "Restart to update" action in Settings and the local Bridge screen when an update is available, with a confirmation dialog and a manual restart hint for unsupervised Bridges.
+- Usage: added a visibility filter in Settings to choose which tools and quota groups appear in the session list and settings usage card.
+
+### Changed
+
+- Usage summary: unified the session list usage bar into a compact provider-icon layout regardless of how many providers are visible.
+
+### Fixed
+
+- Update check dialog: kept the loading spinner square instead of stretching horizontally.
+
+## [1.198.0] - 2026-12-03
+
+### Added
+
+- Session cards: unnamed running and recent sessions now display a muted "No Name" label on the title row that opens the rename dialog when tapped.
+
+### Changed
+
+- Session cards: unified 1-line message previews across Claude, Codex, and Antigravity (including Antigravity recent sessions with Bridge v1.127.0+), flattened multiline prompts onto a single line, and removed duplicate-preview suppression for a consistent three-row layout.
+
+## [1.197.0] - 2026-12-03
+
+### Added
+
+- Composer: highlight `@session` mentions in the message input alongside file mentions and commands.
+
+### Changed
+
+- Session cards: compact card layout for higher list density, with provider icons, shortened model and effort labels, unified headers, footer count badges, left-aligned status icons, and branch/mode labels removed.
+
+### Fixed
+
+- File downloads: aligned the permission error message with the allowed folders rule (`BRIDGE_ALLOWED_DIRS` and read-only allowed folders) instead of saying only the current project is allowed.
+
+## [1.196.1] - 2026-12-02
+
+### Changed
+
+- New app icon for Sozoro: three glowing rings, like stepping stones, in the same orange and emerald as before. It also appears in notifications on Android.
+
+## [1.196.0] - 2026-12-02
+
+### Changed
+
+- CC Pocket is now Sozoro. The app name, website ([sozoro.k9i.app](https://sozoro.k9i.app)), Bridge package (`sozoro-bridge`) and GitHub repository (K9i-0/sozoro) use the new name. Your settings, saved machines, sessions and supporter status stay as they are, and existing Bridge setups keep working without changes.
+- macOS: the app is now `Sozoro.app`. If you update from inside the app, it keeps its current file name in Applications until you reinstall from the DMG.
+- Bridge commands shown in the app use `sozoro-bridge` (for example `npx sozoro-bridge@1 setup`). The update hint covers Bridges installed under the old name too.
+
+### Added
+
+- Connection links starting with `sozoro://` open the app, in addition to `ccpocket://`.
+
+## [1.195.1] - 2026-12-02
+
+### Changed
+
+- Usage card: Antigravity now has a heading above its quota groups like the other providers, its second group reads "Claude·GPT", and the plan, sign-in and CLI version lines are gone.
+- Prompt history: removed the card that offered to overwrite the Bridge's history with the app's old local history.
+
+### Fixed
+
+- Chat scrolling: text you are reading away from the latest message now stays where it is while an answer streams, including while a finger is on the screen or a fling is running, when the answer is committed or a tool call starts, and when the composer changes height. Following the output at the bottom is unchanged.
+- Usage card: the "Claude·GPT" label no longer overflows.
+
+## [1.195.0] - 2026-12-02
+
+### Added
+
+- Desktop: "Save to file" button in the image viewers (generated images, chat attachments, gallery and diff images) opens a save dialog, so images can be downloaded on macOS, Windows and Linux.
+- macOS: "Show in Finder" button in the generated image preview for images that have a file path on this Mac (images embedded by the agent, Codex and Antigravity image generation). Files outside the folders the Bridge allows, such as Codex's own image folder, need that folder added to "Folders allowed for viewing only"; the app now says so instead of showing a generic error.
+
+### Fixed
+
+- Generated images: when one result holds several images, each preview now shows its own saved path instead of the first image's.
+
+## [1.194.0] - 2026-12-01
+
+### Changed
+
+- Bridge on this Mac: merged into the "Connection & Bridge" settings view on macOS when connected to this Mac (staying a separate page when connected to another machine's Bridge).
+- Live Bridge settings: saving Bridge settings now applies supported options without restarting the Bridge (requires Bridge 1.125.0 or later) and shows whether changes took effect immediately or still need a restart.
+
+### Fixed
+
+- Push notification navigation: tapping a notification for a session not yet open on the device now retries immediately after a reconnect instead of failing when the socket drops during lookup, and falls back to the provider session ID when the Bridge's runtime ID is no longer available (e.g., after a Bridge restart; permission and goal notifications require Bridge 1.125.0 or later).
+
+## [1.193.0] - 2026-12-01
+
+### Added
+
+- Experimental: session messaging (needs Bridge 1.124.0 or later with the feature turned on; it is off by default). The agents of sessions running in the same project can send each other messages, across Claude, Codex and Antigravity.
+  - A message from another session appears as a card with its sender (message, notice, reply or "no reply"), on the agents' side of the chat. Tap the header to open the sending session.
+  - A message your agent sent appears as a "Sent to …" card instead of a raw tool call, and stays visible with the recommended display mode (it is part of the "subagents" category).
+  - Type `@` in the composer to name another session of the project; your agent addresses it.
+  - Messages waiting for a busy session are listed above the composer and counted on the session card, and can be discarded.
+  - On macOS, turn the feature on under Bridge on this Mac → Settings → Agents → "Session messaging (experimental)".
+- Antigravity: the five-hour and weekly plan usage is shown again in Settings and the session list (needs Bridge 1.124.0 or later).
+
+## [1.192.1] - 2026-12-01
+
+### Changed
+
+- Updated dependencies: `flutter_secure_storage` 11.2.0, `share_plus` 13.3.1, `package_info_plus` 10.2.2, `pdfrx` 3.2.0, `dartssh2` 4.2.0, `flutter_scene` 0.24.6, `flutter_bloc` 9.1.2, and `flutter_svg` 2.5.1.
+
+## [1.192.0] - 2026-11-29
+
+### Added
+
+- Onboarding & pairing: added a "Connect from copied link" action on mobile and in the setup guide so users who copy a pairing link on Mac can connect in one tap via Universal Clipboard.
+- Official docs links: added locale-aware links to the new official documentation and troubleshooting guides on `ccpocket.k9i.app` in the setup guide, Settings, and the unreachable-server dialog.
+
+### Changed
+
+- First-run onboarding: redesigned the initial connect screens on mobile and macOS to guide first-time users directly to setting up a host or starting the built-in Mac Bridge, and localized the "Add Machine" label across all supported languages.
+- Setup guide: streamlined the mobile setup guide from 4 steps to 3, made "Send to Mac (AirDrop, etc.)" the primary action on the Mac setup card, moved Homebrew and manual/SSH details into expandable sections, and placed QR scan and clipboard connect actions directly on the final step.
+- Bridge on this Mac: first-time runs now expand the pairing QR code automatically once started, highlight "Connect on this Mac", offer the official Node.js installer link alongside Homebrew, and keep optional macOS permissions tucked behind an expandable section.
+- Server unreachable dialog: updated troubleshooting steps to cover both macOS app users ("Bridge on this Mac") and CLI users, with quick links to the setup guide and official troubleshooting docs.
+- App links & macOS updates: updated install/download links and the macOS Sparkle update feed to `ccpocket.k9i.app`.
+
+## [1.191.1] - 2026-11-28
+
+### Fixed
+
+- Bridge on this Mac: restarting the Bridge within a few minutes of a new Bridge release no longer leaves it failing to start and then running in safe mode with the saved settings ignored (which, for example, turned Claude subscription login off until the next restart). The app now refreshes npm's package data and retries, and when the Bridge cannot be downloaded it says so instead of treating it as a crash.
+
+## [1.191.0] - 2026-11-28
+
+### Changed
+
+- Notices: short messages such as "Copied" and error notices now appear as a small frosted pill under the app bar instead of a snackbar at the bottom, so they no longer cover the chat input, the approval bar or bottom sheets. They stay visible above sheets and dialogs, and a tap or an upward swipe dismisses them.
+
+### Fixed
+
+- Chat: tapping a file link in an answer that is still streaming now opens the file preview. It used to report that the file could not be previewed until the answer finished.
+- Bridge updates: after a Bridge is updated by restarting it, "Update available" now clears as soon as the app reconnects instead of staying until the next status check.
+- Bridge updates: in the desktop app that hosts the Bridge, an older Bridge that does not report how it was started is now pointed to "Bridge on this Mac" instead of the SSH setup message.
+
+## [1.190.1] - 2026-11-27
+
+### Changed
+
+- Markdown rendering: the `markdown_kit` renderer is now a published package ([pub.dev](https://pub.dev/packages/markdown_kit), [K9i-0/markdown_kit](https://github.com/K9i-0/markdown_kit)) and the app uses version 1.0.0 from there instead of a copy inside this repository.
+
+### Fixed
+
+- Desktop text selection: pressing the mouse beside the text of a message (past the end of a short line, or in the indent of a list) and dragging now starts a selection at the nearest character, instead of clearing the selection and ignoring the drag.
+
+## [1.190.0] - 2026-11-27
+
+### Added
+
+- Bridge updates: a Bridge that the CC Pocket desktop app runs on a Mac is now pointed to that app. Settings shows that restarting it from "Bridge on this Mac" installs the latest version, with the steps one tap away, instead of offering the SSH update or the `setup` command, which would start a second Bridge on the same port. On the Mac that hosts the Bridge, the row opens "Bridge on this Mac" directly. Detection needs Bridge 1.123.0 or later.
+
+### Changed
+
+- Bridge updates: for a Bridge on a Mac that does not report how it was started, the update setup instructions now begin with a note that they do not apply when the desktop app runs the Bridge.
+
+### Fixed
+
+- SSH start, stop and update no longer act on the `setup` service when the desktop app runs the Bridge on that Mac: they report where to manage it instead of failing with a setup message or claiming a stop that did not happen. "Stop Server" is hidden for such a Bridge.
+
+## [1.189.1] - 2026-11-27
+
+### Fixed
+
+- Antigravity: stopped requesting CLI plan quota refreshes (`agy -p /usage`) and updated the Usage settings note to direct users to check remaining plan limits in Antigravity, while keeping per-session context usage and account details.
+
+## [1.189.0] - 2026-11-27
+
+### Added
+
+- Math rendering (preview): LaTeX written as `\(...\)` and `\[...\]` in chat messages is now typeset as mathematical notation, including fractions, integrals, sums, roots, and matrices. A formula that cannot be typeset, or a display formula that is still streaming, keeps the previous plain-text rendering. `$...$` is not treated as math, so prices are left alone. This relies on a third-party library that is no longer actively maintained, so it is offered as a preview and may be removed without notice if it stops working with a future update (#238).
+
+## [1.188.0] - 2026-11-27
+
+### Added
+
+- Stopping a session from the session list now asks for confirmation when the session is still working, waiting for your input, or has background tasks running. Idle sessions stop immediately as before.
+
+### Changed
+
+- Gallery moved into Settings as its own category; the gallery button is gone from the session list header and the bridge menu.
+- Running sessions: the stop button in the session card header is now always tinted red so it is easier to find.
+- Session cards, the answered-question bubble in chat, and the tool suggestion card now share the same colors and layout as the chat approval UI.
+
+### Fixed
+
+- Thinking bubbles no longer show empty space at the bottom when the thinking text ends with blank lines.
+
+## [1.187.1] - 2026-11-27
+
+### Fixed
+
+- Android: the app crashed immediately on launch in 1.186.1 and 1.187.0 because of a leftover declaration for a clipboard component that had been removed. The declaration is gone and the app starts normally again.
+
+## [1.187.0] - 2026-11-26
+
+### Changed
+
+- Markdown rendering: the `markdown_kit` renderer now has a deliberate public API and a proper code-highlighting extension point, which chat code blocks use; tables always sit in a horizontal scroller that stays inert when the table fits.
+- Housekeeping: removed the Reflex prototype, Voice Lab, the old macOS menubar app, and other unused code and scripts.
+
+### Fixed
+
+- Text selection: long-pressing in the space between lines of a paragraph now starts a selection instead of doing nothing.
+- Text selection: content switched to non-selectable is no longer included in "Select all".
+- Collapsible `<details>` sections keep their open state per screen instead of sharing it across the whole app.
+- Usage page: the full-size usage bars (including the two-pane desktop layout) now show the expected-usage marker.
+
+## [1.186.1] - 2026-11-26
+
+### Changed
+
+- Typography: the interface now uses each platform's system font instead of bundled web fonts; code keeps its monospace font.
+- Image viewing: chat images, generated images, the gallery, and file previews share one zoom viewer (pinch, double-tap to 2.5x, pan) backed by a new on-disk image cache.
+- Image paste and drag & drop: rebuilt on each platform's native clipboard and drop APIs. Dropping image files and pasting copied images are supported; images dragged straight out of a browser on Windows and Linux, and promise-only drags on macOS (for example from Photos), are not accepted yet.
+- Syntax highlighting: chat code blocks and file previews now use a single highlighter.
+- Lighter app: replaced a number of third-party packages (logging, skeleton loading, page indicators, scroll-to-message, UUIDs) with small built-in implementations; the debug log viewer was rebuilt with search, level filters, copy, and share.
+
+### Fixed
+
+- Chat code blocks: restored syntax highlighting, which had been rendering in a single color since 1.186.0.
+
+## [1.186.0] - 2026-11-26
+
+### Added
+
+- Recent session filter persistence: period presets and custom date ranges, date field (modified/created), pinned-only, and content search settings now persist locally across app restarts and reconnects, with project selections stored per Bridge target so switching machines keeps each machine's selection separate while search keywords reset on restart.
+- New `markdown_kit` renderer & selection engine: migrated chat markdown views and user bubbles to a dedicated package with model-anchored cross-block text selection, "Copy as Markdown" preserving nested list/table structure, screen-reader links, RTL/mixed-text selection, and streaming-safe rendering.
+
+### Changed
+
+- Swarm coordinator icon: replaced the generic hub icon for the Swarm coordinator with a dedicated octopus SVG icon.
+- Recent session filter bar: content search without a keyword and the created-date field without a period no longer show as active "Advanced" or "Clear" chips until paired with a keyword or period.
+- Rendering performance: stabilized `AppColors` equality, isolated activity bar updates, and guarded unnecessary focus changes.
+
+## [1.185.0] - 2026-11-26
+
+### Added
+
+- macOS permissions for the Bridge on this Mac: the Bridge screen now lists running in the background, Full Disk Access, Screen Recording, and Local Network with what each is for, its current state, and a button that opens the matching System Settings page. The list is shown once right after the Bridge is first started while Full Disk Access is missing, and stays at the top of the screen while a permission that matters is off.
+- Common view-only folders: the folder editor suggests the temporary folder and the Antigravity artifacts folder, each with the reason agents use it, as one-tap additions.
+
+### Changed
+
+- Bridge settings descriptions: every setting of the Bridge on this Mac now shows a short explanation under its title and in its editor.
+- Folder editor: adding a folder is now a labelled "Choose folder…" button plus a path field with an "Add" button, and the view-only folder list can be emptied.
+
+## [1.184.1] - 2026-11-25
+
+### Changed
+
+- Theme, provider colors & code blocks: refined light and dark surface hierarchy, updated the Codex accent to an emerald palette harmonized with Claude and Antigravity, and streamlined markdown code block headers and inline code styling.
+- Chat & transcript cards: simplified thinking, tool result, inline diff, task checklist, system, result, and context compaction cards to reduce visual noise and improve readability.
+- Approval controls: redesigned the chat approval bar, permission request bubbles, question prompt options, and session-list approval cards with calmer neutral surfaces and clearer action hierarchy.
+- Composer, session list & settings: refined the message input bar, running/recent session cards, section headers, new-session sheet CTA, and settings status cards and tiles.
+
+## [1.184.0] - 2026-11-25
+
+### Changed
+
+- Swarm worker icons: replaced the generic robot icon for numbered Antigravity Swarm workers with 8 fixed monochrome creature silhouettes (shark, turtle, flamingo, bat, cat, dino, fox, hedgehog) paired 1:1 with the worker color palette across board posts, detail sheets, and the background tasks bar/sheet.
+- Swarm mentions & light theme palette: added member icons inline beside `@agent` target mentions without outline boxes, and brightened the light-mode worker text and icon colors for clearer contrast and livelier readability.
+
+## [1.183.0] - 2026-11-25
+
+### Added
+
+- Display mode presets & per-category customization: Settings now includes a dedicated Display mode screen with three presets (**All**, **Recommended**, **Custom**) and individual toggles for Tasks / TODO, Thinking, Subagents & Swarm, Code edits & diffs, Other tool calls, and Tool outputs & screenshots. Toggling any item switches to Custom automatically, and presets animate all toggles together.
+- Bridge `performance_mode_v2` sync: per-category filter preferences reduce network traffic directly on Bridge 1.122.0+, including keeping Tasks/TODO (`TodoWrite` / Antigravity `update_steps`, Codex `UpdatePlan`, Claude `TaskCreate`/`TaskUpdate`) and subagent summaries in the Recommended preset, and suppressing `thinking_delta` streams when Thinking is turned off.
+
+### Fixed
+
+- Desktop Settings: fixed a `PageStorage` scroll crash in the host tools checklist, improved the "Check for Updates…" dialog, and fixed the two-pane Usage view layout.
+
+## [1.182.0] - 2026-11-25
+
+### Added
+
+- macOS: native menu bar integration. `Settings…` (`⌘,`), `Bridge on this Mac…` (`⇧⌘,`), `Check for Updates…`, and full `File`, `View`, `Session`, and `Help` menus now work alongside the native `Edit` and `Window` menus, with localized labels and dynamic state.
+- Desktop: global keyboard shortcuts work regardless of which pane has focus — including `⌘,` (Settings), `⇧⌘,` (Local Bridge), `⌘N` (New Session), `⌘K` (Quick Search), `⌘W` (smart close), `⌘\` (Toggle Sidebar), `⇧⌘G`/`⇧⌘E`/`⇧⌘I` (Git/Explorer/Gallery panes), `⌘R` (Refresh), `⌘+`/`⌘-`/`⌘0` (Zoom), `⌘1`–`⌘9` (switch sessions), `⌘.` (Stop), `⇧⌘P` (Permission Mode), and `⌘/` (Keyboard Shortcuts cheatsheet).
+- Desktop: unified two-pane Settings with "Bridge on this Mac" inline on macOS, an editable "Connected Bridge" section (diagnostics, transport, `allowedDirs`, host tools checklist, reconnect/copy URL/switch actions, and loopback badge), a Keyboard Shortcuts section, and a manual "Check for Updates…" action in About.
+- macOS & Desktop: window size/position persistence, minimum window size, Dock icon reopen when the window is closed, window title and Dock badge sync, collapsible and drag-resizable persisted sidebar, macOS-friendly hover scrollbars, right-click context menus for saved machines and project headers, and desktop shortcut tooltips.
+
+### Fixed
+
+- Desktop composer: partial text selection over `/skill`, `$skill`, and `@file` tokens is now clearly visible, Japanese IME composing underlines and `Ctrl+K`/`Ctrl+D` conversions are preserved, completion overlays no longer block drag-selection or `Shift+Up`/`Down`, multiline markdown list paste is no longer mutated, `⌘V` preserves `⌘Z` Undo and image+text clipboards, and scrolling chat history no longer unfocuses the input bar.
+- Markdown, code blocks, diffs, and logs: drag-selection and `⌘A` now cross seamlessly between prose and fenced code blocks without copying language labels; unified text selection across Plan, Result, Swarm, Streaming, File Peek, GitHub, Changelog, and error/tool cards; separated line numbers in File Peek so partial copy never includes line numbers; enabled multi-line selection in local Bridge logs and desktop diff views; and prevented bubble right-click menus from overriding selected text.
+
+## [1.181.0] - 2026-11-24
+
+### Added
+
+- Antigravity sessions: the step checklist (agy 1.5.16) is shown as a task list, with their own icons for skipped and failed steps. Requires Bridge 1.121.0.
+- Antigravity sessions: the plan the Orchestrator hands to its executor is shown as a plan card. Requires Bridge 1.121.0.
+
+## [1.180.1] - 2026-11-24
+
+### Changed
+
+- Updated dependencies: the PDF viewer (pdfrx 3.1), Firebase (firebase_core 5.2, firebase_messaging 17.1), RevenueCat (purchases_flutter 11.0.4), duo_kit 0.2.0, flutter_svg 2.5 and others.
+
+## [1.180.0] - 2026-11-23
+
+### Changed
+
+- The setup guide is redesigned and shorter, with a flow for each platform. On a phone it has four steps: it recommends CC Pocket for macOS as the easiest way to set up a Mac (download page or Homebrew, with "Send to Mac" to pass the link along), keeps the terminal steps for Linux, Windows and the CLI on a second tab, and the last page opens the QR scanner directly. On macOS it has three steps around "Bridge on this Mac". On Linux and Windows it has three steps around starting the Bridge in a terminal.
+- The setup guide now covers Antigravity alongside Codex and Claude, states the Node.js 22.19+ requirement, and folds the Tailscale and auto-start instructions into the setup pages instead of separate ones.
+- The setup guide is easier to read in dark mode.
+
+## [1.179.1] - 2026-11-23
+
+### Changed
+
+- macOS: the app is now built for Apple silicon only. Intel Macs are no longer supported; 1.179.0 is the last version that runs on them, and the updater does not offer newer versions there. The download is about half the size.
+- macOS: "Bridge on this Mac" opens beside the session list when it is opened from the disconnected screen, instead of covering the window.
+
+### Fixed
+
+- Settings showed the API key as part of the connection address ("ws://…?token=…") after connecting through a pairing link or "Connect from this app". The address is now shown without it.
+- macOS: "Connect from this app" added a second machine ("127.0.0.1") when the same Bridge was already saved as "localhost".
+
+## [1.179.0] - 2026-11-23
+
+### Added
+
+- macOS: "Bridge on this Mac". The app can start the Bridge on the Mac it runs on, and manage it: status and restart, the pairing QR code for your phone, the tools CC Pocket relies on (Node.js, Git, Claude Code, Codex, Antigravity, GitHub CLI, Tailscale) with install commands and a re-check, every Bridge setting that used to need environment variables, and recent logs. A Bridge started from the app keeps running after the app is closed and starts at login; it runs on your own Node.js. Open it from the disconnected screen, from Settings, or from the setup guide. Managing a Bridge needs Bridge 1.120.0; starting it from the app needs macOS 13.
+- macOS: "Connect from this app" on that screen pairs the app with the local Bridge without a terminal command, and the "Bridge requires authentication" card links to it for a Bridge on the same Mac.
+- macOS: the setup guide starts the Bridge from the app instead of showing the terminal and auto-start pages. On other platforms the guide mentions that the Mac app can do this.
+
+## [1.178.0] - 2026-11-22
+
+### Added
+
+- Antigravity swarms: each worker now has its own colour, in the order the workers joined. It is used on the worker's posts, on the member a post is addressed to, in the Swarm bar and in the worker list. There are eight colours; from the ninth worker on they repeat. Needs Bridge 1.119.0; with an older Bridge workers keep the single colour.
+- Performance mode keeps a swarm's conversation: board posts and the brief each worker is given stay in the chat. Needs Bridge 1.119.0.
+
+### Changed
+
+- Handing a session over to another agent keeps the permission mode where the other agent has the same one: auto stays auto (Claude auto, Codex Auto Review, Antigravity auto), and default, full access and accept edits carry over the same way. Where there is no such mode, the new session starts in the mode you last started that agent with. The model and effort also come from your last start settings for that agent. Needs Bridge 1.119.0.
+
+### Fixed
+
+- A Claude session in auto mode handed over to Antigravity started in default mode.
+
+## [1.177.0] - 2026-11-22
+
+### Added
+
+- Hand a session over to another agent: the chat menu offers "Hand off to …" for each of the other agents (Claude Code, Codex, Antigravity). After a confirmation with an optional instruction, the current agent writes a handoff note, the other agent continues the task in the same directory, and the chat switches to the new session. Needs Bridge 1.118.0.
+
+### Changed
+
+- Opening a notification or a session link no longer leaves the screen you are on while the session is looked up: the progress is shown over the current screen.
+
+### Fixed
+
+- Opening a notification for a session that is no longer available showed a full-screen error that had to be closed. You now stay on the screen you were on and a message at the bottom tells you the session is unavailable.
+
+## [1.176.0] - 2026-11-22
+
+### Added
+
+- Pinned sessions and pinned projects are now shared between your devices through the Bridge: pin on the phone and it is pinned on the Mac at once. The first device that connects with pins of its own brings them to the Bridge; pins that only existed on other devices are replaced by the Bridge's. Needs Bridge 1.117.0.
+- These are now shared between your devices through the Bridge as well, instead of being kept per device. Needs Bridge 1.117.0.
+  - The Claude settings of each session, used when you resume it on another device.
+  - Read marks: a session you opened on one device is no longer shown as unread on another.
+  - The Codex profile chosen for each project.
+  - Recently used additional writable directories, and the parent directory for new projects.
+  - The options the new-session sheet starts with, and the auto-rename switches. These no longer differ per device.
+- What a device had stored is brought to the Bridge the first time it connects; where the Bridge already has a value, the Bridge's is used. With an older Bridge everything stays on the device as before.
+
+## [1.175.0] - 2026-11-22
+
+### Added
+
+- Antigravity swarms: board posts are now compact cards showing the poster, who the post is addressed to, its number and time, and a two-line preview. Tap a card to expand it in place; an expanded card can be copied or opened as a full-text sheet where text can be selected and file links opened.
+- Antigravity swarms: when only swarm workers are running, the bar above the input reads `Swarm (N)` with the worker's name and what it is doing, and opens a list of all workers that tells busy workers from waiting ones.
+- Antigravity swarms: the agent count on session cards stays in step with the swarm while it is active. Needs Bridge 1.116.0.
+
+### Fixed
+
+- Antigravity: a prompt you just sent no longer appears above agent output that arrived before the Bridge acknowledged it (flushed output, a turn the agent started on its own, swarm board posts). It now settles below them.
+
+## [1.174.1] - 2026-11-22
+
+### Fixed
+
+- Codex session menu: Rename, Screenshot and Gallery are now shown in the app's language instead of always in English.
+
+### Changed
+
+- Internal restructuring with no intended change in behaviour: the session card, the new session sheet and the code shared by the Claude and Codex session screens are split into smaller files.
+
+## [1.174.0] - 2026-11-21
+
+### Added
+
+- Antigravity swarms (`/swarm`): posts on the swarm's board appear in the chat as cards with the poster's name, approval requests say which swarm worker is asking, and busy workers show in the background task bar. Needs Bridge 1.115.0, which also keeps swarms from stalling on approvals that never arrived.
+
+## [1.173.2] - 2026-11-21
+
+### Fixed
+
+- List editing in the message input: numbering now continues after a code block indented under a list item (`2.`, `3.` instead of restarting at `1.`), also when leaving an empty nested item.
+- Diff viewer: file paths that contain spaces no longer end with a stray tab.
+- Diff viewer: paths are read correctly when only one side of a `diff --git` line is quoted, and backslashes in unquoted paths (`C:\work\new.txt`) are kept.
+- Diff viewer: a removed line starting with `-- ` followed by an added line starting with `++ ` (for example SQL comments) no longer splits one file into two.
+
+## [1.173.1] - 2026-11-21
+
+### Fixed
+
+- Settings now recognizes the connected machine when the Bridge is reached through the built-in SSH tunnel, so Notifications (push notifications) and the other per-machine entries appear again. (#359, thanks @hustneverland)
+- Bridge connections through the SSH tunnel now recover by themselves after a network change (Wi-Fi to cellular, sleep): the tunnel reconnects the jump host and keeps its local port, so the automatic reconnect succeeds without a manual disconnect. (#361, thanks @hustneverland)
+- A connect that overlapped a health check on an SSH-tunnelled machine without a stored SSH password now still asks for the password instead of failing with "Password required".
+
+## [1.173.0] - 2026-11-21
+
+### Added
+
+- "Visible models" setting: choose which models appear in the model pickers for each agent. Selecting all shows every available model.
+- "Model picker style" setting: open the model list as a "Sheet" or as a "Menu" that opens in place without another bottom sheet.
+- Antigravity thinking level is now a slider, in the same quick (slider) and advanced (rows) layout as the Claude and Codex settings.
+
+### Changed
+
+- Performance mode now keeps thinking blocks and assistant images (generated images and images embedded in assistant messages) while still hiding other tool details. Needs Bridge 1.114.0 or newer for the full effect; an older Bridge still strips them before they reach the app.
+- The app now expects Bridge 1.114.0 and offers the update when connected to an older Bridge.
+
+## [1.172.0] - 2026-11-20
+
+### Changed
+
+- Antigravity is no longer a preview. The preview badge and note are gone from the new session sheet, and the "Enabled agents" setting no longer calls it a preview. It still needs the Antigravity CLI (`agy`) on the Bridge machine and Bridge 1.113.1 or newer.
+- Store listing, screenshots, README and the install page now present Antigravity next to Codex and Claude.
+
+## [1.171.1] - 2026-11-20
+
+### Changed
+
+- The app now expects Bridge 1.113.1 (which adds prefix-based session command grants and resume grant persistence for Antigravity, plus pre-input output flushing).
+
+### Fixed
+
+- Cleared lingering streaming state when sending a new message from idle or receiving an idle/starting history snapshot so prior agent output never appears below newly sent prompts.
+- Preserved unsequenced initial history entries ahead of newly sequenced user inputs when merging history deltas in `SessionRuntimeStore`.
+
+## [1.171.0] - 2026-11-20
+
+### Added
+
+- Claude and Codex live activity bar parity (with Bridge 1.113.0 or newer): surfaces tool JSON preparation hints before tool calls commit, elapsed seconds during long tool runs, classifier `task_summary` phrases, foreground/background subagent progress summaries, redacted thinking token progress, and Codex MCP tool progress.
+- Claude Session Recap card (`recap:`) displaying `away_summary` recaps from session history and live `/recap` command output.
+- Richer activity bar labels for Codex commands, MCP tools (`mcp:server/tool`), `Grep`, `Glob`, `WebSearch`, `TodoWrite`, `ImageGeneration`, and subagents.
+
+### Changed
+
+- The app now expects Bridge 1.113.0 and offers the update when connected to an older Bridge.
+- Background task bars and sheets display live progress summaries and active tool names when reported by Bridge.
+
+### Fixed
+
+- Cleared streaming thinking buffers when an assistant tool-use turn commits without text deltas, as well as on turn results and idle transitions, preventing duplicate `ThinkingBubble` widgets and suppressed activity bars.
+- Ignored notification-only `UpdatePlan` entries, terminal-status history tool entries, and superseded turns when determining the active tool for the activity bar.
+
+## [1.170.0] - 2026-11-20
+
+### Added
+
+- Live agent activity bar at the bottom of the chat (`Thinking...`, `Running: ...`, `Editing <file>...`, `Reading <file>...`) and live `ThinkingBubble` streaming with a 2-line preview while the agent thinks.
+- Antigravity (preview), with Bridge 1.112.0 or newer:
+  - Image generation through the `image-generator` subagent (Nano Banana) appears as an `ImageGeneration` card, shows as a background agent while running, and saves to the gallery.
+  - Context compaction (`/compact` and automatic compaction) shows a boundary card with "View earlier messages", and full transcripts can be read past the 100-message window or before compaction.
+  - Recent sessions can be pinned, filtered by project/period/named/pinned, and opened from session links.
+  - Thinking token counts appear in the usage bar and turn result chips, and file edits show inline colored unified diffs.
+
+### Changed
+
+- The app now expects Bridge 1.112.0 and offers the update when connected to an older Bridge.
+- Antigravity (preview): resuming a session keeps its approval mode (including Bypass), worktree, extra folders and project assignment, shows context usage right away on load, and labels session-scoped approval as "Allow for session".
+- The usage bar above the chat scrolls horizontally on narrow screens instead of clipping long token and context counts, and redundant `Read Done` result rows are hidden.
+
+### Fixed
+
+- Antigravity (preview): switching to a model without thinking levels clears the previous thinking level, rejecting a plan keeps Plan mode active, and replayed or transcript `FileChange` diffs no longer render twice.
+
+## [1.169.0] - 2026-11-20
+
+### Added
+
+- Settings: Antigravity (preview) is picked like the other agents. "Enabled agents" is now one selector where Codex, Claude and Antigravity are each switched on or off, so Antigravity can be used alone or next to a single agent. The separate "Show Antigravity for new sessions" switch is gone, and the tab sheet only orders the enabled agents. If you had a single agent enabled, Antigravity stays off until you turn it on.
+- Agent marks for Claude, Codex and Antigravity in the new session sheet, the usage summary and settings.
+- With Bridge 1.111.0, timers and commands an Antigravity session leaves running appear as background tasks.
+
+### Changed
+
+- The app now expects Bridge 1.111.0 and offers the update when connected to an older Bridge.
+
+### Fixed
+
+- Recent sessions no longer show as empty right after connecting. A list request queued while connecting was sent after a newer one and its answer was ignored, which left the list empty until a manual refresh.
+
+## [1.168.0] - 2026-11-19
+
+### Added
+
+- Antigravity (preview) sessions, with Bridge 1.110.0 or newer, now work much like Claude and Codex sessions:
+  - The new session sheet offers the model, its thinking level, the approval modes your account has (Auto and Bypass included) and extra folders. It starts on Auto and the account's default model, like the `agy` CLI, and remembers your choices.
+  - Questions from the agent appear as a form, and a plan written in plan mode can be approved or sent back with changes.
+  - "Always allow" for a command or for file edits, and the choice between steering and queueing a message sent during a turn.
+  - Usage: the bar above the chat shows time, tokens and the context window; session cards show the model with its level and the context share; the settings usage card shows the 5-hour and weekly plan limits per model group, and the session list header shows the Gemini group.
+  - The model chip shows the model with its thinking level and switches both.
+  - Recent Antigravity conversations can be renamed.
+  - Settings: show or hide the Antigravity tab and order it with the other tabs; the plan, sign-in method and CLI version are shown with the usage.
+  - Help for the sign-in and missing-CLI errors.
+
+### Changed
+
+- The app now expects Bridge 1.110.0 and offers the update when connected to an older Bridge.
+- With three agents, the usage summary in the session list header shows agent icons instead of names so it stays on one line.
+
+## [1.167.0] - 2026-11-19
+
+### Added
+
+- Preview: Google Antigravity sessions. When the Antigravity CLI (`agy`) is installed on the Bridge machine (Bridge 1.109.0 or newer), the new session sheet shows an Antigravity tab. Start and resume conversations, approve file edits and commands, switch the model and mode from the chat screen, attach images, and filter recent sessions by Antigravity. Rewind, fork, message editing, pinning and usage display are not available for these sessions yet. See "Preview: Antigravity" in the README for setup and the notes on Google's terms.
+
+### Changed
+
+- The app now expects Bridge 1.109.0 and offers the update when connected to an older Bridge.
+
+### Fixed
+
+- A pending approval could disappear from the chat screen when a session update arrived just before the session switched to waiting for approval. The approval bar now comes back as soon as the session reports that it is waiting.
+- App icon colors are kept under the `material_ui` compatibility bridge.
+
+## [1.166.0] - 2026-11-17
+
+### Removed
+
+- mDNS auto-discovery of Bridge Servers on the local network, along with its entry in the setup guide. Discovered servers were never actually listed, so nothing that worked is lost. Connect with the QR code, a saved machine, a manual URL, or Tailscale.
+
+### Changed
+
+- Updated dependencies: `flutter_local_notifications` 22.3.3 (includes a fix for notification errors on iOS 27 when permission is not granted) and `cupertino_icons` 2.0.0.
+- The app now expects Bridge 1.108.0 and offers the update when connected to an older Bridge.
+
+## [1.165.1] - 2026-11-17
+
+### Fixed
+
+- Android: returning to the app from the background could show the loading skeleton for 10 seconds or more before the session list appeared. The app now reconnects to the Bridge immediately on resume instead of waiting for a connection attempt that started in the background to time out.
+
+## [1.165.0] - 2026-11-16
+
+### Added
+
+- The chat menu (⋯) in Claude and Codex sessions now has an Issues / PRs entry, so you can open the screen for the current session at any time, not only from an empty chat.
+
+## [1.164.1] - 2026-11-16
+
+### Changed
+
+- The Issues / PRs entry in an empty chat is now a quieter "Start from an Issue / PR" text button, since starting from an Issue or PR is optional.
+
+## [1.164.0] - 2026-11-16
+
+### Added
+
+- Issues / PRs screen: browse a project's open GitHub Issues and pull requests without leaving the app. Pull requests show a Draft badge, a dependabot marker, and their CI state. You can filter by label, hide drafts, or show only dependabot PRs, and tap an item to read its body and recent comments.
+- Select Issues and PRs with the circle on each row. They appear above the chat input, and sending a message adds their GitHub URLs after your text, so you can pair them with any instruction or skill, for example `/triage`. "Select all" skips drafts.
+- An empty chat shows an "Open Issues / PRs" button. You can also open the screen from a recent session's long-press menu or a project group header. That starts a new empty session and opens the screen in it; nothing is sent until you send a message.
+- Requires Bridge 1.107.0 or later and the GitHub CLI (`gh`) signed in on the Bridge host. An older Bridge shows update guidance inside the screen.
+
+## [1.163.3] - 2026-11-15
+
+### Changed
+
+- Updated the RevenueCat SDK (`purchases_flutter` 11), which moves Android purchases to Google Play Billing Library 9.
+- The Bridge update banner now expects Bridge 1.106.3, which includes security fixes in its HTTP client.
+
+## [1.163.2] - 2026-11-14
+
+### Changed
+
+- Built with Flutter 3.50. On iOS, touch input reaches the app about one frame sooner.
+- Over-the-air patches are no longer used, so every update now arrives through the store or a new download. The update track option is gone from the debug screen, and the version row in Settings no longer shows a patch number.
+
+## [1.163.1] - 2026-11-12
+
+### Fixed
+
+- Tapping a recent session that the Bridge refuses to resume no longer looks like a dead tap. The session list shows why, including which folder to add to `BRIDGE_ALLOWED_DIRS` when the project is outside the allowed folders. ([#324](https://github.com/K9i-0/ccpocket/issues/324))
+- Windows: added an opt-in switch for a Flutter engine crash (`flutter_windows.dll` access violation in the accessibility bridge, [flutter/flutter#175041](https://github.com/flutter/flutter/issues/175041)) that can close the app shortly after launch when input methods, screenshot tools, or remote-desktop agents query the window. Set the environment variable `CCPOCKET_DISABLE_ACCESSIBILITY=1` before starting CC Pocket to keep the accessibility bridge off. Screen readers cannot read the app while it is set; the default behavior is unchanged. Thanks to @hustneverland. ([#325](https://github.com/K9i-0/ccpocket/issues/325))
+
+## [1.163.0] - 2026-11-11
+
+### Added
+
+- Tapping the "Running in background" bar lists the running background tasks and subagents with their names and kinds. The list follows the session while it is open.
+- Tapping the model name in the model and effort sheet opens the model picker without switching to the advanced view.
+
+### Changed
+
+- New Claude sessions start in the Auto permission mode by default. A project's previously saved choice is kept.
+- The "Input" settings category is now called "Chat".
+
+## [1.162.0] - 2026-11-11
+
+### Added
+
+- Local images that the assistant shows with Markdown image syntax in its reply appear as a thumbnail gallery below the message, labeled so candidates can be told apart. In the text, such images are shown as a label that opens the file preview. Requires Bridge 1.106.0 or later.
+- The folder browser has a name filter, and the Codex "additional folders" sheet has a browse button.
+
+### Changed
+
+- The folder browser is more compact: one tappable breadcrumb from the allowed folder, name-only rows, and allowed-folder shortcuts only when there is more than one. Known Bridge errors are shown in the app's own words.
+- The multi-project editor shows each folder's name with a one-line location, and additional folder chips show folder names (the full path only when names collide).
+- The UI says "folder" instead of "directory" throughout.
+- The app expects Bridge 1.106.0.
+
+## [1.161.0] - 2026-11-11
+
+### Added
+
+- The usage card in Settings shows model-scoped weekly limits, such as Fable on Max plans, as an extra row when the account has one. Requires Bridge 1.105.0 or later.
+
+### Changed
+
+- The app expects Bridge 1.105.0.
+
+### Fixed
+
+- Usage bars in Settings stay aligned across Claude and Codex when a model-scoped row is shown.
+- A turn that starts without user input (for example from a background task) no longer shows the previous answer again as an extra bubble.
+- The older-history card no longer repeats the same wording twice.
+
+## [1.160.2] - 2026-11-10
+
+### Changed
+
+- The usage summary in the Running header shows the weekly (1w) window only once it is used up, since sessions then stop even with 5h remaining. Otherwise it shows the 5h window, even when the weekly quota is running low.
+
+## [1.160.1] - 2026-11-08
+
+### Fixed
+
+- In performance mode, the activity status above the composer has a translucent pill behind its text, so it stays readable while messages scroll behind it.
+
+## [1.160.0] - 2026-11-07
+
+### Added
+
+- When a Bridge rejects the app's API key, the app stops retrying and shows a "Bridge authentication required" card. It shows the command that prints the Bridge's pairing QR code (`npx --yes @ccpocket/bridge@1 qr`) and offers Scan QR Code (mobile) and Enter API key. This prepares for a future Bridge release that requires an API key by default.
+- The machine list marks Bridges that require an API key the app does not have.
+
+### Changed
+
+- Gallery upload and delete send the API key in an `Authorization` header.
+- The app expects Bridge 1.103.0, which adds `ccpocket-bridge qr` and reports whether an API key is required.
+
+## [1.159.0] - 2026-11-07
+
+### Added
+
+- After the context is compacted, the chat shows only the latest compaction and the messages after it, in both normal and performance mode. The compaction card shows the trigger, token counts and, for Claude, the summary, and opens a read-only transcript of the earlier messages. While compaction runs, a "Compacting context…" row appears at the end of the chat.
+- When earlier messages fall outside the loaded history, an earlier-messages card opens the same transcript.
+- Settings has a Split view width slider (640–1200pt, default 862). It shows the current window width and whether it splits, and one tap sets the width so the current window splits. This lets narrower windows such as iPad mini in landscape Split View show the session list and conversation side by side. Below the three-pane width, an open tool pane covers the list instead of squeezing it.
+
+### Changed
+
+- The app expects Bridge 1.102.0, which reports context compaction and serves session transcripts. With an older Bridge, the transcript screen asks you to update Bridge.
+
+## [1.158.1] - 2026-11-07
+
+### Fixed
+
+- On iPad, while the chat composer floats above a floating keyboard, the newest message can now scroll up to just above the composer, and older messages scroll below it. Previously it stayed behind the composer or the keyboard.
+
+## [1.158.0] - 2026-11-06
+
+### Added
+
+- On iPad, the chat composer floats just above a floating (undocked or split) keyboard instead of staying hidden behind it. While it floats, scrolling the chat keeps the keyboard open; tapping the chat or swiping the composer down closes it. This needs the store build; a patched older build keeps the docked layout.
+
+### Changed
+
+- The chat composer is drawn as frosted glass in every mode, and the chat scrolls behind it while the newest message stays reachable.
+- A Claude session whose main turn has ended shows Ready even while background tasks remain, with agent and shell counts shown next to the status in the running color. Previously it stayed Working until every task ended, so a leftover dev server kept it busy forever.
+- The completion notification is held only while background agents run. Background shells and monitors no longer suppress it.
+- The app expects Bridge 1.101.0, which applies the same notification rule to completion pushes.
+
+## [1.157.3] - 2026-11-06
+
+### Fixed
+
+- On iPad and other wide layouts, scrolling the session list no longer closes the keyboard of a text field in the chat or settings pane; it only closes a keyboard used by the list itself or left behind by another screen.
+
+## [1.157.2] - 2026-11-06
+
+### Fixed
+
+- A keyboard left open by another screen no longer stays stuck on the session list: scrolling the list closes it, and returning to the list from a chat closes it too.
+
+## [1.157.1] - 2026-11-06
+
+### Changed
+
+- The app expects Bridge 1.100.0, which reads Claude usage through a running session and keeps the last good usage when a refresh fails.
+
+### Fixed
+
+- The usage summary in the session list switches to the weekly window once it is running low and tighter than the 5-hour window, so an exhausted weekly quota no longer reads as "5h 100%".
+
+## [1.157.0] - 2026-11-05
+
+### Added
+
+- Double tap to zoom in File Peek, the full-screen image viewer and single message images, matching generated images: double tap zooms to the tapped point and back, and a drag at fit size springs back.
+
+### Changed
+
+- When a macOS app update is pending, the settings badge opens About directly and highlights the update card, which now has its own card.
+- The app expects Bridge 1.99.1.
+
+### Fixed
+
+- The Claude default model is labeled "Default" instead of "Default (recommended)", so the effort value is no longer pushed out of the compact settings chip.
+- Claude's short notes between tool calls show up in performance mode and in restored history, as in the Claude Code terminal, and are no longer repeated as a thinking bubble. Requires Bridge 1.99.1.
+
+## [1.156.0] - 2026-11-05
+
+### Added
+
+- Turn Claude Code ultracode on or off for Claude sessions, next to the effort slider. It works at any effort level, shows on the model chip and session cards, and comes back when the session is resumed. Requires Bridge 1.99.0.
+
+### Changed
+
+- The app expects Bridge 1.99.0.
+
+### Fixed
+
+- Zoomed images in File Peek and the image viewers now use the whole preview area instead of being clipped to the image's initial size.
+
+## [1.155.2] - 2026-11-05
+
+### Changed
+
+- Build with Flutter 3.47.9.
+- Update the SSH library to dartssh2 4, which no longer offers legacy SHA-1 key exchange, `ssh-rsa` host key signatures or CBC ciphers by default.
+- Bridge setup now requires Node.js 22.19.0 or newer, and the app expects Bridge 1.98.0.
+
+### Fixed
+
+- Keep the loading skeleton shimmer in line with the app's light/dark theme instead of the system setting.
+
+## [1.155.1] - 2026-11-03
+
+### Fixed
+
+- Build the iOS app with the iOS 27 SDK so iPhone Duo uses its control strip instead of compatibility mode.
+
+### Changed
+
+- Refresh the App Store, Google Play and iPhone Duo screenshots.
+
+## [1.155.0] - 2026-11-03
+
+### Added
+
+- Search recent sessions from the header with quick filters, advanced project/date/content search and a dedicated pinned section (requires Bridge 1.97.0).
+- Queue Claude and Codex input until usage limits reset (requires Bridge 1.97.0).
+- Find settings through search and grouped categories, with a compact status card showing connection and plan usage.
+
+### Changed
+
+- Show one usage window per provider in a compact session-list summary.
+- Refine settings cards, highlights and prompt history styling.
+
+### Fixed
+
+- Preserve recent session filters across reconnects and day changes.
+- Open the search keyboard on tap and dismiss it when scrolling.
+
+## [1.154.0] - 2026-11-02
+
+### Added
+
+- Support the iPhone Duo control strip. Content no longer runs under the strip on the side of the screen, and each screen puts its controls there: the tools you reach for at the top (search, new session, Explorer, Git, history, menu) and one main action under your thumb at the bottom (New, send or stop, back from Git, Explorer and Gallery). App bars become a slim title line, which leaves more room on the short outer display.
+- On the iPhone Duo, the send button rides above the keyboard, with voice input just above it. Gallery, settings and disconnect move to a menu on the bridge name next to the title. When unfolded, the strip follows the pane you touched last.
+
+### Fixed
+
+- Stop empty workspace panes on iOS from dimming the session list and the center pane.
+
+## [1.153.0] - 2026-11-02
+
+### Added
+
+- Adjust video volume with a slider next to the mute button on macOS, Windows and Linux. Unmuting restores the previous level.
+
+### Fixed
+
+- Rebuild the video player controls so the play button no longer overlaps the seek bar on short screens. Controls adapt to the available height, moving play/pause into the bottom row or a single row when space is tight.
+
+## [1.152.0] - 2026-11-02
+
+### Changed
+
+- Show the running subagent count on session cards as a compact icon badge next to the background task count, instead of the "N agents" text.
+- Make the pin and stop buttons on running session cards easier to tap: their tap areas now reach the card header's edges while the buttons look the same.
+
+## [1.151.0] - 2026-11-02
+
+### Added
+
+- Edit a sent message like the Codex App: tap the pencil under your message, edit it in place and send. Later turns are removed and the edited message is resent in the same session (Claude and Codex, between turns; requires Bridge 1.96.0).
+- Copy a sent message from the copy button under it; the button briefly turns into a check mark.
+- Tapping stop with an empty composer before the agent answers removes the prompt from the conversation and puts it back into the composer for editing, like Claude Code's Esc.
+- Restore files to a message's checkpoint from the "…" menu under a Claude message.
+
+### Fixed
+
+- Show a stopped Codex turn as "Stopped" instead of "Error: unknown".
+
+## [1.150.2] - 2026-11-01
+
+### Changed
+
+- Render streaming replies faster by re-rendering only the markdown block that is still growing.
+- Open chats with long replies faster on iOS and Android by selecting assistant text through a single selection area, as on macOS.
+- Stop the session list from rebuilding while a chat covers it on phones, so chats no longer stutter when other sessions update.
+
+### Fixed
+
+- Ask for microphone permission only when voice input is first used, instead of when a chat opens, and keep the voice button available after a denial.
+- Connect from `ccpocket://connect` links again; they were ignored by the app.
+- Deliver Android deep links to the running app instead of opening a second, disconnected app instance (#188).
+
+## [1.150.1] - 2026-11-01
+
+### Fixed
+
+- Keep pinned sessions visible across session list filters and pages (requires Bridge 1.95.0), and keep the expanded project groups when unpinning.
+- Keep saved new-session defaults when switching between Claude and Codex and when the model catalog refreshes.
+- Clear a stale machine connection error once the Bridge connects or reconnects (#190).
+- Keep sessions you have already seen from showing as unseen after disconnecting and reconnecting.
+- Show the full change when opening an Edit or Write tool diff in the Git view, and open diffs that mention `diff --git` in their content.
+- Delete the whole next character, including emoji, with Ctrl+D.
+- Show the background task badge next to the session status.
+
+## [1.150.0] - 2026-11-01
+
+### Added
+
+- Draft comments on multiple Git diff lines or hunks and send them together to the AI from the chat input. Comments retain code anchors and are re-anchored after edits.
+
+### Changed
+
+- Color the chat title by AI provider.
+- Use a neutral user message bubble to make text selection easier to see.
+
+### Fixed
+
+- Preserve message text selection while scrolling the chat.
+
+## [1.149.0] - 2026-11-01
+
+### Added
+
+- Use either `/` or `$` to invoke skills with Claude and Codex. The composer completes skills for both triggers (configurable: both, always `/`, always `$`) and converts known skills to the session's native trigger on send, retry and queued-message edits (requires Bridge 1.94.0 for a new session's first prompt).
+- Keep Claude sessions shown as Working while background tasks run, name running subagents in the status row, and defer the completion notification until background work settles. The background bar can stop tasks between turns and now also appears in Codex sessions (requires Bridge 1.94.0).
+
+### Changed
+
+- Hide the Done chip for Claude results that are followed by another turn or while background tasks are still running.
+- Show background shells, monitors and Codex terminals as a compact icon count instead of a wide badge.
+
+### Fixed
+
+- Keep question answers, selections and the answered state in sync between the running session card and the chat screen on tablet and desktop layouts.
+- Scroll reliably to the support section in settings.
+
+## [1.148.0] - 2026-10-31
+
+### Added
+
+- Show Claude background tasks that keep running after a turn ends: a "Running in background" bar in the session, a background badge on running session cards, and a background label in performance mode (requires Bridge 1.93.0).
+- Choose catalog-driven Codex service tiers, including extended speeds.
+
+### Fixed
+
+- Keep Codex service tiers in profile-based requests and let the Bridge validate profile speeds.
+- Sync Firebase pods so iOS and macOS builds resolve after the firebase_core update.
+
+### Changed
+
+- Update firebase_core, smooth_page_indicator and other minor and patch dependencies.
+
+## [1.147.0] - 2026-10-31
+
+### Added
+
+- Choose whether a message sent while Claude is working steers the current turn or waits in the queue. Tap send for the default from settings, long-press for the other; queued messages can be steered, edited or cancelled (requires Bridge 1.92.0).
+- Change the Claude model, effort and fast mode during a session from the mode bar, and pick them in the new session sheet.
+- Show Claude effort and fast mode on running session cards.
+- Fork a Claude conversation from an assistant message.
+
+### Fixed
+
+- Add a Next button to multi-select pages of multi-question prompts.
+- Let the Claude permission and sandbox menus scroll on short screens such as landscape phones.
+- Leave the pending session page when the Bridge rejects a start (for example an unallowed path) instead of staying on "Creating session...".
+
+## [1.146.0] - 2026-10-31
+
+### Added
+
+- Show Claude and Codex plan usage cards in settings, sharing the remaining/used toggle, reset times and pace indicators.
+- Show Claude usage alongside Codex usage in the session list summary.
+- Show Claude model names and descriptions like the Claude Code CLI when starting a session.
+
+### Fixed
+
+- Keep Claude subagent activity out of the main chat: subagent prompts and interrupt markers no longer appear as user messages, and sending a message while background agents run no longer leaves the session stuck (requires Bridge 1.91.0).
+- Stop showing empty timestamps above hidden chat entries.
+- Hide Codex setting changes in restored chat history.
+
+## [1.145.6] - 2026-10-26
+
+### Fixed
+
+- Release the Flutter 3.47.8 (Dart 3.13.7) TLS certificate security fix for iOS and Android with updated Shorebird tooling.
+
+## [1.145.5] - 2026-10-24
+
+### Fixed
+
+- Upgrade Flutter to 3.47.8 (Dart 3.13.7) to address the eMudhra TLS certificate security vulnerability (GHSA-frr6-h895-5pxp).
+- Publish and verify macOS Sparkle appcasts through the main Pages workflow.
+
+## [1.145.4] - 2026-10-21
+
+### Changed
+
+- Upgrade Flutter to 3.47.7 and Shorebird tooling to 1.6.130.
+
+### Fixed
+
+- Keep video layout stable as feedback comments grow.
+
+## [1.145.3] - 2026-10-21
+
+### Changed
+
+- Update CI and release tooling, including TestFlight upload and build artifact actions.
+
+## [1.145.2] - 2026-10-20
+
+### Fixed
+
+- Give project creation fields clear spacing and present multi-project management and editing consistently as sheets with fixed action buttons.
+- Dismiss the keyboard by scrolling or tapping outside project fields, including short forms and transitions to folder selection.
+- Initialize new-project folder browsing from the selected source, destination, or allowed directory, and shorten the selection button label with safe bottom spacing.
+
+## [1.145.1] - 2026-10-20
+
+### Fixed
+
+- Sort new-session project choices by each individual project's or multi-project group's own session activity, without promoting related groups or sibling folders.
+
+## [1.145.0] - 2026-10-20
+
+### Added
+
+- Create projects from the new session sheet with optional Git initialization and AI settings inheritance from an existing project.
+- Trust Codex projects and initialize Git directly from the app without restarting the session.
+
+### Changed
+
+- Open the session sheet directly from New, with Create and Multi actions, a selected project card, and a dedicated location picker.
+- Clarify multi-project terminology and recommend Bridge 1.90.0 for project setup.
+
+### Fixed
+
+- Keep secondary folders in multi-project groups available as individual session choices.
+
+## [1.144.0] - 2026-10-19
+
+### Added
+
+- Preview PDF documents inside the file browser with scrolling and zooming, with retry controls when loading fails.
+
+### Changed
+
+- Recommend Bridge 1.89.0 for PDF previews and show an update hint when connected to an older Bridge.
+
+## [1.143.0] - 2026-10-17
+
+### Added
+
+- Continue video audio and music playback in the background on iOS and Android, with notification and lock-screen playback controls. Closing the preview ends playback.
+- Pause media for audio interruptions, disconnected headphones, and voice input, and release audio focus when playback stops.
+
+### Changed
+
+- Recommend Bridge 1.88.5, which enables Codex user questions in default mode.
+
+### Fixed
+
+- Keep video and music playing when the desktop app loses focus or moves to the background.
+
+## [1.142.1] - 2026-10-16
+
+### Fixed
+
+- Reduce video seek delays on desktop localhost connections by playing a temporary local copy when the video can be downloaded within size and time limits. Fall back to HTTP streaming for larger files or slow downloads.
+- Apply playback speed selections even when video controls automatically hide while the speed menu is open.
+
+## [1.142.0] - 2026-10-16
+
+### Added
+
+- Write image-specific instructions directly in previews, including generated images, and add timestamped comments while reviewing videos. Keep instructions as session drafts and append them when sending a chat message.
+- Review, edit, and remove media instructions from the chat composer. Preserve drafts when sending fails or while further edits are made.
+
+### Changed
+
+- Improve video control visibility on bright and dark footage with shadowed text and icons, translucent backgrounds, and clearer seek bars.
+- Recommend Bridge 1.88.4, which makes idle session timeouts opt-in.
+
+## [1.141.0] - 2026-10-12
+
+### Added
+
+- Show answered AskUserQuestion transcripts with their questions, choices, and submitted answers in Claude and Codex chat. Restore them when reconnecting to a running Bridge, while hiding secret answers.
+
+### Fixed
+
+- Match submitted option values to their displayed labels in answered question transcripts.
+- Keep queued Codex prompts in the chat when a rejected turn UUID is reused, placing the accepted prompt before its reply.
+- Reconcile Claude prompts acknowledged before their provider UUID arrives without duplicating the message.
+
+### Changed
+
+- Recommend Bridge 1.88.3 for answered-question replay and consistent input and permission state.
+
+## [1.140.3] - 2026-10-10
+
+### Fixed
+
+- Preserve question context when submitting structured AskUserQuestion answers from session-list cards.
+- Queue pending questions and approvals in arrival order, advancing to the next after each response; keep non-blocking questions visible while idle.
+- Prevent expired approvals from reappearing after answering a restored optional question.
+
+### Changed
+
+- Recommend Bridge 1.88.2 for consistent pending-request ordering and safe idle-session reclamation.
+
+## [1.140.2] - 2026-10-10
+
+### Fixed
+
+- Restore pending Claude AskUserQuestion requests as multiple-choice prompts in chat after session state refresh or restoration.
+- Keep the selected chat visible while the Bridge reconnects after a connection drop.
+- Persist chat input before clearing the composer and retry unacknowledged input after reconnects and app restarts.
+- Keep retries bound to their originating Bridge, preserve compatibility with older Bridges, and handle identity and outbox restoration races.
+- Close the previous chat before switching to a different Bridge to prevent requests from reaching the wrong server.
+
+### Changed
+- Recommend Bridge 1.88.1 for stable instance identification during input delivery.
 
 ## [1.140.13+276 · TrollStore](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.13%2B276) - 2026-11-28
 
