@@ -7,7 +7,7 @@
 
 [CC Pocket 둘러보기](https://zwthys-cyber.github.io/ccpocket/install/?lang=ko) · 무료 사용 · 오픈 소스
 
-[English README](README.en.md) | [日本語 README](README.ja.md) | [简体中文 README](README.zh-CN.md)
+[English README](README.en.md) | [日本語 README](README.ja.md) | [简体中文 README](README.md)
 
 <p align="center">
   <img src="docs/images/screenshots-ko.png" alt="CC Pocket 스크린샷" width="800">
@@ -15,9 +15,9 @@
 
 ## 설치
 
-**CC Pocket 1.140.13 (276)** · TrollStore를 지원하는 iPhone 또는 iPad에서 [IPA를 다운로드](https://github.com/zwthys-cyber/ccpocket/releases/download/trollstore/v1.140.13%2B276/CC-Pocket-TrollStore-unsigned.ipa)한 뒤 TrollStore로 설치하세요. [변경 사항 및 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.13%2B276)
+**CC Pocket 1.141.2 (279)** · TrollStore를 지원하는 iPhone 또는 iPad에서 [IPA를 다운로드](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa)한 뒤 TrollStore로 설치하세요. [변경 사항 및 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.160.1-d414468b)
 
-Linux x64 서버에는 [Bridge 1.122.0 전체 패키지](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.122.0-fa20a82/deepseek-server-runtime.zip)를 다운로드할 수 있습니다. Node.js 22.19.0 이상을 준비하고 [중국어 설치 안내](docs/server-setup.zh-CN.md)에 따라 서비스를 설정한 뒤 휴대폰을 연결하세요. [Bridge 릴리스 및 업데이트 패키지](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.122.0-fa20a82)
+Linux x64 서버에는 [Bridge 1.160.1 런타임](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz)([SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz.sha256))을 준비했습니다(Node.js 22.19.0 이상 필요). [중국어 설치 안내](docs/server-setup.zh-CN.md)에 따라 서비스를 설정한 뒤 휴대폰을 연결하세요. 자세한 내용은 [GitHub Release](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.160.1-d414468b)를 참고하세요.
 
 다른 플랫폼용 클라이언트를 빌드하려면 [개발 안내](#개발)를 참고하세요.
 
@@ -58,7 +58,7 @@ CC Pocket app  <->  사용자의 머신에서 실행되는 Bridge Server  <->  C
 항상 켜두는 호스트라면 Bridge Server를 백그라운드 서비스로 등록할 수도 있습니다.
 
 ```bash
-npx @ccpocket/bridge@1 setup
+node packages/bridge/dist/cli.js setup --host 0.0.0.0 --port 8765
 ```
 
 서비스 설정은 macOS launchd와 Linux systemd를 지원합니다.

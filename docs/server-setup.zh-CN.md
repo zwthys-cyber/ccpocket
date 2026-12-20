@@ -437,7 +437,7 @@ systemctl --user show ccpocket-bridge -p ExecStart -p WorkingDirectory -p DropIn
 
 ## 参考
 
-- [中文首页](../README.zh-CN.md)
+- [中文首页](../README.md)
 - [实际构建工作流](https://github.com/zwthys-cyber/ccpocket/blob/fa20a82c9f9203305e1220fd9fec39f1c7827de4/.github/workflows/deepseek-server-build.yml)
 - [Bridge 配置项](../packages/bridge/README.md#configuration)
 - [当前服务器版本与构建记录](bridge-server-status.zh-CN.md)

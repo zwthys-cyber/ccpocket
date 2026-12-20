@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 META = ROOT / 'apps/mobile/fastlane/metadata'
 SHOTS = ROOT / 'apps/mobile/fastlane/screenshots/store'
 LOCALES = [('ja', 'ja-JP', 'README.ja.md', '日本語', 'screenshots-ja.png'),
-           ('en-US', 'en-US', 'README.md', 'English', 'screenshots.png'),
-           ('zh-Hans', 'zh-CN', 'README.zh-CN.md', '简体中文', 'screenshots-zh-CN.png'),
+           ('en-US', 'en-US', 'README.en.md', 'English', 'screenshots.png'),
+           ('zh-Hans', 'zh-CN', 'README.md', '简体中文', 'screenshots-zh-CN.png'),
            ('ko', 'ko-KR', 'README.ko.md', '한국어', 'screenshots-ko.png')]
 
 

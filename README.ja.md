@@ -7,7 +7,7 @@ CodexとClaudeを、スマホのチャット感覚で。指示を出し、次の
 
 [CC Pocketを見る](https://zwthys-cyber.github.io/ccpocket/install/?lang=ja) · 無料で利用 · オープンソース
 
-[English README](README.en.md) | [简体中文版 README](README.zh-CN.md) | [한국어 README](README.ko.md)
+[English README](README.en.md) | [简体中文版 README](README.md) | [한국어 README](README.ko.md)
 
 <p align="center">
   <img src="docs/images/screenshots-ja.png" alt="CC Pocket screenshots" width="800">
@@ -15,9 +15,9 @@ CodexとClaudeを、スマホのチャット感覚で。指示を出し、次の
 
 ## インストール
 
-**CC Pocket 1.140.13 (276)** · TrollStore 対応の iPhone・iPad に [IPA をダウンロード](https://github.com/zwthys-cyber/ccpocket/releases/download/trollstore/v1.140.13%2B276/CC-Pocket-TrollStore-unsigned.ipa)して、TrollStore でインストールしてください。 [変更点と SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/trollstore/v1.140.13%2B276)
+**CC Pocket 1.141.2 (279)** · TrollStore 対応の iPhone・iPad に [IPA をダウンロード](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa)して、TrollStore でインストールしてください。[変更点と SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.160.1-d414468b)
 
-Linux x64 サーバーには [Bridge 1.122.0 の完全版](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.122.0-fa20a82/deepseek-server-runtime.zip)をダウンロードできます。Node.js 22.19.0 以降を用意し、[中国語のセットアップ手順](docs/server-setup.zh-CN.md)に従ってサービスを設定してから、スマートフォンを接続してください。 [Bridge のリリースと更新パッケージ](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.122.0-fa20a82)
+Linux x64 サーバーには [Bridge 1.160.1 ランタイム](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz)（[SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz.sha256)）を用意しています（Node.js 22.19.0 以降）。[中国語のセットアップ手順](docs/server-setup.zh-CN.md)に従ってサービスを設定してから、スマートフォンを接続してください。詳細は [GitHub Release](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.160.1-d414468b) を参照。
 
 他のプラットフォーム向けのクライアントをビルドする手順は、[開発](#開発)を参照してください。
 
@@ -74,7 +74,7 @@ CC Pocket app  <->  自分のマシン上の Bridge Server  <->  Codex / Claude
 常時起動するホストでは、Bridge Server をバックグラウンドサービスとして登録できます。
 
 ```bash
-npx @ccpocket/bridge@1 setup
+node packages/bridge/dist/cli.js setup --host 0.0.0.0 --port 8765
 ```
 
 サービス化は macOS launchd と Linux systemd に対応しています。

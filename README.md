@@ -5,58 +5,14 @@
 用手机聊天的方式操作 Codex 和 Claude：发出指令、批准下一步、查看结果。
 换到平板或 Mac，也能继续同一项工作。
 
-**[下载 iPhone / iPad 安装包（1.141.1，构建 278）](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa)** · [版本说明与 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.133.0-18499506) · [安装指南](https://zwthys-cyber.github.io/ccpocket/install/?lang=zh)
+**[下载 iPhone / iPad 安装包（1.141.2，构建 279）](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa)** · [版本说明与 SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.160.1-d414468b) · [安装指南](https://zwthys-cyber.github.io/ccpocket/install/?lang=zh)
 
-[English README](README.en.md) | [日本語 README](README.ja.md) | [한국어 README](README.ko.md)
+[English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 <p align="center">
-  <img src="docs/images/ccpocket-272-zh-home.png" alt="1.140.9 中文会话首页，展示正在进行和最近的会话" width="280">
-  <img src="docs/images/ccpocket-272-zh-settings.png" alt="1.140.9 中文设置页，展示主题、性能模式与语音输入" width="280">
+  <img src="docs/images/ccpocket-272-zh-home.png" alt="CC Pocket 会话首页" width="280">
+  <img src="docs/images/ccpocket-272-zh-settings.png" alt="CC Pocket 设置页" width="280">
 </p>
-
-## 安装
-
-此分支由 `zwthys-cyber` 独立维护，应用标识为 `com.zwthys.ccpocket`。iOS 版本是
-无需 Apple Developer 账号的 TrollStore 未签名 IPA；目前没有 App Store、Google Play
-或官方推送服务。
-
-### Bridge 1.133.0 升级交付（尚未部署生产）
-
-已生成包含生产依赖的 Linux x64 运行包，通过 AlmaLinux 9、Rocky Linux 9、Ubuntu 24.04、Debian 12 容器验证；保留 Codex 64 Mi-character 限制、目录查询隔离和 DeepSeek 后端。手机端 278 恢复原有雾蓝主题和完整界面。
-
-- [运行包与 IPA 长期下载](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.133.0-18499506)
-- [验证范围、升级命令、备份与回滚](docs/upgrade-delivery-20261210.zh-CN.md)
-- [DeepSeek 配置与模型选择](docs/deepseek.zh-CN.md)
-
-以下从零安装教程和旧发布记录描述 1.122.0 历史包。升级到本次交付请使用上面的独立升级说明，不要把旧版本命令直接套用于现有服务器。
-
-### 新服务器安装：先看这份中文教程
-
-**第一次安装，直接按 [新服务器从零安装 CC Pocket](docs/server-setup.zh-CN.md) 操作。**
-教程面向 Ubuntu 24.04 x86_64 云服务器，从 SSH 登录开始，一步步完成：
-
-1. 安装 Node.js 和 Codex，并完成账号登录。
-2. 在 GitHub 获取已验证的 Linux x64 完整运行包。
-3. 服务器只下载已验证的运行包，生成手机连接密钥。
-4. 配置后台运行和开机自启，处理网络连接。
-5. 手机添加服务器、选择项目并发送第一条任务。
-6. 后续更新、回退和常见问题排查。
-
-运行包在 GitHub 构建和测试。服务器安装 Node.js **22.19.0 或更高版本**后，按教程校验并解压[已发布的运行包](https://github.com/zwthys-cyber/ccpocket/releases/tag/bridge-maintained/v1.122.0-fa20a82)即可。
-
-服务器 IP 要填写你新机器的地址；API Key 是教程自动生成的 Bridge 连接密钥，
-与 GitHub Token、OpenAI API Key、DeepSeek API Key 不同。
-
-### 手机安装包
-
-| 平台 | 安装 |
-|------|------|
-| **iOS / iPadOS（TrollStore）** | [1.141.1（278）IPA](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa)，[校验文件](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.133.0-18499506/CC-Pocket-1.141.1-278-TrollStore-unsigned.ipa.sha256)。用 TrollStore 原位覆盖安装，不先卸载；已恢复 276 的主题与界面。 |
-| **Android / macOS / Linux / Windows** | 此分支暂未提供经过验证的公开安装包，可按开发说明自行构建。 |
-
-## 免费使用
-
-CC Pocket 可以免费使用。如果它对你的开发流程有帮助，欢迎在应用内成为 Supporter。Supporter 购买会用于覆盖 AI 工具费用，并帮助持续开发。
 
 ## 可以做什么
 
@@ -69,47 +25,48 @@ CC Pocket 可以免费使用。如果它对你的开发流程有帮助，欢迎�
 
 ## 工作方式
 
-CC Pocket 由两部分组成：
-
 ```text
 CC Pocket app  <->  你自己机器上的 Bridge Server  <->  Codex / Claude
 ```
 
-App 是操作界面。Bridge Server 在能够访问你的项目、shell、git 仓库和代理 CLI
-的主机上运行。你的代码留在自己的机器上，不需要迁移到托管 IDE。
+App 是操作界面。Bridge Server 在能够访问你的项目、shell、git 仓库和代理 CLI 的主机上运行。
+你的代码留在自己的机器上，不需要迁移到托管 IDE。
+
+## 安装
+
+此分支由 `zwthys-cyber` 独立维护，应用标识为 `com.zwthys.ccpocket`。iOS 版本是无需 Apple Developer 账号的 TrollStore 未签名 IPA；目前没有 App Store、Google Play 安装包或官方推送服务。
+
+| 组件 | 下载 | 说明 |
+|------|------|------|
+| **iOS / iPadOS** | [CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa) · [SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/CC-Pocket-1.141.2-279-TrollStore-unsigned.ipa.sha256) | 用 TrollStore 原位覆盖安装 |
+| **Bridge Server（Linux x64）** | [bridge-linux-x64-upstream.tar.gz](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz) · [SHA-256](https://github.com/zwthys-cyber/ccpocket/releases/download/bridge-maintained/v1.160.1-d414468b/bridge-linux-x64-upstream.tar.gz.sha256) | 版本 1.160.1，需要 Node.js ≥ 22.19.0 |
+| **Android / macOS / Linux / Windows** | — | 暂未提供公开安装包，可按[开发](#开发)自行构建 |
+
+- 新服务器安装：[新服务器从零安装 CC Pocket](docs/server-setup.zh-CN.md)
+- 已有服务器升级、备份与回滚：[升级说明](docs/linux-codex-compat-upgrade.zh-CN.md)
+- DeepSeek 配置与模型选择：[DeepSeek 说明](docs/deepseek.zh-CN.md)
+- 完整发布信息：[GitHub Releases](https://github.com/zwthys-cyber/ccpocket/releases)
 
 ## 远程访问
 
-在同一网络内，你可以使用二维码、mDNS 自动发现，或手动输入
-`ws://` / `wss://` URL 连接。
+在同一网络内，可以使用二维码、mDNS 自动发现，或手动输入 `ws://` / `wss://` URL 连接。
 
-如果要从家或办公室之外访问，推荐使用 Tailscale：
+从家或办公室之外访问，推荐使用 [Tailscale](https://tailscale.com/)：
 
-1. 在主机和手机上安装 [Tailscale](https://tailscale.com/)
-2. 加入同一个 tailnet
-3. 从 CC Pocket 连接 `ws://<host-tailscale-ip>:8765`
+1. 在主机和手机上安装 Tailscale，并加入同一个 tailnet。
+2. 从 CC Pocket 连接 `ws://<host-tailscale-ip>:8765`。
 
-云服务器的后台运行、开机自启、公网端口和连接密钥配置，请按
-[新服务器安装教程](docs/server-setup.zh-CN.md#6-设置后台服务和开机自启)操作。
-教程直接运行本仓库的 GitHub 构建产物，不会切换到 npm 发布版。
-
-服务化设置支持 macOS launchd 和 Linux systemd。
-关于 `BRIDGE_ALLOWED_DIRS` 等 Bridge 设置，请见
+云服务器的后台运行、开机自启、公网端口和连接密钥配置请见
+[新服务器安装教程](docs/server-setup.zh-CN.md#6-设置后台服务和开机自启)。
+服务化设置支持 macOS launchd 和 Linux systemd；更多 Bridge 参数见
 [Bridge package README](packages/bridge/README.md#configuration)。
 
 ## 说明
 
-- 推送通知默认关闭。本分支不使用原作者的 Firebase/APNs。若以后拥有自己的推送基础设施，需同时配置
-  `BRIDGE_FIREBASE_API_KEY` 和 `BRIDGE_PUSH_RELAY_URL`，并在 iOS 工程中配置自己的 Firebase/APNs。
-- 应用内购买默认关闭；只有显式提供自己的 `REVENUECAT_PUBLIC_KEY` 才会启用 RevenueCat。
-- 本分支不使用原作者的 Shorebird 配置。
-
-- Claude 会话默认使用 `ANTHROPIC_API_KEY`。由于官方文档对此架构的适用范围尚不明确，
-  订阅认证需要在 Bridge 上通过 `BRIDGE_ALLOW_CLAUDE_OAUTH=1` 明确启用。
-  详情请见 [Claude 认证排查](docs/auth-troubleshooting.zh-CN.md)。
-- CC Pocket 围绕自托管和最少数据收集设计。Supporter 购买可以在同一个
-  Apple ID / Google 账号内恢复，但不会在不同商店之间同步。
-  详情请见 [Supporter / Purchases](docs/supporter_zh.md)。
+- CC Pocket 免费使用；应用内可选的 Supporter 购买用于支持持续开发，详情见 [Supporter / Purchases](docs/supporter_zh.md)。
+- Claude 会话默认使用 `ANTHROPIC_API_KEY`；如需订阅认证，需在 Bridge 上设置 `BRIDGE_ALLOW_CLAUDE_OAUTH=1`，详见 [Claude 认证排查](docs/auth-troubleshooting.zh-CN.md)。
+- 推送通知默认关闭，本分支不使用原作者的 Firebase/APNs；若需启用，请同时配置 `BRIDGE_FIREBASE_API_KEY` 和 `BRIDGE_PUSH_RELAY_URL`。
+- 应用内购买默认关闭，仅在显式提供自己的 `REVENUECAT_PUBLIC_KEY` 时启用 RevenueCat；本分支也不使用原作者的 Shorebird 配置。
 - macOS 截图功能需要为运行 Bridge Server 的终端应用授予屏幕录制权限。
 - CC Pocket 与 Anthropic 或 OpenAI 没有任何关联，也未获得其认可、赞助或官方合作。
 
@@ -121,8 +78,6 @@ cd ccpocket
 npm install
 cd apps/mobile && flutter pub get && cd ../..
 ```
-
-常用命令：
 
 | 命令 | 说明 |
 |------|------|
@@ -138,6 +93,3 @@ cd apps/mobile && flutter pub get && cd ../..
 ## 许可证
 
 [MIT](LICENSE)
-
-
-Linux / Codex 0.174 compatibility maintenance: [升级、加密备份与回滚说明](docs/linux-codex-compat-upgrade.zh-CN.md).
