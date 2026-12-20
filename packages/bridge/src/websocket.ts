@@ -1416,10 +1416,14 @@ export class BridgeWebSocketServer {
     this.completionGate.dispose();
     stopManagedCodexAppServers();
     this.debugEvents.clear();
-    for (const client of this.wss.clients) client.close(1001, "Bridge shutting down");
+    for (const client of this.wss.clients) {
+      if (typeof client.close === "function") client.close(1001, "Bridge shutting down");
+    }
     return new Promise<void>((resolve) => {
       const deadline = setTimeout(() => {
-        for (const client of this.wss.clients) client.terminate();
+        for (const client of this.wss.clients) {
+          if (typeof client.terminate === "function") client.terminate();
+        }
       }, 2_000);
       deadline.unref();
       this.wss.close(() => {

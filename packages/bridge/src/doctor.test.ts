@@ -150,7 +150,7 @@ describe("doctor checks", () => {
         expect(result.status).toBe("warn");
         expect(result.message).toContain("@ccpocket/bridge");
         expect(result.remediation).toContain(
-          "npx --yes sozoro-bridge@1 setup",
+          "npx --yes @ccpocket/bridge@1 setup",
         );
       } finally {
         Object.defineProperty(process, "platform", {
@@ -172,7 +172,7 @@ describe("doctor checks", () => {
         expect(result.status).toBe("warn");
         expect(result.message).toContain("@ccpocket/bridge");
         expect(result.remediation).toContain(
-          "npx --yes sozoro-bridge@1 setup",
+          "npx --yes @ccpocket/bridge@1 setup",
         );
         expect(mockExecSync).not.toHaveBeenCalled();
       } finally {

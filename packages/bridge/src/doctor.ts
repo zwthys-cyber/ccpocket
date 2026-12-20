@@ -581,7 +581,7 @@ export async function checkLaunchdService(): Promise<CheckResult> {
       name: "launchd service",
       status: "warn",
       message: "Configured with legacy @ccpocket/bridge package",
-      remediation: `Migrate to sozoro-bridge: ${BRIDGE_STABLE_SETUP_COMMAND}`,
+      remediation: `Migrate to @ccpocket/bridge: ${BRIDGE_STABLE_SETUP_COMMAND}`,
     };
   }
   try {
@@ -640,7 +640,7 @@ export async function checkSystemdService(): Promise<CheckResult> {
       name: "systemd service",
       status: "warn",
       message: "Configured with legacy @ccpocket/bridge package",
-      remediation: `Migrate to sozoro-bridge: ${BRIDGE_STABLE_SETUP_COMMAND}`,
+      remediation: `Migrate to @ccpocket/bridge: ${BRIDGE_STABLE_SETUP_COMMAND}`,
     };
   }
   try {
