@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { extname, isAbsolute, resolve } from "node:path";
+import { constants, lstat, open, readFile, stat } from "node:fs/promises";
+import { dirname, extname, isAbsolute, resolve } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import sharp from "sharp";
 
@@ -25,8 +25,11 @@ interface StoredThumbnail {
   buffer: Buffer;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+// 360° panoramas from image models are often 10-30 MB.
+const MAX_FILE_SIZE = 32 * 1024 * 1024; // 32MB
 const MAX_ENTRIES = 100;
+// Keeps a run of large images from holding gigabytes in memory.
+const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 const THUMBNAIL_MAX_DIMENSION = 768;
 const THUMBNAIL_MIME_TYPE = "image/webp";
 
@@ -164,9 +167,23 @@ export class ImageStore {
     return null;
   }
 
-  /** Evict least-recently-used entries if store exceeds MAX_ENTRIES. */
+  private totalBytes(): number {
+    let total = 0;
+    for (const image of this.store.values()) {
+      total += image.buffer.length + (image.thumbnail?.buffer.length ?? 0);
+    }
+    return total;
+  }
+
+  /**
+   * Evict least-recently-used entries while the store exceeds MAX_ENTRIES or
+   * MAX_TOTAL_BYTES. The newest entry is always kept.
+   */
   private evictLRU(): void {
-    while (this.store.size > MAX_ENTRIES) {
+    while (
+      this.store.size > MAX_ENTRIES ||
+      (this.store.size > 1 && this.totalBytes() > MAX_TOTAL_BYTES)
+    ) {
       let oldestId: string | null = null;
       let oldestTime = Infinity;
       for (const [key, val] of this.store) {
@@ -201,7 +218,7 @@ export class ImageStore {
 
       const buffer = Buffer.from(base64Data, "base64");
       if (buffer.length > MAX_FILE_SIZE) {
-        console.warn(`[image-store] Skipping base64 image (>10MB)`);
+        console.warn(`[image-store] Skipping base64 image (>32MB)`);
         return null;
       }
 
@@ -214,6 +231,35 @@ export class ImageStore {
     }
   }
 
+  /** Replay artifacts must stay in the original directory even on a later
+   * page read. No project-relative fallback or symlink traversal. */
+  async registerArtifactImages(paths: readonly string[], directory?: string): Promise<ImageRef[]> {
+    const refs: ImageRef[] = [];
+    if (!directory) return refs;
+    for (const path of paths) {
+      if (!isAbsolute(path) || dirname(resolve(path)) !== resolve(directory)) continue;
+      const mimeType = MIME_TYPES[extname(path).toLowerCase()];
+      if (!mimeType) continue;
+      try {
+        if (!(await lstat(directory)).isDirectory()) continue;
+        const before = await lstat(path);
+        if (!before.isFile() || before.size > MAX_FILE_SIZE) continue;
+        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const current = await file.stat();
+          if (!current.isFile() || current.size > MAX_FILE_SIZE ||
+              current.ino !== before.ino || current.dev !== before.dev) continue;
+          refs.push(this.storeBuffer(await file.readFile(), mimeType));
+        } finally {
+          await file.close();
+        }
+      } catch {
+        // A missing or replaced artifact must never prevent text restoration.
+      }
+    }
+    return refs;
+  }
+
   /** Read files from disk and store them using content-addressed ids. */
   async registerImages(paths: string[], projectPath?: string): Promise<ImageRef[]> {
     const refs: ImageRef[] = [];
@@ -221,7 +267,7 @@ export class ImageStore {
       try {
         const resolvedPath = await this.resolveReadablePath(filePath, projectPath);
         if (!resolvedPath) {
-          console.warn(`[image-store] Skipping ${filePath} (not file or >10MB)`);
+          console.warn(`[image-store] Skipping ${filePath} (not file or >32MB)`);
           continue;
         }
         const ext = extname(resolvedPath).toLowerCase();

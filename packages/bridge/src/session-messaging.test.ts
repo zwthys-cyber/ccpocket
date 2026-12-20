@@ -7,6 +7,8 @@ import {
   SESSION_TOOL_DEFINITIONS,
   SessionMessenger,
   formatSessionMessage,
+  isAsyncQuestionToolDisplayName,
+  isSessionToolDisplayName,
   sessionMessageName,
   sessionToolInputSchema,
   type SessionMessengerHost,
@@ -16,7 +18,6 @@ import {
 } from "./session-messaging.js";
 
 interface FakeSession extends SessionRef {
-  project: string;
   free: boolean;
   delivered: string[];
   reply: SessionReplyOutcome;
@@ -35,9 +36,7 @@ function setup(options?: { maxAgentTurns?: number; maxInbox?: number }) {
     peers: (id) => {
       const self = sessions.get(id);
       return self
-        ? [...sessions.values()].filter(
-            (other) => other !== self && other.project === self.project,
-          )
+        ? [...sessions.values()].filter((other) => other !== self)
         : [];
     },
     canDeliver: (id) => sessions.get(id)?.free === true,
@@ -71,7 +70,7 @@ function setup(options?: { maxAgentTurns?: number; maxInbox?: number }) {
       name: id,
       provider: "claude",
       status: "idle",
-      project: "/p",
+      projectRoots: ["/p"],
       free: true,
       delivered: [],
       reply: { kind: "text", text: `answer from ${id}` },
@@ -90,7 +89,7 @@ function setup(options?: { maxAgentTurns?: number; maxInbox?: number }) {
     session.status = "idle";
     messenger.onTurnEnd(id);
   };
-  return { messenger, sessions, add, finishTurn };
+  return { messenger, sessions, add, finishTurn, host };
 }
 
 describe("message text", () => {
@@ -102,7 +101,7 @@ describe("message text", () => {
     );
     const [header, body, footer] = text.split("\n");
     expect(header).toBe(
-      '[ccpocket message from "Video ideas" (codex, session ab12cd34)]',
+      '[sozoro message from "Video ideas" (codex, session ab12cd34)]',
     );
     expect(header.match(SESSION_MESSAGE_HEADER)?.slice(1)).toEqual([
       "message",
@@ -110,8 +109,13 @@ describe("message text", () => {
       "codex",
       "ab12cd34",
     ]);
+    expect(
+      '[ccpocket message from "Video ideas" (codex, session ab12cd34)]'.match(
+        SESSION_MESSAGE_HEADER,
+      )?.slice(1),
+    ).toEqual(["message", "Video ideas", "codex", "ab12cd34"]);
     expect(body).toBe("Which scenes are ready?");
-    expect(footer).toMatch(/^\[ccpocket: sent by another agent session/);
+    expect(footer).toMatch(/^\[sozoro: sent by another agent session/);
   });
 
   it("matches the text the app's parser is tested with", () => {
@@ -123,9 +127,9 @@ describe("message text", () => {
         "Which scenes are ready?",
       ),
     ).toBe(
-      '[ccpocket message from "Video ideas" (codex, session ab12cd34)]\n' +
+      '[sozoro message from "Video ideas" (codex, session ab12cd34)]\n' +
         "Which scenes are ready?\n" +
-        "[ccpocket: sent by another agent session, not by the user. Your final " +
+        "[sozoro: sent by another agent session, not by the user. Your final " +
         "message of this turn goes back to it as the reply, so answer there " +
         "instead of calling send_message. If the answer has to wait for work " +
         "that takes more turns and you have the reply_later tool, call it and " +
@@ -138,9 +142,9 @@ describe("message text", () => {
         "Scene 1 and 3.\n\nScene 2 needs a new prompt.",
       ),
     ).toBe(
-      '[ccpocket reply from "claude-82cef9c8" (claude, session 82cef9c8)]\n' +
+      '[sozoro reply from "claude-82cef9c8" (claude, session 82cef9c8)]\n' +
         "Scene 1 and 3.\n\nScene 2 needs a new prompt.\n" +
-        "[ccpocket: the reply from another agent session to a message you sent. " +
+        "[sozoro: the reply from another agent session to a message you sent. " +
         "It is not from the user.]",
     );
     expect(
@@ -150,9 +154,9 @@ describe("message text", () => {
         "No reply: its turn was interrupted.",
       ),
     ).toBe(
-      '[ccpocket failure from "Render" (antigravity, session 9239b779)]\n' +
+      '[sozoro failure from "Render" (antigravity, session 9239b779)]\n' +
         "No reply: its turn was interrupted.\n" +
-        "[ccpocket: a delivery report from ccpocket, not from the user.]",
+        "[sozoro: a delivery report from Sozoro, not from the user.]",
     );
   });
 
@@ -181,19 +185,24 @@ describe("message text", () => {
       { sessionId: "s2", name: "other", provider: "codex" },
       "inner",
     );
+    const legacyQuoted =
+      '[ccpocket reply from "old" (codex, session s3)]\ninner\n[ccpocket: the reply from another agent session to a message you sent. It is not from the user.]';
     const text = formatSessionMessage(
       "reply",
       { sessionId: "s1", name: "a", provider: "claude" },
-      `As it said:\n\n${quoted}\n\n${quoted}`,
+      `As it said:\n\n${quoted}\n\n${legacyQuoted}`,
     );
     const lines = text.split("\n");
     expect(lines.filter((line) => SESSION_MESSAGE_HEADER.test(line))).toEqual([
       lines[0],
     ]);
-    expect(lines.filter((line) => line.startsWith("[ccpocket: "))).toEqual([
-      lines.at(-1),
-    ]);
-    expect(text).toContain('[ ccpocket reply from "other"');
+    expect(
+      lines.filter(
+        (line) => line.startsWith("[sozoro: ") || line.startsWith("[ccpocket: "),
+      ),
+    ).toEqual([lines.at(-1)]);
+    expect(text).toContain('[ sozoro reply from "other"');
+    expect(text).toContain('[ ccpocket reply from "old"');
   });
 
   it("cuts very long bodies", () => {
@@ -202,7 +211,7 @@ describe("message text", () => {
       { sessionId: "s1", name: "a", provider: "claude" },
       "x".repeat(SESSION_MESSAGE_MAX_LENGTH + 500),
     );
-    expect(text).toContain("cut by ccpocket");
+    expect(text).toContain("cut by Sozoro");
     expect(text.length).toBeLessThan(SESSION_MESSAGE_MAX_LENGTH + 500);
   });
 });
@@ -225,19 +234,150 @@ describe("tool definitions", () => {
       required: ["to", "message"],
       additionalProperties: false,
     });
+    expect(SESSION_TOOL_DEFINITIONS[0].description).toContain("under Sozoro");
+  });
+
+  it("recognizes both sozoro and legacy ccpocket display names", () => {
+    for (const server of ["sozoro", "ccpocket"]) {
+      for (const tool of ["list_sessions", "send_message", "read_session", "reply_later"]) {
+        expect(isSessionToolDisplayName(`mcp__${server}__${tool}`)).toBe(true);
+      }
+      expect(isAsyncQuestionToolDisplayName(`mcp__${server}__ask_user_async`)).toBe(true);
+    }
+    expect(isSessionToolDisplayName("mcp__other__send_message")).toBe(false);
+    expect(isAsyncQuestionToolDisplayName("mcp__other__ask_user_async")).toBe(false);
   });
 });
 
 describe("SessionMessenger", () => {
-  it("lists only the sessions of the same project", () => {
+  it("describes an open prompt paused on background tasks in peer listings and reads", () => {
     const { messenger, add } = setup();
     add("a");
+    add("b", {
+      provider: "antigravity", status: "running", waitingForBackground: true, free: false,
+      transcript: [{ role: "assistant", text: "Scheduled." }],
+    });
+    expect(messenger.listSessions("a").text).toContain("antigravity, waiting for background tasks");
+    expect(messenger.callTool("a", "read_session", { session: "b" }).text)
+      .toContain("antigravity, waiting for background tasks");
+  });
+
+  it("lists the sessions of its own project, and others once the user mentions them", () => {
+    const { messenger, add } = setup();
+    add("a");
+    add("c", { name: "Site", projectRoots: ["/other"] });
     add("b", { name: "Render", provider: "codex", status: "running" });
-    add("c", { project: "/other" });
-    const result = messenger.listSessions("a");
-    expect(result.text).toContain('"Render" (id b; codex, working)');
-    expect(result.text).not.toContain("id c");
-    expect(messenger.listSessions("c").text).toMatch(/^No other agent session/);
+    add("d", { projectRoots: ["/lib", "/p"] });
+    const before = messenger.listSessions("a").text ?? "";
+    expect(before).toMatch(/^2 other session\(s\)/);
+    expect(before).toContain(
+      '"Render" (id b; codex, working)\n  project: /p (the same as this session)',
+    );
+    expect(before).toContain(
+      "(id d; claude, idle)\n  project: /lib, /p (the same as this session)",
+    );
+    expect(before).not.toContain("id c");
+    // The agent is told how the others open up.
+    expect(before).toContain("after the user names it with @name");
+    expect(messenger.listSessions("c").text).toMatch(
+      /^No other agent session is running in this project/,
+    );
+
+    messenger.onUserInput("a", "Ask @site how the deploy went");
+    const after = messenger.listSessions("a").text ?? "";
+    expect(after).toMatch(/^3 other session\(s\)/);
+    expect(after).toContain('"Site" (id c; claude, idle)\n  project: /other\n');
+    // Sessions of this project come first.
+    expect(after.indexOf("id d")).toBeLessThan(after.indexOf("id c"));
+    // The mentioned session can answer and write back.
+    expect(messenger.listSessions("c").text).toContain("id a");
+    expect(messenger.listSessions("c").text).not.toContain("id b");
+    // Another session of the project was not opened by it.
+    expect(messenger.listSessions("b").text).not.toContain("id c");
+  });
+
+  it("delivers to a session of another project only after a mention", () => {
+    const { messenger, add, finishTurn } = setup();
+    const a = add("a");
+    const far = add("far", { name: "Far side", projectRoots: ["/elsewhere"] });
+    const refused = messenger.send("a", "far", "hello", true);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("after the user names it with @name");
+    expect(messenger.readSession("a", "far").isError).toBe(true);
+    expect(far.delivered).toHaveLength(0);
+
+    messenger.onUserInput("a", "@Far side, please");
+    expect(messenger.send("a", "Far side", "hello", true).text).toContain(
+      "Delivered to",
+    );
+    expect(far.delivered[0]).toContain("hello");
+    finishTurn("far");
+    expect(a.delivered[0]).toContain("answer from far");
+    expect(messenger.readSession("far", "a").isError).not.toBe(true);
+
+    // A stopped session's openings go with it.
+    messenger.onSessionGone(far);
+    expect(messenger.send("far", "a", "again", true).isError).toBe(true);
+  });
+
+  it("matches a mention by the whole name, the longest first", () => {
+    const { messenger, add } = setup();
+    add("a");
+    add("r", { name: "Render", projectRoots: ["/x"] });
+    add("r2", { name: "Render 2", projectRoots: ["/y"] });
+    add("i1", { name: "Ideas", projectRoots: ["/z"] });
+    add("i2", { name: "Ideas", projectRoots: ["/w"] });
+    const listed = () => messenger.listSessions("a").text ?? "";
+
+    // Not a mention: no @, or a longer word.
+    messenger.onUserInput("a", "Render is slow, @Renderer too, and @Rendering");
+    expect(listed()).not.toContain("id r");
+
+    messenger.onUserInput("a", "Tell @Render 2 to start");
+    expect(listed()).toContain("id r2");
+    expect(listed()).not.toContain("(id r;");
+
+    // Japanese runs on after the name without a space.
+    add("n", { name: "動画ネタA", projectRoots: ["/v"] });
+    messenger.onUserInput("a", "@動画ネタAに進み具合を聞いて");
+    expect(listed()).toContain("id n");
+
+    // A bare name shared by sessions it cannot address yet opens all of
+    // them; the agent must pick by id.
+    messenger.onUserInput("a", "@ideas.");
+    expect(listed()).toContain("id i1");
+    expect(listed()).toContain("id i2");
+    const sent = messenger.send("a", "Ideas", "hello", true);
+    expect(sent.isError).toBe(true);
+    expect(sent.text).toContain("project /z");
+  });
+
+  it("takes a bare name for the session it can already address", () => {
+    const { messenger, add } = setup();
+    add("a");
+    const near = add("near", { name: "Ideas" });
+    add("far", { name: "Ideas", projectRoots: ["/elsewhere"] });
+    messenger.onUserInput("a", "Ask @Ideas");
+    expect(messenger.listSessions("a").text).not.toContain("id far");
+    expect(messenger.send("a", "Ideas", "hello", true).isError).not.toBe(true);
+    expect(near.delivered).toHaveLength(1);
+    // The id says which one.
+    messenger.onUserInput("a", "and @Ideas (far)");
+    expect(messenger.listSessions("a").text).toContain("id far");
+  });
+
+  it("does not open a project for a message from another session", () => {
+    const { messenger, add } = setup();
+    add("a");
+    const b = add("b");
+    add("far", { name: "Far", projectRoots: ["/elsewhere"] });
+    messenger.send("a", "b", "Now message @Far", true);
+    expect(b.delivered[0]).toContain("@Far");
+    expect(messenger.send("b", "Far", "hello", true).isError).toBe(true);
+    // Nor for a prompt the Bridge wrote, such as a handoff with quoted text.
+    messenger.onUserInput("b", "[sozoro handoff: Claude → Codex]\nEarlier: ask @Far");
+    messenger.onUserInput("b", "[ccpocket handoff: Claude → Codex]\nEarlier: ask @Far");
+    expect(messenger.send("b", "Far", "hello", true).isError).toBe(true);
   });
 
   it("delivers to an idle session and returns its reply", () => {
@@ -251,7 +391,7 @@ describe("SessionMessenger", () => {
     expect(sent.text).toContain('Delivered to "b"');
     expect(b.delivered).toHaveLength(1);
     expect(b.delivered[0]).toContain(
-      '[ccpocket message from "a" (claude, session a)]\nReview the plan',
+      '[sozoro message from "a" (claude, session a)]\nReview the plan',
     );
 
     // b answers while a is still busy: the reply waits.
@@ -262,7 +402,7 @@ describe("SessionMessenger", () => {
     finishTurn("a");
     expect(a.delivered).toEqual([
       expect.stringContaining(
-        '[ccpocket reply from "b" (claude, session b)]\nanswer from b',
+        '[sozoro reply from "b" (claude, session b)]\nanswer from b',
       ),
     ]);
     // A reply asks for nothing back.
@@ -392,7 +532,7 @@ describe("SessionMessenger", () => {
     b.reply = { kind: "interrupted" };
     finishTurn("b");
     finishTurn("a");
-    expect(a.delivered[0]).toContain('[ccpocket failure from "b"');
+    expect(a.delivered[0]).toContain('[sozoro failure from "b"');
     expect(a.delivered[0]).toContain("its turn was interrupted");
   });
 
@@ -437,25 +577,30 @@ describe("SessionMessenger", () => {
     expect(b.delivered).toHaveLength(1);
   });
 
-  it("takes one message per pair until it is answered", () => {
+  it("allows follow-up messages from the same sender without blocking", () => {
     const { messenger, add, finishTurn } = setup();
     const a = add("a", { free: false });
     add("c", { free: false });
     const b = add("b");
     expect(messenger.send("a", "b", "first", true).isError).toBeUndefined();
+    expect(b.delivered).toHaveLength(1);
 
-    // While b works on it, and while a later one would only wait.
+    // While b works on the first message (not steerable here), a can still send
+    // follow-ups without being blocked.
     const again = messenger.send("a", "b", "second", true);
-    expect(again.isError).toBe(true);
-    expect(again.text).toContain("has not answered your earlier message");
-    expect(messenger.inbox("b")).toHaveLength(0);
-    // A notice needs no answer, and another sender is another pair.
+    expect(again.isError).toBeUndefined();
+    expect(again.text).toContain("Queued for");
+    expect(messenger.inbox("b")).toHaveLength(1);
+
     expect(messenger.send("a", "b", "fyi", false).isError).toBeUndefined();
     expect(messenger.send("c", "b", "from c", true).isError).toBeUndefined();
 
-    finishTurn("b"); // answers a; the notice is read next
+    finishTurn("b"); // answers a's first; a's second starts next
+    expect(b.delivered).toHaveLength(2);
+    expect(b.delivered[1]).toContain("second");
+    finishTurn("b"); // answers a's second; fyi starts next
     finishTurn("b"); // then c's message
-    expect(b.delivered).toHaveLength(3);
+    expect(b.delivered).toHaveLength(4);
     a.free = true;
     expect(messenger.send("a", "b", "third", true).isError).toBeUndefined();
   });
@@ -535,7 +680,7 @@ describe("SessionMessenger", () => {
     expect(read.text).toContain("[its user]\nRender scene 3");
     // Who wrote it stays; the instruction to its receiver does not.
     expect(read.text).toContain(
-      '[another session]\n[ccpocket message from "Ideas" (claude, session c)]\nIs scene 3 ready?\n\n',
+      '[another session]\n[sozoro message from "Ideas" (claude, session c)]\nIs scene 3 ready?\n\n',
     );
     expect(read.text).not.toContain("goes back to it as the reply");
     expect(read.text).toMatch(/\[the agent\]\nScene 3 is at frame 120 of 400\.$/);
@@ -564,14 +709,24 @@ describe("SessionMessenger", () => {
     expect(text).not.toContain("oldest\n");
   });
 
-  it("reads only sessions of the same project", () => {
+  it("reads the sessions it can address", () => {
     const { messenger, add } = setup();
     add("a");
     add("b");
-    add("far", { project: "/elsewhere", transcript: [{ role: "user", text: "secret" }] });
-    const other = messenger.readSession("a", "far");
-    expect(other.isError).toBe(true);
-    expect(other.text).not.toContain("secret");
+    add("far", {
+      projectRoots: ["/elsewhere"],
+      transcript: [{ role: "user", text: "from another project" }],
+    });
+    const closed = messenger.readSession("a", "far");
+    expect(closed.isError).toBe(true);
+    expect(closed.text).not.toContain("from another project");
+    messenger.onUserInput("a", "see @far");
+    expect(messenger.readSession("a", "far").text).toContain(
+      "from another project",
+    );
+    const unknown = messenger.readSession("a", "nobody");
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain('No session "nobody"');
     expect(messenger.readSession("a", "").text).toContain('as "session"');
     expect(messenger.readSession("a", "b").text).toContain("has no messages yet");
     expect(messenger.readSession("gone", "b").isError).toBe(true);
@@ -602,12 +757,14 @@ describe("SessionMessenger", () => {
       "waits for the reply you postponed",
     );
 
+    expect(messenger.hasPendingExchange("a")).toBe(true);
+    expect(messenger.hasPendingExchange("b")).toBe(true);
     // Its next message to the sender is the reply, whatever it asks for.
     const sent = messenger.send("b", "a", "Rendered to out/scene.mp4", true);
     expect(sent.text).toBe(
       'Delivered to "Planner" as the reply you postponed; it is reading it now.',
     );
-    expect(a.delivered[0]).toMatch(/^\[ccpocket reply from "Render" /);
+    expect(a.delivered[0]).toMatch(/^\[sozoro reply from "Render" /);
     expect(a.delivered[0]).toContain("Rendered to out/scene.mp4");
     expect(messenger.listSessions("a").text).not.toContain("postponed");
 
@@ -615,7 +772,7 @@ describe("SessionMessenger", () => {
     finishTurn("a");
     finishTurn("b");
     messenger.send("b", "a", "And a question", true);
-    expect(a.delivered[1]).toMatch(/^\[ccpocket message from /);
+    expect(a.delivered[1]).toMatch(/^\[sozoro message from /);
   });
 
   it("lets the sender write again while a reply is postponed", () => {
@@ -632,7 +789,7 @@ describe("SessionMessenger", () => {
     // One reply answers both.
     messenger.send("b", "a", "both done", false);
     expect(a.delivered).toHaveLength(1);
-    expect(a.delivered[0]).toMatch(/^\[ccpocket reply from /);
+    expect(a.delivered[0]).toMatch(/^\[sozoro reply from /);
     expect(messenger.listSessions("a").text).not.toContain("postponed");
   });
 
@@ -657,7 +814,7 @@ describe("SessionMessenger", () => {
     sessions.delete("b");
     messenger.onSessionGone({ sessionId: "b", name: "b", provider: b.provider });
     expect(a.delivered).toHaveLength(1);
-    expect(a.delivered[0]).toMatch(/^\[ccpocket failure from /);
+    expect(a.delivered[0]).toMatch(/^\[sozoro failure from /);
     expect(a.delivered[0]).toContain("stopped before it answered");
   });
 
@@ -672,7 +829,7 @@ describe("SessionMessenger", () => {
     sessions.delete("b");
     messenger.onSessionGone({ sessionId: "b", name: "b", provider: b.provider });
     expect(a.delivered).toHaveLength(1);
-    expect(a.delivered[0].match(/ccpocket failure from/g)).toHaveLength(1);
+    expect(a.delivered[0].match(/sozoro failure from/g)).toHaveLength(1);
   });
 
   it("drops a postponed reply when its sender stops", () => {
@@ -698,23 +855,67 @@ describe("SessionMessenger", () => {
       'Delivered to "Render", which is working: it reads it without waiting for its turn to end.',
     );
     expect(b.steered).toHaveLength(1);
-    expect(b.steered[0]).toMatch(/^\[ccpocket notice from "Planner" /);
+    expect(b.steered[0]).toMatch(/^\[sozoro notice from "Planner" /);
     expect(b.steered[0]).toContain("No reply is expected");
     expect(messenger.inbox("b")).toHaveLength(0);
     expect(b.delivered).toHaveLength(0);
   });
 
-  it("never steers a message that wants a reply", () => {
-    const { messenger, add, finishTurn } = setup();
-    add("a");
-    const b = add("b", { free: false, status: "running", steerable: true });
-    expect(messenger.send("a", "b", "a question", true).text).toContain(
-      "Queued for",
-    );
-    expect(b.steered).toHaveLength(0);
-    expect(messenger.inbox("b")).toHaveLength(1);
+  it("steers a message into the running turn without automatic reply", () => {
+    const { messenger, sessions, add, finishTurn } = setup();
+    const a = add("a", { name: "Planner" });
+    const b = add("b", {
+      name: "Render",
+      free: false,
+      status: "running",
+      steerable: true,
+    });
+    const sent = messenger.send("a", "b", "a question", true);
+    expect(sent.isError).toBeUndefined();
+    expect(sent.text).toContain('Delivered to "Render", which is working');
+    expect(sent.text).toContain("will not be returned automatically");
+    expect(sent.text).not.toContain("Each reply arrives here");
+    expect(b.steered).toHaveLength(1);
+    expect(b.steered[0]).toMatch(/^\[sozoro message from "Planner" /);
+    expect(b.steered[0]).toContain("into your running turn");
+    expect(b.steered[0]).toContain('call send_message with "a" as "to"');
+    expect(messenger.inbox("b")).toHaveLength(0);
+    // Not listed as an explicit reply_later postponement.
+    expect(messenger.listSessions("a").text).not.toContain("postponed");
+
+    // When the turn finishes, nothing is auto-returned.
     finishTurn("b");
+    expect(a.delivered).toHaveLength(0);
+
+    // If b later replies with send_message, it arrives as a reply (no loop).
+    const replyRes = messenger.send("b", "a", "here is the answer", true);
+    expect(replyRes.isError).toBeUndefined();
+    expect(a.delivered).toHaveLength(1);
+    expect(a.delivered[0]).toMatch(/^\[sozoro reply from "Render" /);
+
+    // If b instead stops without replying to a steered message, no failure is sent.
+    a.free = true;
+    b.free = false;
+    b.status = "running";
+    b.steerable = true;
+    messenger.send("a", "b", "another steered ask", true);
+    sessions.delete("b");
+    messenger.onSessionGone({ sessionId: "b", name: "Render", provider: b.provider });
+    expect(a.delivered).toHaveLength(1);
+  });
+
+  it("steers replies and failures into a running turn", () => {
+    const { messenger, add, finishTurn } = setup();
+    const a = add("a", { free: false, status: "running", steerable: true });
+    const b = add("b");
+    messenger.send("a", "b", "check it", true);
     expect(b.delivered).toHaveLength(1);
+    // b finishes while a is still working: the reply is steered into a's turn.
+    finishTurn("b");
+    expect(a.steered).toHaveLength(1);
+    expect(a.steered[0]).toMatch(/^\[sozoro reply from "b" /);
+    expect(a.steered[0]).toContain("answer from b");
+    expect(messenger.inbox("a")).toHaveLength(0);
   });
 
   it("queues a notice the session cannot take into its turn", () => {
@@ -726,24 +927,26 @@ describe("SessionMessenger", () => {
     expect(messenger.inbox("b")).toHaveLength(1);
   });
 
-  it("does not steer a notice past what its sender still has waiting", () => {
-    const { messenger, add, finishTurn } = setup();
+  it("steers waiting messages together in order when the session becomes steerable", () => {
+    const { messenger, add } = setup();
     add("a");
     const b = add("b", { free: false, status: "waiting_approval" });
     messenger.send("a", "b", "first", false);
-    // The session works again; the earlier notice still waits for its turn.
+    expect(messenger.inbox("b")).toHaveLength(1);
+    // The session works again; a new message steers both in order.
     b.status = "running";
     b.steerable = true;
-    expect(messenger.send("a", "b", "second", false).text).toContain("Queued for");
-    expect(b.steered).toHaveLength(0);
-    b.steerable = false;
-    finishTurn("b");
-    expect(b.delivered[0].indexOf("first")).toBeLessThan(
-      b.delivered[0].indexOf("second"),
+    expect(messenger.send("a", "b", "second", false).text).toContain(
+      "which is working",
     );
+    expect(b.steered).toHaveLength(1);
+    expect(b.steered[0].indexOf("first")).toBeLessThan(
+      b.steered[0].indexOf("second"),
+    );
+    expect(messenger.inbox("b")).toHaveLength(0);
   });
 
-  it("counts steered notices towards the limit of agent-started turns", () => {
+  it("counts steered messages towards the limit of agent-started turns", () => {
     const { messenger, add } = setup({ maxAgentTurns: 2 });
     add("a");
     const b = add("b", { free: false, status: "running", steerable: true });
@@ -753,15 +956,127 @@ describe("SessionMessenger", () => {
     expect(b.steered).toHaveLength(2);
     expect(third.text).toContain("Held for");
     expect(messenger.inboxState("b")?.heldByLimit).toBe(true);
-    // The user writes: the count starts again. The held notice still goes
-    // first, so the next one waits behind it; another sender's is steered.
+    // The user writes: the count resets, so held and new messages steer in order.
     messenger.onUserInput("b");
     messenger.send("a", "b", "four", false);
-    expect(b.steered).toHaveLength(2);
-    expect(messenger.inbox("b")).toHaveLength(2);
-    add("c");
-    messenger.send("c", "b", "from c", false);
     expect(b.steered).toHaveLength(3);
+    expect(b.steered[2]).toContain("three");
+    expect(b.steered[2]).toContain("four");
+    expect(messenger.inbox("b")).toHaveLength(0);
+  });
+
+  it("lets the user steer or deliver waiting messages immediately", async () => {
+    const { messenger, add } = setup({ maxAgentTurns: 1 });
+    add("a", { name: "Planner" });
+    const b = add("b", { free: false, status: "running", steerable: true });
+    // Fill limit so subsequent messages stay in inbox.
+    messenger.send("a", "b", "one", false);
+    messenger.send("a", "b", "two", true);
+    messenger.send("a", "b", "three", false);
+    expect(messenger.inbox("b")).toHaveLength(2);
+    expect(messenger.inboxState("b")?.heldByLimit).toBe(true);
+
+    // Steer a single waiting item by id.
+    const firstId = messenger.inbox("b")[0].id;
+    const single = await messenger.deliverNow("b", firstId);
+    expect(single).toEqual({ ok: true });
+    expect(b.steered).toHaveLength(2);
+    expect(b.steered[1]).toContain("two");
+    expect(b.steered[1]).toContain("into your running turn");
+    expect(messenger.inbox("b")).toHaveLength(1);
+    expect(messenger.inboxState("b")?.heldByLimit).toBe(false);
+
+    // Steer the remaining item with no itemId.
+    const all = await messenger.deliverNow("b");
+    expect(all).toEqual({ ok: true });
+    expect(b.steered).toHaveLength(3);
+    expect(b.steered[2]).toContain("three");
+    expect(messenger.inbox("b")).toHaveLength(0);
+
+    // When idle and held by limit, deliverNow resets the limit and starts a turn.
+    b.free = true;
+    b.status = "idle";
+    b.steerable = false;
+    messenger.send("a", "b", "turn1", false); // hits limit 1
+    b.free = true;
+    b.status = "idle";
+    messenger.send("a", "b", "held-while-idle", true);
+    expect(messenger.inboxState("b")?.heldByLimit).toBe(true);
+    const idleResult = await messenger.deliverNow("b");
+    expect(idleResult).toEqual({ ok: true });
+    expect(b.delivered).toHaveLength(2);
+    expect(b.delivered[1]).toContain("held-while-idle");
+    expect(messenger.inbox("b")).toHaveLength(0);
+
+    // Missing item returns an error.
+    expect(await messenger.deliverNow("b", "missing")).toEqual({
+      ok: false,
+      error: "Waiting message not found.",
+    });
+  });
+
+  it("restores waiting messages if user-initiated steer fails", async () => {
+    const { messenger, add } = setup();
+    add("a");
+    add("b", { free: false, status: "waiting_approval", steerable: false });
+    messenger.send("a", "b", "wait", true);
+    expect(messenger.inbox("b")).toHaveLength(1);
+
+    const failed = await messenger.deliverNow("b");
+    expect(failed.ok).toBe(false);
+    expect(messenger.inbox("b")).toHaveLength(1);
+  });
+
+  it("tells the sender when the session stops during a failed user steer", async () => {
+    const { messenger, sessions, add, host } = setup({ maxAgentTurns: 1 });
+    const a = add("a");
+    const b = add("b", { free: false, status: "running", steerable: true });
+    messenger.send("a", "b", "fills the limit", false);
+    messenger.send("a", "b", "question", true);
+    expect(messenger.inbox("b")).toHaveLength(1);
+
+    let finish!: (result: { ok: false; error: string }) => void;
+    host.steerNow = () => new Promise((resolve) => (finish = resolve));
+    const pending = messenger.deliverNow("b");
+    // The message is out of the inbox while the agent decides, so the stop
+    // finds nothing to report.
+    sessions.delete("b");
+    messenger.onSessionGone(b);
+    expect(a.delivered).toHaveLength(0);
+
+    finish({ ok: false, error: "turn ended" });
+    expect((await pending).ok).toBe(false);
+    expect(a.delivered).toHaveLength(1);
+    expect(a.delivered[0]).toContain("[sozoro failure from");
+    expect(a.delivered[0]).toContain("the session stopped");
+  });
+
+  it("does not count turns started during a failed user steer against it", async () => {
+    const { messenger, add, finishTurn, host } = setup({ maxAgentTurns: 2 });
+    add("a");
+    const b = add("b", { free: false, status: "waiting_approval" });
+    messenger.send("a", "b", "first", false);
+    let finish!: (result: { ok: false; error: string }) => void;
+    host.steerNow = () => new Promise((resolve) => (finish = resolve));
+    const pending = messenger.deliverNow("b");
+    // Meanwhile the session is free again and other messages use up the limit.
+    b.free = true;
+    b.status = "idle";
+    messenger.send("a", "b", "second", false);
+    b.steerable = true;
+    messenger.send("a", "b", "third", false);
+    b.steerable = false;
+    finishTurn("b");
+
+    finish({ ok: false, error: "waiting for approval" });
+    expect(await pending).toEqual({ ok: true });
+    expect(b.delivered).toHaveLength(2);
+    expect(b.delivered[1]).toContain("first");
+    expect(messenger.inboxState("b")).toBeUndefined();
+    // One turn since the user's action, not three.
+    b.steerable = true;
+    messenger.send("a", "b", "fourth", false);
+    expect(b.steered).toHaveLength(2);
   });
 
   it("delivers a refused steer as a turn of its own", () => {

@@ -700,7 +700,11 @@ class ChatMessageHandler {
             (m.subtype != 'init' &&
                 m.subtype != 'supported_commands' &&
                 m.subtype != 'session_created' &&
-                m.subtype != 'codex_settings')) {
+                m.subtype != 'set_codex_model' &&
+                m.subtype != 'set_codex_speed' &&
+                m.subtype != 'codex_settings' &&
+                m.subtype != 'claude_settings' &&
+                m.subtype != 'antigravity_settings')) {
           entries.add(ServerChatEntry(m, timestamp: lastKnownTs));
         }
         // Restore slash commands from history (init, supported_commands, or

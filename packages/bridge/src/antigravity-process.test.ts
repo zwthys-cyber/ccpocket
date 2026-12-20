@@ -349,7 +349,8 @@ describe("AntigravityProcess with recorded sessions", () => {
     proc.start("/workspace", {
       sessionId: "00000000-0000-4000-8000-000000000001",
     });
-    await until(() => proc.status === "idle", "session loaded");
+    await proc.waitUntilReady();
+    expect(proc.status).toBe("idle");
 
     expect(transport.written.map((m) => m.method)).toEqual([
       "initialize",
@@ -375,6 +376,206 @@ describe("AntigravityProcess with recorded sessions", () => {
     // History comes before the init message that marks the session usable.
     expect(messages.at(-2)).toMatchObject({ type: "system", subtype: "init" });
     expect(proc.sessionId).toBe("00000000-0000-4000-8000-000000000001");
+  });
+});
+
+describe("AntigravityProcess compacted replay", () => {
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+  const log = [
+    { type: "USER_INPUT", content: "<USER_REQUEST>again</USER_REQUEST>" },
+    {
+      type: "PLANNER_RESPONSE",
+      content: "first",
+      tool_calls: [{ name: "run_command", id: "cmd", args: { CommandLine: "pwd" } }],
+    },
+    { type: "GENERIC", content: "/workspace" },
+    { type: "USER_INPUT", content: "again" },
+    { type: "PLANNER_RESPONSE", content: "second" },
+    { type: "CHECKPOINT", content: "summary" },
+    { type: "PLANNER_RESPONSE", content: "stale tail" },
+  ].map((row, step_index) => ({ ...row, step_index }));
+  const user = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "again" } };
+  const reply = (messageId: string, text: string) => ({
+    sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text },
+  });
+  const updates = [
+    user, reply("a", "fir"), reply("a", "st"), user,
+    reply("b", "second"), reply("c", "third"), reply("d", "fourth"),
+  ];
+
+  async function replay(entries: unknown[], chunks: Json[], setup?: (brain: string) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "agy-replay-"));
+    try {
+      const logs = join(dir, "brain", sessionId, ".system_generated", "logs");
+      mkdirSync(logs, { recursive: true });
+      setup?.(join(dir, "brain", sessionId));
+      writeFileSync(join(logs, "transcript_full.jsonl"), entries.map((e) => JSON.stringify(e)).join("\n"));
+      const trace = loadTrace("trace-load").filter((e) => e.msg.method !== "session/update");
+      trace.splice(-1, 0, ...chunks.map((update): TraceEntry => ({
+        dir: "in", msg: { method: "session/update", params: { sessionId, update } },
+      })));
+      const { proc, messages } = createProcess(new ReplayTransport(trace), LOGIN, undefined, dir);
+      proc.start("/workspace", {
+        sessionId,
+        compactions: [{
+          id: "checkpoint", afterUserTurns: 2, preTokens: 10_000, timestamp: "2026-05-01T00:00:00Z",
+        }],
+      });
+      // Replay reads a file before the first ACP event. A fixed number of
+      // event-loop ticks can elapse before the filesystem worker runs.
+      await proc.waitUntilReady();
+      expect(proc.status).toBe("idle");
+      return messages.filter((m) => m.type !== "system" && m.type !== "status");
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
+
+  it.each([
+    { checkpoint: true, role: "illustrator", repeated: false, matched: true },
+    { checkpoint: false, role: "illustrator", repeated: false, matched: true },
+    { checkpoint: true, role: "other", repeated: false, matched: false },
+    { checkpoint: true, role: "illustrator", repeated: true, matched: false },
+  ])("matches image reports on replay with checkpoint=$checkpoint, role=$role, repeated=$repeated",
+    async ({ checkpoint, role, repeated, matched }) => {
+      const input = { TypeName: "image-generator", Prompt: "Use\n/workspace/reference.png", Role: "illustrator" };
+      const launch = {
+        type: "PLANNER_RESPONSE", tool_calls: [{ name: "invoke_subagent", args: input }],
+      };
+      const entries = [
+        log[0],
+        ...(checkpoint ? [{ type: "CHECKPOINT", content: "summary" }] : []),
+        { type: "PLANNER_RESPONSE", content: "start" },
+        launch,
+        { type: "GENERIC", content: 'Created the following subagent: {"conversationId":"worker-1234"}' },
+        ...(repeated ? [launch] : []),
+      ].map((row, step_index) => ({ ...row, step_index }));
+      let output = "";
+      const link = reply("end", "");
+      const messages = await replay(entries, [
+        user, reply("start", "start"),
+        {
+          sessionUpdate: "tool_call", toolCallId: "img1", name: "invoke_subagent",
+          rawInput: input, status: "completed", kind: "other",
+        },
+        link,
+      ], (brain) => {
+        const dir = join(brain, ".system_generated");
+        mkdirSync(join(dir, "messages"));
+        mkdirSync(join(dir, "subagents"));
+        output = join(brain, "output.png");
+        link.content.text = `![preview](${output})`;
+        writeFileSync(output, "generated");
+        writeFileSync(join(dir, "subagents", "worker-1234.json"), JSON.stringify({
+          conversationId: "worker-1234", subagentDescriptor: { typeName: "image-generator", role },
+        }));
+        writeFileSync(join(dir, "messages", "message-1234.json"), JSON.stringify({
+          sender: "worker-1234", recipient: sessionId, content: `![result](${output})`,
+        }));
+      });
+      const results = ofType(messages, "tool_result");
+      expect(results).toMatchObject([{ toolUseId: "img1", toolName: "ImageGeneration", skipGallery: true }]);
+      expect(results[0].replayImagePaths).toEqual(matched ? [output] : undefined);
+      expect(ofType(messages, "assistant").at(-1)?.omitAssistantImagePaths)
+        .toEqual(matched ? [output] : undefined);
+      expect(results[0].content).toBe("status: completed\nrevisedPrompt: Use /workspace/reference.png" +
+        (matched ? "\nsavedPath: " + output : ""));
+      expect(ofType(messages, "context_compaction")).toHaveLength(checkpoint ? 1 : 0);
+    });
+
+  it("restores the exact checkpoint within a turn and leaves the ACP tail intact", async () => {
+    const messages = await replay(log, updates);
+    expect(messages).toMatchObject([
+      { type: "user_input", text: "again", userMessageUuid: "antigravity:replay:1" },
+      { type: "assistant", message: { content: [
+        { type: "text", text: "first" }, { type: "tool_use", id: "cmd", name: "Bash" },
+      ] } },
+      { type: "tool_result", toolUseId: "cmd", content: "/workspace", skipGallery: true },
+      { type: "user_input", text: "again", userMessageUuid: "antigravity:replay:2" },
+      { type: "assistant", message: { content: [{ type: "text", text: "second" }] } },
+      { type: "context_compaction", id: "checkpoint", preTokens: 10_000, summary: "summary" },
+      { type: "assistant", message: { content: [{ type: "text", text: "third" }] } },
+      { type: "assistant", message: { content: [{ type: "text", text: "fourth" }] } },
+    ]);
+  });
+
+  it.each([
+    { name: "missing step", entries: log.filter((e) => e.step_index !== 2) },
+    { name: "different text", entries: log.map((e) => e.step_index === 4 ? { ...e, content: "old" } : e) },
+    { name: "absent file contents", entries: [] },
+  ])("keeps ACP messages and the recorded marker for $name", async ({ entries }) => {
+    const messages = await replay(entries, updates);
+    expect(ofType(messages, "assistant").map((m) => m.message.content)).toEqual(
+      ["first", "second", "third", "fourth"].map((text) => [{ type: "text", text }]),
+    );
+    expect(ofType(messages, "tool_result")).toHaveLength(0);
+    expect(ofType(messages, "context_compaction")).toMatchObject([{ id: "checkpoint" }]);
+  });
+
+  it("releases every held ACP row even if the replay finishes early", async () => {
+    const messages = await replay(log, updates.slice(0, 3));
+    expect(messages).toMatchObject([
+      { type: "user_input", text: "again" },
+      { type: "assistant", message: { content: [{ type: "text", text: "first" }] } },
+    ]);
+  });
+
+  it("does not duplicate tools when ACP includes a complete replay", async () => {
+    const entries = [log[0], log[1], log[2], { ...log[5], step_index: 3 }];
+    const messages = await replay(entries, [
+      user, reply("step-1", "first"),
+      {
+        sessionUpdate: "tool_call", toolCallId: "from-acp", kind: "execute",
+        status: "completed", rawInput: { CommandLine: "pwd" },
+        content: [{ type: "content", content: { type: "text", text: "/workspace" } }],
+      },
+    ]);
+    expect(ofType(messages, "assistant").flatMap((m) =>
+      m.message.content.filter((block) => block.type === "tool_use"),
+    )).toMatchObject([{ id: "from-acp" }]);
+    expect(ofType(messages, "tool_result")).toMatchObject([{ toolUseId: "from-acp" }]);
+  });
+
+  it("checks known step ids even when the words are identical", async () => {
+    const messages = await replay(log, [user, reply("step-9", "first"), ...updates.slice(3)]);
+    expect(ofType(messages, "tool_result")).toEqual([]);
+    expect(ofType(messages, "assistant")).toHaveLength(4);
+  });
+
+  it.each([true, false])("recognizes a tool immediately after a checkpoint (stored id: %s)", async (withId) => {
+    const entries = [
+      log[0], log[1], log[2], { ...log[5], step_index: 3 },
+      {
+        step_index: 4,
+        type: "PLANNER_RESPONSE",
+        tool_calls: [
+          { name: "run_command", ...(withId ? { id: "next" } : {}), args: { CommandLine: "ls" } },
+        ],
+      },
+    ];
+    const messages = await replay(entries, [
+      user, reply("step-1", "first"),
+      {
+        sessionUpdate: "tool_call", toolCallId: "next", kind: "execute",
+        status: "completed", rawInput: { CommandLine: "ls" },
+        content: [{ type: "content", content: { type: "text", text: "from ACP" } }],
+      },
+    ]);
+    expect(messages).toMatchObject([
+      { type: "user_input" },
+      { type: "assistant" },
+      { type: "tool_result", toolUseId: "cmd" },
+      { type: "context_compaction" },
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "next" }] } },
+      { type: "tool_result", toolUseId: "next", content: "from ACP" },
+    ]);
+  });
+
+  it("keeps a checkpoint at the very end when there is no later turn", async () => {
+    const messages = await replay(log, updates.slice(0, 5));
+    expect(messages.at(-1)).toMatchObject({ type: "context_compaction", id: "checkpoint" });
+    expect(ofType(messages, "context_compaction")).toHaveLength(1);
+    expect(ofType(messages, "tool_result")).toHaveLength(1);
   });
 });
 
@@ -595,6 +796,19 @@ describe("Antigravity helpers", () => {
     const keyed = buildAntigravitySpawnSpec("/p", API_KEY, env);
     expect(keyed.args).toEqual(["acp", "--app-data-dir", ANTIGRAVITY_API_KEY_PROFILE]);
     expect(keyed.env).toEqual({ PATH: "/bin" });
+  });
+
+  it("scrubs the keys from a session environment and keeps a configured CLI path", () => {
+    const sessionEnv = { PATH: "/project/bin", GEMINI_API_KEY: "from-rc" };
+    const spec = buildAntigravitySpawnSpec(
+      "/p",
+      { ...LOGIN, bin: "/opt/agy/bin/agy" },
+      sessionEnv,
+    );
+    expect(spec.command).toBe("/opt/agy/bin/agy");
+    expect(spec.env).toEqual({ PATH: "/project/bin" });
+    // Without a session environment the command is left for spawn to look up.
+    expect(buildAntigravitySpawnSpec("/p", LOGIN).command).toBe("agy");
   });
 
   it("reads the configuration from the environment", () => {
@@ -955,7 +1169,8 @@ describe("AntigravityProcess settings", () => {
         },
       ],
     });
-    await until(() => loaded.proc.status === "idle", "loaded with compaction");
+    await loaded.proc.waitUntilReady();
+    expect(loaded.proc.status).toBe("idle");
     const replayedCards = ofType(loaded.messages, "context_compaction");
     expect(replayedCards).toHaveLength(1);
     expect(replayedCards[0]).toMatchObject({
@@ -1300,7 +1515,7 @@ describe("AntigravityProcess MCP tools", () => {
 
   describe("the Bridge's session tools", () => {
     const sessionToolServer = {
-      name: "ccpocket",
+      name: "sozoro",
       command: "/usr/bin/node",
       args: ["/relay.mjs"],
       env: [{ name: "CCPOCKET_SESSION_TOOLS_TOKEN", value: "t" }],
@@ -1310,9 +1525,9 @@ describe("AntigravityProcess MCP tools", () => {
     // reported as `mcp_<server>_<tool>`, kind other.
     const ownCall = (toolCallId: string, tool: string, args: Json = {}): Json => ({
       toolCallId,
-      name: `mcp_ccpocket_${tool}`,
+      name: `mcp_sozoro_${tool}`,
       kind: "other",
-      title: `Run mcp_ccpocket_${tool}`,
+      title: `Run mcp_sozoro_${tool}`,
       rawInput: { toolSummary: "Summary", ...(args as Record<string, Json>) },
     });
 
@@ -1323,7 +1538,7 @@ describe("AntigravityProcess MCP tools", () => {
       ).toMatchObject({
         mcpServers: [
           {
-            name: "ccpocket",
+            name: "sozoro",
             command: "/usr/bin/node",
             args: ["/relay.mjs"],
             env: [{ name: "CCPOCKET_SESSION_TOOLS_TOKEN", value: "t" }],
@@ -1348,7 +1563,7 @@ describe("AntigravityProcess MCP tools", () => {
         {
           type: "tool_use",
           id: "t1",
-          name: "mcp__ccpocket__send_message",
+          name: "mcp__sozoro__send_message",
           input: { to: "b", message: "hi" },
         },
       ]);
@@ -1375,7 +1590,7 @@ describe("AntigravityProcess MCP tools", () => {
         name: "call_mcp_tool",
         kind: "execute",
         title: "MCP Tool send_message",
-        rawInput: { ServerName: "ccpocket", ToolName: "send_message", Arguments: {} },
+        rawInput: { ServerName: "sozoro", ToolName: "send_message", Arguments: {} },
       });
       expect(ofType(messages, "permission_request")).toHaveLength(2);
 
@@ -1384,6 +1599,46 @@ describe("AntigravityProcess MCP tools", () => {
       plain.proc.sendInput("go");
       ask(plain.transport, "2", ownCall("t2", "send_message"));
       expect(ofType(plain.messages, "permission_request")).toHaveLength(1);
+    });
+
+    it("normalizes both mcp_sozoro_ and legacy mcp_ccpocket_ session tool calls", async () => {
+      const sozoroServer = { ...sessionToolServer, name: "sozoro" };
+      const { proc, messages, update } = await startSession(
+        {},
+        { sessionToolServer: sozoroServer },
+      );
+      proc.sendInput("go");
+      update({
+        sessionUpdate: "tool_call",
+        status: "in_progress",
+        toolCallId: "t-new",
+        name: "mcp_sozoro_send_message",
+        kind: "other",
+        title: "Run mcp_sozoro_send_message",
+        rawInput: { toolSummary: "Summary", to: "b", message: "new" },
+      });
+      update({
+        sessionUpdate: "tool_call",
+        status: "in_progress",
+        toolCallId: "t-old",
+        name: "mcp_ccpocket_send_message",
+        kind: "other",
+        title: "Run mcp_ccpocket_send_message",
+        rawInput: { toolSummary: "Summary", to: "b", message: "old" },
+      });
+      const toolUses = ofType(messages, "assistant").flatMap((m) => m.message.content);
+      expect(toolUses).toContainEqual({
+        type: "tool_use",
+        id: "t-new",
+        name: "mcp__sozoro__send_message",
+        input: { to: "b", message: "new" },
+      });
+      expect(toolUses).toContainEqual({
+        type: "tool_use",
+        id: "t-old",
+        name: "mcp__ccpocket__send_message",
+        input: { to: "b", message: "old" },
+      });
     });
   });
 });
@@ -1396,6 +1651,93 @@ describe("AntigravityProcess turns that stay open over background work (agy 1.5.
     title: "Run schedule",
     rawInput: { DurationSeconds: 10, Prompt: "check the build" },
   };
+
+  it("reports a quiet background wait without settling the prompt and clears it on wake", async () => {
+    const { proc, messages, update } = await startSession();
+    const waits: boolean[] = [];
+    proc.on("background_wait_changed", () => waits.push(proc.waitingForBackground));
+    vi.useFakeTimers();
+    try {
+      proc.sendInput("go");
+      update({ sessionUpdate: "tool_call", status: "in_progress", ...timer });
+      vi.advanceTimersByTime(10_000);
+      expect(waits).toEqual([]);
+      update({ sessionUpdate: "agent_message_chunk", content: { text: "Scheduled." } });
+      update({ sessionUpdate: "usage_update", used: 100, size: 1000 });
+      vi.advanceTimersByTime(5_000);
+      expect(waits).toEqual([true]);
+      const replies = () => ofType(messages, "assistant").flatMap((msg) =>
+        msg.message.content.flatMap((c) => (c.type === "text" ? [c.text] : [])),
+      );
+      expect(replies()).toEqual(["Scheduled."]);
+      expect(proc.status).toBe("running");
+      expect(proc.isTurnActive).toBe(true);
+      expect(results(messages)).toEqual([]);
+      update({ sessionUpdate: "tool_call_update", status: "completed", ...timer });
+      expect(waits).toEqual([true, false]);
+      expect(replies()).toEqual(["Scheduled."]);
+      expect(proc.isTurnActive).toBe(true);
+    } finally {
+      proc.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps foreground calls active and clears a command wait on new output or steer", async () => {
+    const { proc, update } = await startSession();
+    vi.useFakeTimers();
+    try {
+      proc.sendInput("go");
+      const usage = { sessionUpdate: "usage_update", used: 100, size: 1000 };
+      update({
+        sessionUpdate: "tool_call", toolCallId: "cmd", status: "in_progress",
+        name: "run_command", kind: "execute", rawInput: { CommandLine: "sleep 60" },
+      });
+      update(usage);
+      const other = { toolCallId: "read", kind: "read", name: "view_file" };
+      update({ sessionUpdate: "tool_call", status: "in_progress", ...other });
+      vi.advanceTimersByTime(10_000);
+      expect(proc.waitingForBackground).toBe(false);
+      update({ sessionUpdate: "tool_call_update", status: "completed", ...other });
+      update(usage);
+      vi.advanceTimersByTime(5_000);
+      expect(proc.waitingForBackground).toBe(true);
+      update({ sessionUpdate: "agent_thought_chunk", content: { text: "Checking" } });
+      expect(proc.waitingForBackground).toBe(false);
+      update(usage);
+      vi.advanceTimersByTime(5_000);
+      expect(proc.waitingForBackground).toBe(true);
+      proc.sendInput("new instructions");
+      expect(proc.waitingForBackground).toBe(false);
+    } finally {
+      proc.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a daemon and cancels a pending wait on interruption", async () => {
+    const { proc, update } = await startSession();
+    vi.useFakeTimers();
+    try {
+      proc.sendInput("go");
+      const usage = { sessionUpdate: "usage_update", used: 100, size: 1000 };
+      update({
+        sessionUpdate: "tool_call", toolCallId: "server", status: "in_progress",
+        name: "run_command", kind: "execute", rawInput: { IsDaemon: true },
+      });
+      update(usage);
+      vi.advanceTimersByTime(10_000);
+      expect(proc.waitingForBackground).toBe(false);
+      update({ sessionUpdate: "tool_call", status: "in_progress", ...timer });
+      update(usage);
+      proc.interrupt();
+      vi.advanceTimersByTime(10_000);
+      expect(proc.waitingForBackground).toBe(false);
+    } finally {
+      proc.stop();
+      vi.useRealTimers();
+    }
+  });
 
   it("lists a timer as background work while its turn goes on, and splits the text around it", async () => {
     const { proc, messages, update, endTurn } = await startSession();
@@ -2344,6 +2686,7 @@ describe("AntigravityProcess image-generator subagent", () => {
 
   it("replays image-generator calls and resolves their images on session/load", async () => {
     const generated = "/home/u/.gemini/antigravity-cli/brain/s1/replayed.jpg";
+    const reference = "/workspace/input.png";
     const transport = new ScriptedTransport({
       initialize: {
         result: {
@@ -2365,8 +2708,8 @@ describe("AntigravityProcess image-generator subagent", () => {
               params: { sessionId: "s1", update },
             });
           emitUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "リンゴを作って" } });
-          emitUpdate({ sessionUpdate: "tool_call", status: "completed", ...imageGenCall("img1", "Red apple") });
-          emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "生成中です。" } });
+          emitUpdate({ sessionUpdate: "tool_call", status: "completed", ...imageGenCall("img1", `Red apple from ${reference}`) });
+          emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Using ![input](${reference})` } });
           emitUpdate({
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: `\n\n![リンゴ](${generated})` },
@@ -2376,9 +2719,10 @@ describe("AntigravityProcess image-generator subagent", () => {
       }
     };
 
-    const { proc, messages } = createProcess(transport, LOGIN, (p) => p === generated);
+    const { proc, messages } = createProcess(transport, LOGIN, (p) => p === generated || p === reference);
     proc.start("/workspace", { sessionId: "s1" });
-    await until(() => proc.status === "idle", "loaded");
+    await proc.waitUntilReady();
+    expect(proc.status).toBe("idle");
 
     expect(ofType(messages, "assistant").at(-1)?.omitAssistantImagePaths).toEqual([generated]);
     expect(ofType(messages, "tool_result")).toEqual([
@@ -2386,7 +2730,7 @@ describe("AntigravityProcess image-generator subagent", () => {
         type: "tool_result",
         toolUseId: "img1",
         toolName: "ImageGeneration",
-        content: `status: completed\nrevisedPrompt: Red apple\nsavedPath: ${generated}`,
+        content: `status: completed\nrevisedPrompt: Red apple from ${reference}\nsavedPath: ${generated}`,
         skipGallery: true,
       },
     ]);
@@ -3305,6 +3649,168 @@ describe("AntigravityProcess session/fork (agy 1.5.23+)", () => {
     await expect(proc.forkSession()).rejects.toThrow(
       /does not support session fork/i,
     );
+    proc.stop();
+  });
+
+  it("opts sessionToolServer into eagerMcpServers on session/new, session/load, and session/fork (agy 1.5.26+)", async () => {
+    const serverSpec = {
+      name: "sozoro",
+      command: "node",
+      args: ["relay.js"],
+      env: [{ name: "TOKEN", value: "abc" }],
+      toolNames: ["list_sessions", "send_message", "read_session", "reply_later"],
+    };
+
+    const started = await startSession(
+      {
+        initialize: {
+          result: {
+            protocolVersion: 1,
+            agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" },
+            agentCapabilities: {
+              sessionCapabilities: { fork: {}, load: {}, list: {} },
+            },
+          },
+        },
+        "session/fork": {
+          result: {
+            sessionId: "forked-eager-1",
+            models: { availableModels: [], currentModelId: "gemini-4-neon-high" },
+            modes: { availableModes: [], currentModeId: "default" },
+          },
+        },
+        "session/close": { result: {} },
+      },
+      { sessionToolServer: serverSpec },
+    );
+
+    const newReq = started.transport.written.find((m) => m.method === "session/new");
+    expect((newReq?.params as Record<string, unknown>)?._meta).toEqual({
+      antigravity: { eagerMcpServers: ["sozoro"] },
+    });
+
+    await started.proc.forkSession();
+    const forkReq = started.transport.written.find((m) => m.method === "session/fork");
+    expect((forkReq?.params as Record<string, unknown>)?._meta).toEqual({
+      antigravity: { eagerMcpServers: ["sozoro"] },
+    });
+    started.proc.stop();
+
+    const loaded = await startSession(
+      {
+        "session/load": {
+          result: {
+            sessionId: "loaded-eager-1",
+            models: { availableModels: [], currentModelId: "gemini-4-neon-high" },
+            modes: { availableModes: [], currentModeId: "default" },
+          },
+        },
+      },
+      { sessionId: "loaded-eager-1", sessionToolServer: serverSpec },
+    );
+    const loadReq = loaded.transport.written.find((m) => m.method === "session/load");
+    expect((loadReq?.params as Record<string, unknown>)?._meta).toEqual({
+      antigravity: { eagerMcpServers: ["sozoro"] },
+    });
+    loaded.proc.stop();
+  });
+
+  it("reports an image steer rejected while the original ACP prompt is still active", async () => {
+    const { proc, transport } = await startSession({
+      initialize: { result: { agentCapabilities: { promptCapabilities: { image: true } } } },
+    });
+    proc.sendInput("original");
+    const selected = [{ mimeType: "image/png", base64: "YWJjZA==" }];
+    const delivery = proc.steerWorkerImages("supplement", selected);
+    const request = transport.written.at(-1)!;
+    expect(request.params).toMatchObject({ prompt: [
+      { type: "image", data: selected[0].base64, mimeType: selected[0].mimeType },
+      { type: "text", text: "supplement" },
+    ] });
+    transport.emit("message", { jsonrpc: "2.0", id: request.id, error: { code: -32602, message: "unsupported" } });
+    await expect(delivery).resolves.toBe(false);
+    expect(proc.isTurnActive).toBe(true);
+    proc.stop();
+  });
+
+  it("detects promptCapabilities.audio and sends PDF, audio, and video prompt blocks (agy 1.5.27+)", async () => {
+    const { proc, transport } = await startSession({
+      initialize: {
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "Antigravity ACP Server", version: "1.5.27" },
+          agentCapabilities: {
+            promptCapabilities: { image: true, audio: true, embeddedContext: true },
+          },
+        },
+      },
+      "session/prompt": { result: { stopReason: "end_turn" } },
+    });
+
+    expect(proc.supportsMediaAttachments).toBe(true);
+    expect(proc.settings.supportsMediaAttachments).toBe(true);
+
+    const accepted = proc.sendInput(
+      "Analyze these files",
+      undefined,
+      [
+        { base64: "JVBERi0xLjQ=", mimeType: "application/pdf", name: "../spec doc.pdf" },
+        { base64: "UklGRg==", mimeType: "audio/wav", name: "voice.wav" },
+        { base64: "AAAAIGZ0eXA=", mimeType: "video/mp4" },
+      ],
+    );
+    expect(accepted).toBe(true);
+
+    const promptReq = transport.written.find((m) => m.method === "session/prompt");
+    expect((promptReq?.params as Record<string, unknown>)?.prompt).toEqual([
+      {
+        type: "resource",
+        resource: {
+          uri: "file:///attachment/.._spec%20doc.pdf",
+          mimeType: "application/pdf",
+          blob: "JVBERi0xLjQ=",
+        },
+      },
+      {
+        type: "audio",
+        data: "UklGRg==",
+        mimeType: "audio/wav",
+      },
+      {
+        type: "resource",
+        resource: {
+          uri: "file:///attachment/attachment-3.mp4",
+          mimeType: "video/mp4",
+          blob: "AAAAIGZ0eXA=",
+        },
+      },
+      { type: "text", text: "Analyze these files" },
+    ]);
+    proc.stop();
+  });
+
+  it("emits an error instead of sending media blocks when agy lacks promptCapabilities.audio", async () => {
+    const { proc, transport, messages } = await startSession({
+      initialize: {
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "Antigravity ACP Server", version: "1.5.26" },
+          agentCapabilities: {
+            promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          },
+        },
+      },
+    });
+
+    expect(proc.supportsMediaAttachments).toBe(false);
+    expect(proc.settings.supportsMediaAttachments).toBe(false);
+
+    proc.sendInput("Check pdf", undefined, [
+      { base64: "JVBERi0xLjQ=", mimeType: "application/pdf", name: "doc.pdf" },
+    ]);
+
+    expect(transport.written.some((m) => m.method === "session/prompt")).toBe(false);
+    expect(messages.some((m) => m.type === "error" && /1\.5\.27\+/.test(m.message))).toBe(true);
     proc.stop();
   });
 });

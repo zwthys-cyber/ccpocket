@@ -1,3 +1,4 @@
+import { questionOnlyServer, withAsyncQuestion } from "./async-question.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -55,6 +56,18 @@ async function setup() {
 }
 
 describe("SessionToolRelay", () => {
+  it("posts questions without a relay or access to any other tool", async () => {
+    const request = startRelayScript(questionOnlyServer());
+    const list = await request("tools/list");
+    expect(list.result.tools.map((t: any) => t.name)).toEqual(["ask_user_async"]);
+    const args = { question: "Which?", options: "A\nB" };
+    const posted = await request("tools/call", { name: "ask_user_async", arguments: args });
+    const host = withAsyncQuestion();
+    expect(posted.result.content[0].text).toBe((await host.call("ask_user_async", args)).text);
+    expect((await request("tools/call", { name: "send_message" })).result.isError).toBe(true);
+    expect((await host.call("send_message", {})).isError).toBe(true);
+  });
+
   it("registers nothing before it listens", () => {
     const relay = new SessionToolRelay();
     expect(
@@ -64,7 +77,7 @@ describe("SessionToolRelay", () => {
 
   it("serves the tools to the relay script over MCP", async () => {
     const { call, registered } = await setup();
-    expect(registered.server.name).toBe("ccpocket");
+    expect(registered.server.name).toBe("sozoro");
     expect(registered.server.toolNames).toEqual([
       "list_sessions",
       "send_message",
@@ -77,6 +90,7 @@ describe("SessionToolRelay", () => {
     expect(init.result).toMatchObject({
       protocolVersion: "2025-06-18",
       capabilities: { tools: {} },
+      serverInfo: { name: "sozoro", version: "1.0.0" },
     });
 
     const listed = await request("tools/list");

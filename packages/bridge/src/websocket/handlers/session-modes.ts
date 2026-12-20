@@ -323,12 +323,15 @@ export async function handleSetPermissionMode(
     }
 
     getCodexThreadHistory(server, threadId, effectiveProjectPath)
-      .then((pastMessages) => {
+      .then(async (pastMessages) => {
+        const preparedWorktree = worktreeOpts?.useWorktree && !worktreeOpts.existingWorktreePath
+          ? await server.sessionManager.prepareWorktree(effectiveProjectPath, worktreeOpts)
+          : worktreeOpts;
         const newId = server.sessionManager.create(
           effectiveProjectPath,
           undefined,
           pastMessages,
-          worktreeOpts,
+          preparedWorktree,
           "codex",
           withCodexAutoReviewPolicy(server, {
             threadId,
@@ -451,6 +454,7 @@ export async function handleSetPermissionMode(
         type: "error",
         sessionId: msg.sessionId,
         message: `Failed to set permission mode: ${errorMessageOf(err)}`,
+        errorCode: "set_permission_mode_rejected",
       });
     });
 }
@@ -515,6 +519,7 @@ export async function handleSetSandboxMode(
     // Use the user's selected settings (alias, effort, fast mode) rather
     // than the resolved runtime model id, matching fork behavior.
     const settings = (session.process as SdkProcess).settings ?? {};
+    const startLimits = (session.process as SdkProcess).startLimits;
     const workspace = workspaceForRuntimeSession(server, session);
 
     server.destroySession(oldSessionId);
@@ -526,6 +531,7 @@ export async function handleSetSandboxMode(
       projectPath,
       {
         sessionId: claudeSessionId,
+        ...startLimits,
         permissionMode,
         ...(settings.model ? { model: settings.model } : {}),
         ...(settings.effort ? { effort: settings.effort } : {}),
@@ -726,12 +732,15 @@ export async function handleSetSandboxMode(
   }
 
   getCodexThreadHistory(server, threadId, effectiveProjectPath)
-    .then((pastMessages) => {
+    .then(async (pastMessages) => {
+      const preparedWorktree = worktreeOpts?.useWorktree && !worktreeOpts.existingWorktreePath
+        ? await server.sessionManager.prepareWorktree(effectiveProjectPath, worktreeOpts)
+        : worktreeOpts;
       const newId = server.sessionManager.create(
         effectiveProjectPath,
         undefined,
         pastMessages,
-        worktreeOpts,
+        preparedWorktree,
         "codex",
         withCodexAutoReviewPolicy(server, {
           threadId,

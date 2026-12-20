@@ -15,7 +15,6 @@ import { isPathAllowed, isPathReadable } from "./websocket/file-access.js";
 function fakeServer() {
   const server = {
     allowedDirs: ["/home/u"],
-    readOnlyDirs: [] as string[],
     fileDownloadAllowAllPaths: false,
     platform: "darwin" as NodeJS.Platform,
     broadcastSessionList: vi.fn(),
@@ -37,6 +36,21 @@ function save(server: LiveSettingsServer, saved: BridgeSettings) {
 }
 
 describe("applyLiveSetting", () => {
+  it("disables bots and restores the default live when the override is removed", () => {
+    const server = { ...fakeServer(), bots: { setEnabled: vi.fn() } };
+    const env: NodeJS.ProcessEnv = {};
+    const config = applyBridgeConfig({}, env);
+    const apply = (settings: BridgeSettings) =>
+      applyLiveBridgeSettings(config, settings, change => applyLiveSetting(server, change), env);
+    expect(apply({ bots: false })).toEqual(["bots"]);
+    expect(env.BRIDGE_BOTS).toBe("0");
+    expect(apply({})).toEqual(["bots"]);
+    expect(env.BRIDGE_BOTS).toBeUndefined();
+    expect(config.settings.bots).toEqual({ value: true, source: "default" });
+    expect(server.bots.setEnabled.mock.calls).toEqual([[false], [true]]);
+    expect(server.broadcastSessionList).toHaveBeenCalledTimes(2);
+  });
+
   it("changes what the path checks allow, and tells the clients", () => {
     const server = fakeServer();
     const ws = server as unknown as BridgeWebSocketServer;
@@ -45,13 +59,11 @@ describe("applyLiveSetting", () => {
 
     const keys = save(server, {
       allowedDirs: ["/work/a"],
-      readOnlyDirs: ["/tmp"],
       fileDownloadAllowAllPaths: true,
     });
 
     expect(keys).toEqual([
       "allowedDirs",
-      "readOnlyDirs",
       "fileDownloadAllowAllPaths",
     ]);
     // Narrowing takes effect: the old root is refused right away.
@@ -60,6 +72,11 @@ describe("applyLiveSetting", () => {
     expect(isPathReadable(ws, "/tmp/notes.md")).toBe(true);
     expect(server.fileDownloadAllowAllPaths).toBe(true);
     expect(server.broadcastSessionList).toHaveBeenCalledTimes(1);
+
+    const env: NodeJS.ProcessEnv = {};
+    const applied = applyBridgeConfig({ fileDownloadAllowAllPaths: true }, env);
+    applyLiveBridgeSettings(applied, {}, (change) => applyLiveSetting(server, change), env);
+    expect(isPathReadable(ws, "/tmp/notes.md")).toBe(false);
 
     // "*" lifts the restriction.
     save(server, { allowedDirs: ["*"] });

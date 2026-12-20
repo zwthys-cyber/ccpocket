@@ -1,5 +1,12 @@
 import { readCodexAppServerMode } from "./codex-app-server-config.js";
 import { envFlagDefaultOn } from "./bridge-config.js";
+import {
+  HIDDEN_PROJECTS_KEY,
+  effectiveHiddenProjectPatterns,
+  parseHiddenProjects,
+} from "./hidden-projects.js";
+import { BotService } from "./bots/service.js";
+import { BotError } from "./bots/protocol.js";
 import { currentGitBranch, hasGitHead } from "./git-project-state.js";
 import {
   isPerformanceFilterActive,
@@ -12,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { WebSocketServer, WebSocket } from "ws";
 import {
+  publicQueuedInput,
   SessionManager,
   type HistoryEntry,
   type SessionInfo,
@@ -33,6 +41,10 @@ import {
   type AntigravityConfig,
 } from "./antigravity-process.js";
 import { AntigravityStore } from "./antigravity-store.js";
+import {
+  AntigravityApprovalHistoryStore,
+  AntigravityConfigPermissionsStore,
+} from "./antigravity-permissions.js";
 import {
   antigravityRecentSessions,
   fetchAntigravityCatalog,
@@ -126,6 +138,8 @@ import {
   fallbackCodexServiceTiers,
   CODEX_RECENT_THREAD_SOURCE_KINDS,
   BRIDGE_PROTOCOL_CAPABILITIES,
+  HIDDEN_PROJECTS_CAPABILITY,
+  SESSION_MESSAGING_ANY_PROJECT_CAPABILITY,
   SESSION_MESSAGING_CAPABILITY,
   ANTIGRAVITY_PROTOCOL_CAPABILITIES,
   ANTIGRAVITY_CATALOG_TTL_MS,
@@ -149,10 +163,13 @@ import {
   buildRecentSessionPredicate,
   mergeRecentSessionPages,
 } from "./websocket/recent-sessions.js";
+import { ProjectFileIndexStore } from "./file-index.js";
 import {
   CONNECT_METADATA_REFRESH_COOLDOWN_MS,
   DEFAULT_FILE_LIST_MAX_ENTRIES,
   DEFAULT_FILE_LIST_MAX_BYTES,
+  DEFAULT_FILE_INDEX_MAX_ENTRIES,
+  DEFAULT_FILE_INDEX_MAX_BYTES,
   DEFAULT_FILE_DOWNLOAD_MAX_BYTES,
   DEFAULT_FILE_UPLOAD_MAX_BYTES,
   DEFAULT_DELTA_BATCH_MS,
@@ -187,12 +204,15 @@ import {
   handlePrepareFileUpload,
   handleFinalizeFileUpload,
   handleCancelFileUpload,
+  handleCheckLocalBridge,
+  handleOpenFileLocal,
   handleRevealFileLocal,
   handleReadFile,
   handleReadFileForEdit,
   handleWriteFile,
   handleListAiSettings,
   handleListFiles,
+  handleSyncFileIndex,
 } from "./websocket/handlers/files.js";
 import {
   handleListProjectHistory,
@@ -218,6 +238,11 @@ import {
   handlePushRegister,
   handlePushUnregister,
 } from "./websocket/handlers/push.js";
+import {
+  handleGetAntigravityPermissions,
+  handleUpdateAntigravityPermission,
+  handleDismissAntigravityApprovalHistory,
+} from "./websocket/handlers/antigravity-permissions.js";
 import {
   handleGetDebugBundle,
   handleGetUsage,
@@ -288,6 +313,7 @@ import {
   handleUpdateQueuedInput,
   handleCancelQueuedInput,
   handleSteerQueuedInput,
+  handleSteerSessionMessages,
   handleInterrupt,
   handleEditMessage,
 } from "./websocket/handlers/session-input.js";
@@ -392,15 +418,24 @@ export interface BridgeServerOptions {
   antigravityConfig?: AntigravityConfig;
   /** Where names and models of Antigravity conversations are kept. */
   antigravityStore?: AntigravityStore;
+  /** Shared Antigravity permissions (`~/.gemini/config/config.json`). Tests replace it. */
+  antigravityPermissionsStore?: AntigravityConfigPermissionsStore;
+  /** Bridge-side Antigravity approval history. Tests replace it to avoid `~/.ccpocket`. */
+  antigravityApprovalHistoryStore?: AntigravityApprovalHistoryStore;
   /** Pinned sessions and projects. Tests replace it to avoid `~/.ccpocket`. */
   pinStore?: PinStore;
   /** Shared settings. Tests replace it to avoid `~/.ccpocket`. */
   sharedStateStore?: SharedStateStore;
+  /**
+   * Honor `excludeHiddenProjects` with the shared `hidden_projects` value
+   * (docs/hidden-projects.md). Off unless set, so tests do not read the
+   * developer's own list.
+   */
+  hiddenProjects?: boolean;
   server: HttpServer;
   apiKey?: string;
   allowedDirs?: string[];
-  /** Extra roots that file preview, download, and reveal may read. */
-  readOnlyDirs?: string[];
+  /** Allow preview, download and Finder reveal outside project roots. */
   fileDownloadAllowAllPaths?: boolean;
   imageStore?: ImageStore;
   mediaStore?: MediaStore;
@@ -416,6 +451,8 @@ export interface BridgeServerOptions {
   platform?: NodeJS.Platform;
   fileListMaxEntries?: number;
   fileListMaxBytes?: number;
+  fileIndexMaxEntries?: number;
+  fileIndexMaxBytes?: number;
   fileDownloadMaxBytes?: number;
   fileUploadMaxBytes?: number;
   deltaBatchMs?: number;
@@ -454,7 +491,6 @@ export class BridgeWebSocketServer {
   sessionManager: SessionManager;
   private apiKey: string | null;
   allowedDirs: string[];
-  readOnlyDirs: string[];
   assistantImageResolver: AssistantImageResolver | null = null;
   fileDownloadAllowAllPaths: boolean;
   imageStore: ImageStore | null;
@@ -485,15 +521,18 @@ export class BridgeWebSocketServer {
    */
   private contentSearchDepth = new Map<string, { files: number; at: number }>();
   /** Every Codex thread, for threads only kept as compressed rollouts. */
-  codexThreadSnapshot = new CodexThreadSnapshot((onPage) =>
-    this.loadAllCodexThreads(onPage),
+  codexThreadSnapshot = new CodexThreadSnapshot((onPage, since) =>
+    this.loadAllCodexThreads(onPage, since),
   );
   debugEvents = new Map<string, DebugTraceEvent[]>();
   notifiedPermissionToolUses = new Map<string, Set<string>>();
   archiveStore: ArchiveStore;
   readonly pinStore: PinStore;
   readonly sharedStateStore: SharedStateStore;
+  private readonly hiddenProjectsEnabled: boolean;
   readonly antigravityStore: AntigravityStore;
+  readonly antigravityPermissionsStore: AntigravityConfigPermissionsStore;
+  readonly antigravityApprovalHistoryStore: AntigravityApprovalHistoryStore;
   readonly terminalManager: TerminalManager<WebSocket>;
   antigravityUsageCache: { at: number; usage: UsageInfo[] } | undefined;
   private antigravityUsageRead: Promise<UsageInfo[]> | undefined;
@@ -521,6 +560,9 @@ export class BridgeWebSocketServer {
   };
   private claudeModelsRequest: Promise<void> | null = null;
   codexModels: string[] = FALLBACK_CODEX_MODELS;
+  // Session settings retain historical fallback values. Bot overrides require
+  // an effort the provider explicitly advertised for this model.
+  codexFallbackEffortModels: string[] = FALLBACK_CODEX_MODELS;
   codexModelReasoningEfforts: Record<string, string[]> =
     Object.fromEntries(
       FALLBACK_CODEX_MODELS.map((model) => [
@@ -550,6 +592,9 @@ export class BridgeWebSocketServer {
   failSetSandboxMode = envFlagEnabled("BRIDGE_FAIL_SET_SANDBOX_MODE");
   readonly fileListMaxEntries: number;
   readonly fileListMaxBytes: number;
+  readonly fileIndexMaxEntries: number;
+  readonly fileIndexMaxBytes: number;
+  readonly fileIndexStore: ProjectFileIndexStore;
   readonly fileDownloadMaxBytes: number;
   readonly fileUploadMaxBytes: number;
   private readonly deltaBatchMs: number;
@@ -591,6 +636,9 @@ export class BridgeWebSocketServer {
     return enabled ? {} : null;
   }
 
+  readonly bots: BotService;
+  readonly botPushTokens = new Set<string>();
+  readonly botTokensByClient = new WeakMap<WebSocket, string>();
   clientSupportedServerMessages = new WeakMap<WebSocket, Set<string>>();
   private clientProtocolVersions = new WeakMap<WebSocket, number>();
   private rejectedProtocolClients = new WeakSet<WebSocket>();
@@ -625,6 +673,8 @@ export class BridgeWebSocketServer {
       platform,
       fileListMaxEntries,
       fileListMaxBytes,
+      fileIndexMaxEntries,
+      fileIndexMaxBytes,
       fileDownloadMaxBytes,
       fileUploadMaxBytes,
       deltaBatchMs,
@@ -632,7 +682,6 @@ export class BridgeWebSocketServer {
     } = options;
     this.apiKey = apiKey ?? null;
     this.allowedDirs = allowedDirs ?? [];
-    this.readOnlyDirs = options.readOnlyDirs ?? [];
     this.fileDownloadAllowAllPaths = options.fileDownloadAllowAllPaths ?? false;
     this.imageStore = imageStore ?? null;
     this.mediaStore = mediaStore ?? null;
@@ -742,6 +791,24 @@ export class BridgeWebSocketServer {
         DEFAULT_FILE_LIST_MAX_BYTES,
       ),
     );
+    this.fileIndexMaxEntries = normalizePositiveLimit(
+      fileIndexMaxEntries,
+      positiveEnvInt(
+        "BRIDGE_FILE_INDEX_MAX_ENTRIES",
+        DEFAULT_FILE_INDEX_MAX_ENTRIES,
+      ),
+    );
+    this.fileIndexMaxBytes = normalizePositiveLimit(
+      fileIndexMaxBytes,
+      positiveEnvInt(
+        "BRIDGE_FILE_INDEX_MAX_BYTES",
+        DEFAULT_FILE_INDEX_MAX_BYTES,
+      ),
+    );
+    this.fileIndexStore = new ProjectFileIndexStore({
+      maxEntries: this.fileIndexMaxEntries,
+      maxBytes: this.fileIndexMaxBytes,
+    });
     this.fileDownloadMaxBytes = normalizePositiveLimit(
       fileDownloadMaxBytes,
       positiveEnvInt(
@@ -776,9 +843,22 @@ export class BridgeWebSocketServer {
     void this.pinStore.init();
     this.sharedStateStore = options.sharedStateStore ?? new SharedStateStore();
     void this.sharedStateStore.init();
+    this.hiddenProjectsEnabled = options.hiddenProjects === true;
     this.antigravityStore = options.antigravityStore ?? new AntigravityStore();
     void this.antigravityStore.init().catch((err) => {
       console.error("[ws] Failed to initialize Antigravity store:", err);
+    });
+    this.antigravityPermissionsStore =
+      options.antigravityPermissionsStore ??
+      new AntigravityConfigPermissionsStore();
+    this.antigravityApprovalHistoryStore =
+      options.antigravityApprovalHistoryStore ??
+      new AntigravityApprovalHistoryStore();
+    void this.antigravityApprovalHistoryStore.init().catch((err) => {
+      console.error(
+        "[ws] Failed to initialize Antigravity approval history store:",
+        err,
+      );
     });
     void this.debugTraceStore.init().catch((err) => {
       console.error("[ws] Failed to initialize debug trace store:", err);
@@ -835,6 +915,10 @@ export class BridgeWebSocketServer {
       },
     );
     this.sessionManager.setAssistantImageResolver(this.assistantImageResolver);
+    this.bots = new BotService(this);
+    this.archiveStore.privateThreads = this.bots.store.privateThreads;
+    this.archiveStore.privacyUnknown = this.bots.store.privacyUnknown;
+    this.bots.setEnabled(envFlagDefaultOn(process.env.BRIDGE_BOTS));
     // On unless turned off (BRIDGE_SESSION_MESSAGING=0, or the config file).
     if (envFlagDefaultOn(process.env.BRIDGE_SESSION_MESSAGING)) {
       this.enableSessionMessaging({
@@ -850,6 +934,20 @@ export class BridgeWebSocketServer {
     this.sessionManager.setAntigravityPermissionGrantsHandler(
       (claudeSessionId, grants) => {
         void this.antigravityStore.setPermissionGrants(claudeSessionId, grants);
+      },
+    );
+    this.sessionManager.setAntigravityPermissionHistoryHandlers(
+      (sessionId, projectPath, event) => {
+        this.antigravityApprovalHistoryStore.recordRequest(event, {
+          sessionId,
+          projectPath,
+        });
+      },
+      (toolUseId, decision) => {
+        void this.antigravityApprovalHistoryStore.recordDecision(
+          toolUseId,
+          decision,
+        );
       },
     );
 
@@ -878,6 +976,7 @@ export class BridgeWebSocketServer {
 
   buildSessionCreatedMessage(params: {
     sessionId: string;
+    claudeSessionId?: string;
     provider: Provider;
     projectPath: string;
     session?: SessionInfo;
@@ -905,6 +1004,7 @@ export class BridgeWebSocketServer {
   }): SystemServerMessage {
     const {
       sessionId,
+      claudeSessionId,
       provider,
       projectPath,
       session,
@@ -937,6 +1037,7 @@ export class BridgeWebSocketServer {
       type: "system",
       subtype: "session_created",
       sessionId,
+      ...(claudeSessionId ? { claudeSessionId } : {}),
       provider,
       projectPath,
       ...(workspace ? { workspace } : {}),
@@ -1115,6 +1216,7 @@ export class BridgeWebSocketServer {
   async preparePastHistoryMessages(
     session: SessionInfo,
     messages: readonly unknown[],
+    startIndex = 0,
   ): Promise<{ pastMessages: unknown[]; historyMessages: ServerMessage[] }> {
     const pastMessages: unknown[] = [];
     const historyMessages: ServerMessage[] = [];
@@ -1157,7 +1259,7 @@ export class BridgeWebSocketServer {
         toolUseId:
           typeof msg.toolUseId === "string"
             ? msg.toolUseId
-            : `past-tool-result-${pastMessages.length}`,
+            : `past-tool-result-${startIndex + pastMessages.length}`,
         content,
         ...(typeof msg.toolName === "string" ? { toolName: msg.toolName } : {}),
         ...(images.length > 0 ? { images } : {}),
@@ -1307,6 +1409,7 @@ export class BridgeWebSocketServer {
     this.resumeOperations.clear();
     void this.sharedStateStore.flush();
     this.flushAllDeltaBatches();
+    this.bots.setEnabled(false, "bridge_restart");
     this.sessionManager.destroyAll();
     this.terminalManager.destroyAll();
     this.flushAllDeltaBatches();
@@ -1358,8 +1461,15 @@ export class BridgeWebSocketServer {
         // handle the unsupported message (suppress vs show update hint).
         let rawType: string | undefined;
         try {
-          rawType = (JSON.parse(raw) as Record<string, unknown>)
-            ?.type as string;
+          const parsed = JSON.parse(raw);
+          rawType = parsed?.type;
+          if (rawType === "bot_request" && typeof parsed.requestId === "string" &&
+              this.clientSupportedServerMessages.get(ws)?.has("bot_response")) {
+            const botId = parsed.command?.botId;
+            this.send(ws, { type: "bot_response", requestId: parsed.requestId,
+              botId: typeof botId === "string" ? botId : undefined, error: "invalid_arguments" });
+            return;
+          }
         } catch {
           /* ignore */
         }
@@ -1395,6 +1505,7 @@ export class BridgeWebSocketServer {
 
     ws.on("close", () => {
       console.log("[ws] Client disconnected");
+      this.bots.disconnect(ws);
       this.recentSessionsRequestIds.delete(ws);
       this.discardClientDeltaBatches(ws);
       this.clearPendingClaudeResumeInputs(ws);
@@ -1495,6 +1606,36 @@ export class BridgeWebSocketServer {
       return;
     }
 
+    if (msg.type === "bot_request") {
+      const { requestId, command } = msg;
+      const botId = "botId" in command ? command.botId : undefined;
+      if (!this.clientSupportedServerMessages.get(ws)?.has("bot_response")) {
+        this.send(ws, { type: "error", errorCode: "unsupported_message", message: msg.type, requestId });
+        return;
+      }
+      try {
+        const result = await this.bots.handle(command, ws);
+        this.send(ws, { type: "bot_response", requestId, botId, result });
+      } catch (error) {
+        this.send(ws, { type: "bot_response", requestId, botId,
+          error: error instanceof BotError ? error.message : "unavailable" });
+      }
+      return;
+    }
+
+    // This also covers start.sessionId, resolving links, history and forks.
+    const registry = this.bots.store;
+    if ((registry.privateThreads.size || registry.privacyUnknown) && Object.entries(msg).some(([key, value]) =>
+      /(?:sessionId|threadId)$/i.test(key) && typeof value === "string" &&
+      (registry.privateThreads.has(value) || (registry.privacyUnknown && !this.sessionManager.get(value))))) {
+      if (msg.type === "resume_session") {
+        this.sendResumeFailed(ws, { provider: msg.provider ?? "claude", sourceSessionId: msg.sessionId,
+          projectPath: msg.projectPath, resumeRequestId: msg.resumeRequestId });
+      }
+      this.send(ws, { type: "error", errorCode: "session_not_found", message: "Session unavailable.",
+        requestId: "requestId" in msg ? msg.requestId : undefined });
+      return;
+    }
     const incomingSessionId = extractSessionIdFromClientMessage(msg);
     const isActiveRuntimeSession =
       incomingSessionId != null &&
@@ -1535,6 +1676,10 @@ export class BridgeWebSocketServer {
         break;
       }
 
+      case "steer_session_messages":
+        await handleSteerSessionMessages(this, msg, ws);
+        break;
+
       case "steer_queued_input":
         await handleSteerQueuedInput(this, msg, ws);
         break;
@@ -1561,6 +1706,18 @@ export class BridgeWebSocketServer {
 
       case "get_antigravity_catalog":
         await handleGetAntigravityCatalog(this, msg, ws);
+        break;
+
+      case "get_antigravity_permissions":
+        await handleGetAntigravityPermissions(this, msg, ws);
+        break;
+
+      case "update_antigravity_permission":
+        await handleUpdateAntigravityPermission(this, msg, ws);
+        break;
+
+      case "dismiss_antigravity_approval_history":
+        await handleDismissAntigravityApprovalHistory(this, msg, ws);
         break;
 
       case "set_codex_model":
@@ -1774,6 +1931,14 @@ export class BridgeWebSocketServer {
         await handleCancelFileUpload(this, msg, ws);
         break;
 
+      case "check_local_bridge":
+        await handleCheckLocalBridge(this, msg, ws);
+        break;
+
+      case "open_file_local":
+        await handleOpenFileLocal(this, msg, ws);
+        break;
+
       case "reveal_file_local":
       case "reveal_file":
         await handleRevealFileLocal(this, msg, ws);
@@ -1799,6 +1964,10 @@ export class BridgeWebSocketServer {
 
       case "list_files":
         await handleListFiles(this, msg, ws);
+        break;
+
+      case "sync_file_index":
+        await handleSyncFileIndex(this, msg, ws);
         break;
 
       case "list_recordings":
@@ -2314,6 +2483,9 @@ export class BridgeWebSocketServer {
     const runningSession = this.sessionManager.get(sessionId);
     if (runningSession) {
       this.sessionManager.renameSession(sessionId, name);
+      if (runningSession.claudeSessionId) {
+        this.bots?.store?.renameWorker(runningSession.provider, runningSession.claudeSessionId, name);
+      }
 
       // Persist to provider storage
       if (
@@ -2369,12 +2541,14 @@ export class BridgeWebSocketServer {
     // For Codex recent sessions, write directly to session_index.jsonl.
     if (provider === "codex" && providerSessionId) {
       const success = await renameCodexSession(providerSessionId, name);
+      if (success) this.bots?.store?.renameWorker(provider, providerSessionId, name);
       this.send(ws, { type: "rename_result", sessionId, name, success });
       return;
     }
 
     if (provider === "antigravity" && providerSessionId) {
       await this.antigravityStore.setName(providerSessionId, name);
+      this.bots?.store?.renameWorker(provider, providerSessionId, name);
       this.send(ws, { type: "rename_result", sessionId, name, success: true });
       return;
     }
@@ -2435,6 +2609,7 @@ export class BridgeWebSocketServer {
       claudeModelEfforts: this.claudeModelEfforts,
       codexModels: this.codexModels,
       codexModelReasoningEfforts: this.codexModelReasoningEfforts,
+      codexFallbackEffortModels: this.codexFallbackEffortModels,
       codexModelServiceTiers: this.codexModelServiceTiers,
       codexModelServiceTierMetadata: this.codexModelServiceTierMetadata,
       codexProfiles: this.codexProfiles,
@@ -2461,6 +2636,7 @@ export class BridgeWebSocketServer {
       claudeModelEfforts: this.claudeModelEfforts,
       codexModels: this.codexModels,
       codexModelReasoningEfforts: this.codexModelReasoningEfforts,
+      codexFallbackEffortModels: this.codexFallbackEffortModels,
       codexModelServiceTiers: this.codexModelServiceTiers,
       codexModelServiceTierMetadata: this.codexModelServiceTierMetadata,
       codexProfiles: this.codexProfiles,
@@ -2725,6 +2901,27 @@ export class BridgeWebSocketServer {
           : pinnedOnlyExtras),
       };
     }
+    // Origin-aware clients page the combined timeline, including older
+    // Antigravity workers. Earlier clients count Claude/Codex offsets only.
+    if (msg.sessionOrigin && !msg.provider && msg.includeAntigravity && this.antigravityAvailable) {
+      const offset = msg.offset ?? 0;
+      const limit = msg.limit ?? 20;
+      const [indexed, agy] = await Promise.all([
+        this.listRecentClaudeAndCodexSessions({
+          ...msg, offset: 0, limit: offset + limit,
+          pinnedSessions: offset && !msg.pinnedOnly ? undefined : msg.pinnedSessions,
+        }, offset),
+        listFilteredAntigravitySessions(this, msg),
+      ]);
+      const merged = mergeRecentSessionPages([...indexed.sessions, ...agy.sessions]);
+      return {
+        sessions: merged.slice(offset, offset + limit),
+        hasMore: indexed.hasMore || merged.length > offset + limit,
+        ...(indexed.pinnedSessions || agy.pinnedSessions ? {
+          pinnedSessions: mergeRecentSessionPages([...(indexed.pinnedSessions ?? []), ...(agy.pinnedSessions ?? [])]),
+        } : {}),
+      };
+    }
     const listing = await this.listRecentClaudeAndCodexSessions(msg);
     // Antigravity rows join the first page: its list is small and the
     // other providers page on their own offsets.
@@ -2756,6 +2953,9 @@ export class BridgeWebSocketServer {
 
   private async listRecentClaudeAndCodexSessions(
     msg: Extract<ClientMessage, { type: "list_recent_sessions" }>,
+    // A merged timeline fetches a prefix, but content scans must keep
+    // advancing from the actual page requested by the client.
+    searchOffset = msg.offset ?? 0,
   ): Promise<RecentSessionsListing> {
     const pinnedKeys = pinnedSessionKeysForRecentRequest(msg);
     const listProjects = () => this.workspaceStore?.listProjects() ?? [];
@@ -2830,7 +3030,7 @@ export class BridgeWebSocketServer {
       ? recentSessionsCoalescingKey({ ...msg, offset: 0, limit: undefined })
       : undefined;
     const maxFiles = depthKey
-      ? this.contentSearchMaxFiles(depthKey, offset)
+      ? this.contentSearchMaxFiles(depthKey, searchOffset)
       : undefined;
     const indexed = await listWorkspaceFilteredIndexedSessions(
       this,
@@ -2875,18 +3075,23 @@ export class BridgeWebSocketServer {
   /** Page through every Codex thread with one standalone app-server. */
   private async loadAllCodexThreads(
     onPage: (page: { data: CodexThreadSummary[]; nextCursor: string | null }) => void,
+    updatedSinceMs?: number,
   ): Promise<void> {
     const process = await this.createStandaloneCodexProcess(undefined);
     try {
       let cursor: string | null | undefined;
       do {
         const request: Parameters<CodexProcess["listThreads"]>[0] = {
-          limit: 500,
+          limit: updatedSinceMs == null ? 500 : 100,
+          ...(updatedSinceMs != null ? { byUpdate: true } : {}),
           sourceKinds: CODEX_RECENT_THREAD_SOURCE_KINDS,
         };
         if (cursor != null) request.cursor = cursor;
         const result = await process.listThreads(request);
         onPage(result);
+        if (updatedSinceMs != null && result.data.some(
+          (t) => t.updatedAt < Math.floor(updatedSinceMs / 1000),
+        )) break;
         cursor = result.nextCursor;
       } while (cursor != null);
     } finally {
@@ -3033,16 +3238,19 @@ export class BridgeWebSocketServer {
   private protocolCapabilities(): string[] {
     return [
       ...BRIDGE_PROTOCOL_CAPABILITIES,
+      ...this.bots.capabilities,
+      ...(this.hiddenProjectsEnabled ? [HIDDEN_PROJECTS_CAPABILITY] : []),
       ...(this.antigravityAvailable ? ANTIGRAVITY_PROTOCOL_CAPABILITIES : []),
       ...(this.sessionManager.sessionMessenger
-        ? [SESSION_MESSAGING_CAPABILITY]
+        ? [SESSION_MESSAGING_CAPABILITY, SESSION_MESSAGING_ANY_PROJECT_CAPABILITY]
         : []),
     ];
   }
 
   listRecentSessionsCoalesced(
-    msg: Extract<ClientMessage, { type: "list_recent_sessions" }>,
+    requested: Extract<ClientMessage, { type: "list_recent_sessions" }>,
   ): Promise<RecentSessionsListing> {
+    const msg = this.withHiddenProjectPatterns(requested);
     const key = recentSessionsCoalescingKey(msg);
     const existing = this.recentSessionsInFlight.get(key);
     if (existing) return existing;
@@ -3056,6 +3264,33 @@ export class BridgeWebSocketServer {
     };
     void request.then(clear, clear);
     return request;
+  }
+
+  /**
+   * Replace any client-sent `hiddenProjectPatterns` with the patterns in
+   * effect when the request asks to exclude hidden projects. Synchronous so
+   * identical requests share one in-flight listing; the store starts loading
+   * in the constructor, and until it has loaded the default applies.
+   */
+  private withHiddenProjectPatterns(
+    msg: Extract<ClientMessage, { type: "list_recent_sessions" }>,
+  ): Extract<ClientMessage, { type: "list_recent_sessions" }> {
+    const { hiddenProjectPatterns: _ignored, ...rest } = msg;
+    if (
+      !this.hiddenProjectsEnabled ||
+      msg.excludeHiddenProjects !== true ||
+      msg.requestScope === "project" ||
+      msg.pinnedOnly === true
+    ) {
+      return rest;
+    }
+    const patterns = effectiveHiddenProjectPatterns(
+      parseHiddenProjects(this.sharedStateStore.get(HIDDEN_PROJECTS_KEY)),
+      this.platform,
+    );
+    return patterns.length > 0
+      ? { ...rest, hiddenProjectPatterns: patterns }
+      : rest;
   }
 
   async listRecentCodexSessions(
@@ -3195,6 +3430,9 @@ export class BridgeWebSocketServer {
 
   private applyCodexModels(models: CodexModelMetadata[]): void {
     this.codexModels = models.map((model) => model.model);
+    this.codexFallbackEffortModels = models
+      .filter((model) => model.supportedReasoningEfforts.length === 0)
+      .map((model) => model.model);
     this.codexModelReasoningEfforts = Object.fromEntries(
       models.map((model) => [
         model.model,
@@ -3435,28 +3673,13 @@ export class BridgeWebSocketServer {
     sessionId: string,
     session: SessionInfo,
   ): void {
-    const item = session.queuedInput;
+    const item = publicQueuedInput(session.queuedInput);
     sendConversationQueue(this, ws, {
       type: "conversation_queue",
       sessionId,
       limit: 1,
-      items: item
-        ? [
-            {
-              ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
-              ...(item.waitingForUsageLimit ? { waitingForUsageLimit: true } : {}),
-              ...(item.retryAt ? { retryAt: item.retryAt } : {}),
-              itemId: item.itemId,
-              text: item.text,
-              createdAt: item.createdAt,
-              ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
-              ...(item.imageCount ? { imageCount: item.imageCount } : {}),
-              ...(item.skills?.length ? { skills: item.skills } : {}),
-              ...(item.mentions?.length ? { mentions: item.mentions } : {}),
-            },
-          ]
-        : [],
-    } as Record<string, unknown>);
+      items: item ? [item] : [],
+    });
   }
 
   sendCachedCommands(

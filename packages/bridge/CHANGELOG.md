@@ -16,6 +16,357 @@ Fork runtime delivery label; package version remains 1.133.0. No npm publication
 
 All notable changes to `sozoro-bridge` (formerly `@ccpocket/bridge`) will be documented in this file.
 
+## [1.160.1] - 2026-12-20
+
+### Fixed
+
+- Reopen very long Codex sessions that failed with "Codex display history exceeds the Bridge 64 Mi-character limit". Tool output before the latest context compaction (folded out of the chat) is kept as a short prefix, and the earlier-messages transcript reads the full output of the page being viewed. If a session still exceeds the budget, the oldest tool output is shortened first.
+
+## [1.160.0] - 2026-12-19
+
+### Added
+
+- Hide projects from the recent-session history. Clients that send `excludeHiddenProjects` (capability `hidden_projects_v1`) get a list without the sessions of projects matching the shared `hidden_projects` paths and patterns (`*`, `**`, `~/`). Projects under the system temp directories are hidden by default, pinned sessions stay visible, and a Project's worktree sessions are hidden with it.
+
+## [1.159.0] - 2026-12-19
+
+### Added
+
+- Copy the gitignored files listed in a project's `.worktreeinclude` into new worktrees, and show worktree setup failures (file copies, `postCreate` hooks, a worktree that could not be created) at the top of the session's chat.
+
+### Changed
+
+- Create worktrees without blocking the Bridge. Creating one in a large repository used to stop every other session, the app connection and bots until it finished (minutes for 12GB of tracked files), and bot workers started in a row could fail.
+- On macOS, fill a new worktree by cloning the unchanged tracked files of the main checkout (APFS clones), so it takes almost no extra disk space. Set `BRIDGE_WORKTREE_CLONE=0` to check every file out instead.
+- Skip ignored directories that no `.worktreeinclude` pattern points into.
+
+### Fixed
+
+- Bot workers started at the same time no longer get the same name while their worktrees are created.
+- Log the underlying error when a bot worker operation fails; the chat still shows only the error code.
+
+## [1.158.0] - 2026-12-19
+
+### Added
+
+- Add `sync_file_index` / `file_index_sync` (`file_index_sync_v1`) with revisioned delta sync and up to 100,000 visible project paths so large repositories no longer drop files past the 5,000-entry `file_list` cap.
+- Add `check_local_bridge` and `open_file_local` for local macOS Bridges to open project files in the default macOS app, with safety guards blocking executables, scripts, and app bundles.
+
+### Fixed
+
+- Skip the ignored-file scan in `list_files` once visible entries reach `maxEntries`, avoiding wasted traversal on large repositories while keeping truncation reporting accurate.
+
+## [1.157.0] - 2026-12-15
+
+### Added
+
+- Share worker launch defaults (permissions, model and reasoning effort) across all bots per provider. A bot's own setting takes precedence, then the shared default, then the built-in default.
+
+### Fixed
+
+- Keep the reply of a bot worker that removed its own worktree before its final answer, as a worker does after merging its branch. The reply was recorded as a failure and the completed session stayed open.
+
+## [1.156.1] - 2026-12-15
+
+### Changed
+
+- Pin `@anthropic-ai/claude-agent-sdk` to 0.3.346 (Claude Code 2.1.346). 0.3.347 asks for approval on every read-only Bash command that contains `$`, brackets or non-ASCII text, with no "always allow" option, and the previous `^` range let fresh installs pick it up.
+- Send the Claude sandbox setting to Claude Code over stdin instead of a `--settings` command-line flag.
+
+### Fixed
+
+- Update `ws` to 8.23.2, which fixes two remote denial-of-service vulnerabilities (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr).
+
+## [1.156.0] - 2026-12-14
+
+### Added
+
+- Persist and synchronize bot display order across Bridge clients.
+- Support progressive previews for cloud pet icons before selection.
+- Warn in `doctor` when a launchd or systemd service still references legacy `@ccpocket/bridge`, and print a deprecation warning at startup when launched via `@ccpocket/bridge`.
+
+### Fixed
+
+- Enrich session link workspace metadata and include the provider session ID when resuming sessions.
+
+## [1.155.0] - 2026-12-14
+
+### Added
+
+- Bot advanced settings: choose the bot's own permission level (Codex Auto Review or Full access, Antigravity Auto or Bypass All) and per-provider model, effort and permission defaults for the workers it starts. Applied to new workers and to resumed stopped sessions. Advertised as `bot_permissions_v1`; older apps keep the existing settings.
+
+### Fixed
+
+- Codex sessions now report background terminals and subagents while the turn that started them is still running, including multi-agent v2 subagents, and seed already-running terminals when an idle thread is resumed.
+
+## [1.154.0] - 2026-12-14
+
+### Added
+
+- Bots can save a multiline preference as one ordered note, combine related notes without asking you to resend them, and clean up duplicates or clearly withdrawn notes during chat.
+
+### Fixed
+
+- Codex warnings and automatic approval notices no longer hide a successful worker reply.
+- Bots distinguish unsent follow-ups from retries of the same request while a worker is busy and explain how to send the message again.
+
+## [1.153.0] - 2026-12-14
+
+### Added
+
+- Recurring bot reports can start a new worker in the scheduled project for tasks authorized by the saved instructions. Starts go through provider review and the usual worker limits. Script output is treated as untrusted data. One-time runs, test runs and reports with `BRIDGE_BOT_AUTO_EXECUTE=0` cannot start workers.
+
+## [1.152.0] - 2026-12-14
+
+### Added
+
+- Recurring bot jobs can revise their own prompt or script once per run when reporting results or recovering from repeated script failures. The revision takes effect on the next run and keeps the same project, schedule and job type.
+
+### Changed
+
+- Codex and Antigravity bots use the provider's Auto review and ask you when the provider requires a manual decision. The next chat starts a fresh provider thread with your saved memory and visible chat history preserved.
+- Bots now carry out worker, project and schedule actions within their assigned scope without a separate Sozoro approval, including during voice calls. Set `BRIDGE_BOT_AUTO_EXECUTE=0` to require approval for these actions and disable automatic job revisions.
+
+### Fixed
+
+- Retried messages and queued attachments keep their identities across reconnects. Delivery checks wait for pending history so delayed replies and retries no longer appear as missing or duplicate messages.
+- Loading older messages no longer skips turns at the edge of a trimmed conversation. Codex history snapshots also avoid duplicate entries.
+- Antigravity restores earlier messages and tool activity after compaction when the session log matches. Replayed images are matched to their generation reports so reference images no longer appear as generated results.
+
+## [1.151.0] - 2026-12-13
+
+### Added
+
+- Bots can pass selected images from the current chat turn to Codex and Antigravity workers when starting, messaging or resuming them. Approval requests include the image count and small previews. Older apps cannot approve requests that include images.
+- Apps can mark a single worker alert as resolved by sending `operationId` with `dismissIssue`. Other worker alerts, the bot's own errors and chat history are kept. A resolved interrupted worker no longer appears as incomplete work.
+
+## [1.150.0] - 2026-12-13
+
+### Changed
+
+- One file access setting now covers preview, Markdown images, downloads, sharing and same-Mac Finder reveal. By default these work only inside `BRIDGE_ALLOWED_DIRS`. Turning on `fileDownloadAllowAllPaths` (`BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS=1`) allows all of them outside those folders. An existing opt-in keeps its value.
+- `readOnlyDirs` and `BRIDGE_READONLY_DIRS` are retired and ignored. The temporary folder and Antigravity artifact folders no longer get read access by default. Turn on the file access setting to view files there.
+
+## [1.149.0] - 2026-12-13
+
+### Added
+
+- Bots can close a Codex or Antigravity worker one minute after the worker marks its assignment complete. The worker stays open if it is waiting for input, has pending replies or proposals, or the bot's settings change. Turn this off per bot with the new auto-close setting.
+- The bot icon picker includes Codex Pets saved to your Codex account. The Bridge caches the pet list and sprite sheets per account so icons still load when Codex is briefly unavailable.
+
+### Changed
+
+- Bot icons no longer read pets from the local `~/.codex/pets` folder. Use pets saved to your Codex account instead.
+
+## [1.148.0] - 2026-12-13
+
+### Added
+
+- Apps can dismiss a bot alert across connected devices while preserving chat history and the ability to resume interrupted work. A dismissal only applies to the alert the user saw.
+
+### Fixed
+
+- Interrupted bot turns now leave a message in chat. Reading the corresponding failure message clears the bot error without requiring another request.
+
+## [1.147.0] - 2026-12-13
+
+### Added
+
+- Bots can start a worker in one registered folder of a multi-folder project and keep that scope when resuming the work.
+- Session history can be filtered by launch origin or by bot before pagination. The Bridge also reports worker failures and interruptions to the app.
+
+### Fixed
+
+- Restarting the Bridge during a bot request now records the interruption as a restart. The app can distinguish it from disabling bots.
+
+## [1.146.0] - 2026-12-13
+
+### Added
+
+- Bots can find existing subfolders inside assigned projects and include them in proposed changes to multi-folder projects. One-time sharing still covers only the folders you select.
+
+### Changed
+
+- Bots explain how to assign projects before requesting work and how to follow up from a report. After dispatching a task, they are prompted to acknowledge it briefly and leave the result for the worker report.
+
+### Fixed
+
+- Match a restarted worker to its original conversation and project before offering a follow-up.
+- Keep the worker's worktree on follow-up reports so file links open the correct copy. A pending request needs a new review if the checkout changes.
+
+## [1.145.0] - 2026-12-13
+
+### Added
+
+- Bots can find and resume eligible Codex and Antigravity conversations after a Bridge restart. New workers use your naming preferences or a number unique to the bot.
+- Send images and sketches to bots, plus PDFs, audio and video when supported by Antigravity.
+- Bots can explain Sozoro features and propose changes to multi-folder projects. You can share extra projects for a single request without granting access to their sessions.
+
+### Changed
+
+- In regular chat, bots can start workers within their assigned scope and continue previously authorized sessions without an approval card. Worker permissions still apply. Set `BRIDGE_BOT_AUTO_EXECUTE=0` to require confirmation for every delegation.
+- Bots pass goals and constraints to workers and let them follow the instructions in each repository.
+
+## [1.144.0] - 2026-12-13
+
+### Added
+
+- Support bot personas (`bot_persona_v1`, stored in `SOUL.md` and injected into chats, reports, and calls) and flexible recurring or one-shot schedules (`bot_schedules_v1`) with automatic migration from legacy watches.
+
+### Changed
+
+- Switch the session MCP server name from `ccpocket` to `sozoro` (`mcp__sozoro__*`) and update session messaging and handoff markers to `[sozoro ...]`, while still accepting legacy `mcp__ccpocket__*` tool names and `[ccpocket ...]` markers in transcripts and Lite mode.
+
+### Fixed
+
+- Resolve bot worker replies during active turns and by flexible target matching.
+- Inherit saved provider permissions when starting bot workers.
+- Report Antigravity sessions as waiting while a turn pauses for background work.
+
+## [1.143.0] - 2026-12-13
+
+### Added
+
+- Bots can remember their role, your preferences and facts learned from assigned projects. You can review and remove individual memories in the app.
+- Choose a model and a supported reasoning level for each Codex or Antigravity bot. Changes take effect on the next request or call. Returning to provider defaults keeps the existing conversation.
+- Assign individual folders alongside registered projects and preview Codex Pets before choosing an icon.
+
+### Changed
+
+- Bots are enabled by default on the Bridge. An explicit `BRIDGE_BOTS=0` still disables them. Each device controls whether it shows bots, and unused bot services stay idle.
+
+### Fixed
+
+- Match each session to a single assignment that covers all its folders. Prefer an assigned folder for a single-folder session without an explicit project, so replies and project memories stay with the right assignment.
+
+## [1.142.0] - 2026-12-12
+
+### Added
+
+- Enable bots with `BRIDGE_BOTS=1` or the Bridge settings. Bots can check progress in assigned projects, delegate work to Codex and Antigravity sessions, and report changes through watches. Bots are off by default.
+- Keep request history and received replies across restarts. Flag interrupted requests for review. Recent and pinned workers retain links to the original bot request.
+- Send immediate follow-ups to running workers without asking for a separate reply, even while the first request is pending.
+- Try voice calls with Codex bots by also setting `BRIDGE_BOT_CALLS=1`. Calls require an account with access to the experimental Codex Realtime API.
+- Claude and Antigravity sessions can post optional questions with `ask_user_async` and continue working, even when session messaging is disabled.
+
+### Fixed
+
+- Preserve Codex permissions when resuming a thread without saved permission details.
+- Start naming Codex sessions on the first response and retry failed title generation.
+- Avoid duplicating Codex questions when restoring a conversation.
+
+## [1.141.0] - 2026-12-12
+
+### Added
+
+- Let clients stop a Claude turn and background tasks independently. Older clients retain the previous behavior.
+- Include temporary and Antigravity artifact directories in the default read-only folders.
+
+### Changed
+
+- Update the Claude Agent SDK to 0.3.341.
+- Keep command descriptions on the latest Claude initialization in history to reduce duplicate data.
+
+### Fixed
+
+- Apply only the SDK's suggested rules for Always Allow and support switching a running session to bypass permissions.
+- Resume the same conversation outside plan mode after Accept & Clear. Preserve fallback model, turn limits and budget limits across restarts.
+- Report API failures correctly, attribute costs to the right turn after errors or resumes, and avoid holding input for API key rate limits or requests served through overage.
+- Preserve steered prompts and escaped titles in history, recover names and activity from long transcripts, and remove entries for deleted transcripts.
+
+## [1.140.1] - 2026-12-12
+
+### Fixed
+
+- Use Codex thread recency for recent session timestamps and ordering so resuming a conversation without sending a message no longer moves it to the top on supported app-servers.
+
+## [1.140.0] - 2026-12-12
+
+### Added
+
+- Show Codex asynchronous questions and choices, subagent activity, sleep and image-view events in live conversations and restored history.
+
+### Fixed
+
+- Apply web search and workspace network preferences through app-server thread configuration. Older clients no longer implicitly grant network access, and a running thread that retains network access after it was disabled is rejected.
+- Use individual item timestamps when restoring paginated Codex history and normalize unsupported reasoning levels for GPT-6.3 Astra.
+
+## [1.139.1] - 2026-12-12
+
+### Fixed
+
+- Codex sessions could disconnect at startup when the remote plugin catalog exceeded the Bridge's 64 Mi-character response limit. Plugin completion now queries only local marketplaces.
+
+## [1.139.0] - 2026-12-12
+
+### Added
+
+- File Peek: `read_file` takes an optional `largeImageUrl: true`. With it, an image over the 5 MB inline limit (up to 64 MB, not SVG) comes back as a `mediaUrl` served over HTTP instead of the "Image too large" error, so 360° panoramas open. Apps that do not send the flag keep getting the error, and older Bridges ignore it. Details in `docs/panorama-preview.md`.
+
+### Changed
+
+- Images found in agent output (`![label](path)` and image paths) are read up to 32 MB (was 10 MB). The image store now also drops the least recently used images once they total over 256 MB, besides the 100-image cap.
+
+## [1.138.0] - 2026-12-11
+
+### Added
+
+- Sessions start with the environment your login shell (zsh, bash or fish) gives in the project directory, read again at each session start. A tool upgraded after the Bridge started, or a version the project pins (mise, nvm, direnv), reaches new Claude, Codex and Antigravity sessions and the MCP servers they start, without restarting the Bridge. Before, sessions kept the environment of the moment the Bridge started, so an upgrade that removed a versioned install path left them without the tool. On by default on macOS and Linux; `BRIDGE_SESSION_SHELL_ENV=0` turns it off. Details in `docs/session-shell-env.md`.
+
+### Changed
+
+- With the session environment, Bridge settings (`BRIDGE_*`, `SOZORO_*`, `CCPOCKET_*`) and agent credentials and provider switches (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*`, `GEMINI_*`, `ANTIGRAVITY_*`, `AWS_REGION`) keep the values the Bridge started with; changing them still needs a Bridge restart. The `codex` and `agy` commands are still looked up on the Bridge's own `PATH`.
+- Codex sessions on a shared app-server (`BRIDGE_CODEX_APP_SERVER_MODE=managed` or `external`) and the Bridge's own probes (model lists, usage, session listing) keep the Bridge environment.
+
+## [1.137.0] - 2026-12-11
+
+### Added
+
+- Session messaging: `steer_session_messages { sessionId, itemId? }` sends the waiting messages of a session right away, on the user's request: into the running turn when the session is working, as a new turn when it is idle. It resets the count of agent-started turns. When the session cannot take them (waiting for approval, usage limit, handoff) the request fails with `session_message_steer_failed` and the messages stay in the inbox.
+
+### Changed
+
+- Session messaging: a message for a working session goes into its running turn whatever its kind (`message`, `notice`, `reply`, `failure`), instead of waiting for the turn to end. Before, only notices (`expect_reply: false`) did. A `message` that joins a running turn gets no automatic reply: its footer tells the receiver to answer with `send_message` if a reply is needed, that answer arrives as a `reply`, and the sender gets no failure report if the receiver stops without answering.
+- Session messaging: messages that waited (approval, compaction) go into the turn as soon as the session works again, and the user's queued input for the next turn no longer holds them back.
+- Session messaging: the result of `send_message` for a queued message no longer promises a reply: it says that none comes back by itself when the message joins a running turn.
+- Session messaging: a session can send another message to a session that has not answered the previous one yet.
+- Session messaging: the limit of agent-started turns between two user inputs is 24 (was 8), and a session can have 50 messages waiting (was 20).
+
+### Fixed
+
+- Session messaging: when a session stopped while the user's "send now" was waiting for the agent and the agent had not taken the messages, their senders were not told. They get the same failure report as for messages left in the inbox.
+- Session messaging: a "send now" that fell back to starting a turn could push the count of agent-started turns over the limit.
+
+## [1.136.0] - 2026-12-10
+
+### Added
+
+- Session messaging: a session of another project can be messaged once the user mentions it. When the user writes `@name` (or `@name (id)`) in a session, that session and the named one can list, message and read each other until one of them stops. Sessions of one project see each other as before. Only the user's own input is read: a mention inside a message from another session, or inside a prompt the Bridge wrote, opens nothing. Advertised via `session_messaging_any_project_v1`.
+
+### Changed
+
+- Session messaging: `list_sessions` shows each session's project roots and lists the sessions of the caller's project first. The candidates in an unknown or ambiguous recipient error name the project too, and the results tell the agent how a session of another project becomes addressable.
+
+## [1.135.0] - 2026-12-09
+
+### Added
+
+- Antigravity: added shared permission rule management (`~/.gemini/config/config.json`'s `userSettings.globalPermissionGrants.{allow,ask,deny}`) and Bridge-side approval history (`~/.ccpocket/antigravity-approval-history.json`) across all tool actions (`command`, `mcp`, `read_file`, `write_file`, `read_url`, `execute_url`, `download_url`), advertised via `antigravity_permissions_v1` (`get_antigravity_permissions`, `update_antigravity_permission`, `dismiss_antigravity_approval_history`).
+
+## [1.134.0] - 2026-12-09
+
+### Added
+
+- Antigravity: added PDF, audio, and video attachment support for Antigravity 1.5.27 sessions (`session_input` media attachments forwarded to ACP multimodal prompts).
+
+### Changed
+
+- Antigravity: opted the session messaging MCP server into eager loading (`eagerMcpServers` on `agy` 1.5.26+) so session messaging tools are available immediately on session start.
+
+### Fixed
+
+- Sessions: attached pending resume workspaces before sending the initial `session_list` snapshot so resumed sessions report their workspace immediately.
+
 ## [1.133.0] - 2026-12-08
 
 ### Added

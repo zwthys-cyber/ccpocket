@@ -16,10 +16,12 @@ import type {
 } from "./parser.js";
 import {
   createCodexTransport,
+  StdioCodexTransport,
   buildCodexSpawnSpec,
   type CodexTransport,
 } from "./codex-transport.js";
-import { compactCodexHistoryItem } from "./codex-history.js";
+import type { SessionEnvResolver } from "./session-shell-env.js";
+import { codexActivity, codexAgentContent, CodexHistoryRetainer } from "./codex-history.js";
 import { codexThreadToSessionHistory } from "./sessions-index.js";
 import { codexCliJoinTarget } from "./codex-app-server-config.js";
 import {
@@ -45,6 +47,22 @@ const COMPLETION_FETCH_COOLDOWN_MS = 1000;
 const ARCHIVE_RPC_TIMEOUT_MS = 15_000;
 const MAX_STDOUT_LINE_CHARS = 64 * 1024 * 1024;
 const MAX_RETAINED_HISTORY_CHARS = 64 * 1024 * 1024;
+const stubbedItemIdsByThread = new WeakMap<object, ReadonlySet<string>>();
+
+function withStubbedItemIds(
+  thread: Record<string, unknown>,
+  retainer: CodexHistoryRetainer,
+): Record<string, unknown> {
+  stubbedItemIdsByThread.set(thread, retainer.stubbedItemIds);
+  return thread;
+}
+
+/** Item ids whose tool output `readThread` shortened, if known. */
+export function codexStubbedItemIds(
+  thread: object,
+): ReadonlySet<string> | undefined {
+  return stubbedItemIdsByThread.get(thread);
+}
 const UNKNOWN_AGENT_ITEM_ID = "__unknown_agent_message__";
 const CODEX_CLI_NOT_FOUND_MESSAGE =
   "Codex CLI is not installed or not available on PATH on the Bridge machine. Install it with `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, then restart Bridge.";
@@ -70,13 +88,25 @@ export interface CodexStartOptions {
   autoReviewDisabledByPolicy?: boolean | null;
   /** Bridge tools for talking to other sessions (docs/session-messaging.md). */
   sessionTools?: SessionToolHost;
+  /** Internal, never accepted from a start message. */
+  coordinator?: {
+    auto?: boolean;
+    fullAccess?: boolean;
+    scheduleServer?: import("./session-tool-relay.js").SessionToolServerSpec;
+    instructions: string;
+    voice?: boolean;
+    ephemeral?: boolean;
+    restoreModelDefaults?: boolean;
+  };
 }
 
 export interface CodexProcessEvents {
+  realtime: [method: string, params: Record<string, unknown>];
   message: [ServerMessage];
   status: [ProcessStatus];
   exit: [number | null];
   input_ready: [];
+  thread_name: [name: string];
   usage_limit: [retryAt?: number];
 }
 
@@ -145,6 +175,7 @@ export interface CodexThreadSummary {
   preview: string;
   createdAt: number;
   updatedAt: number;
+  recencyAt?: number;
   cwd: string;
   agentNickname: string | null;
   agentRole: string | null;
@@ -298,6 +329,7 @@ export interface CodexConfigRequirements {
 
 export interface CodexModelMetadata {
   model: string;
+  isDefault?: boolean;
   supportedReasoningEfforts: string[];
   defaultReasoningEffort?: string;
   supportedServiceTiers: string[];
@@ -338,6 +370,12 @@ function codexAppServerStartError(
 
 export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   private transport: CodexTransport | null = null;
+  /**
+   * Set for agent sessions: the environment each launch gets, read from the
+   * user's shell in the project directory. Unset for probes, which run on the
+   * Bridge environment.
+   */
+  sessionEnvResolver: SessionEnvResolver | null = null;
   private stoppedTransport: Promise<void> | null = null;
   private reloadingProject = false;
   private launchOptions: CodexStartOptions | undefined;
@@ -741,9 +779,15 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     await this.request("thread/archive", { threadId }, ARCHIVE_RPC_TIMEOUT_MS);
   }
 
+  /**
+   * Read a thread with its items. Tool output before the latest context
+   * compaction is shortened (see `CodexHistoryRetainer`); pass the item ids
+   * of a transcript page in [options.fullItemIds] to keep them in full.
+   */
   async readThread(
     threadId: string,
     includeTurns = true,
+    options: { fullItemIds?: ReadonlySet<string> } = {},
   ): Promise<Record<string, unknown>> {
     const response = (await this.request("thread/read", {
       threadId,
@@ -765,7 +809,11 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         turn.items = [];
         byId.set(turn.id, turn);
       }
-      let retainedChars = JSON.stringify(turns).length;
+      const retainer = new CodexHistoryRetainer(
+        MAX_RETAINED_HISTORY_CHARS,
+        options.fullItemIds,
+        JSON.stringify(turns).length,
+      );
       await this.readHistoryPages("thread/items/list", {
         threadId, limit: 10, sortDirection: "asc",
       }, (entries) => {
@@ -777,14 +825,14 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           if (!item || !turn) {
             throw new Error("Codex history changed while reading; retry opening the session");
           }
-          const compacted = compactCodexHistoryItem(item);
-          retainedChars += compacted.chars;
-          this.checkHistorySize(retainedChars);
-          (turn.items as unknown[]).push(compacted.item);
+          for (const key of ["startedAtMs", "completedAtMs"]) {
+            if (typeof entry?.[key] === "number") item[key] = entry[key];
+          }
+          retainer.push(turn.items as unknown[], item);
         }
       });
       for (const turn of turns) turn.itemsView = "full";
-      return { ...thread, turns };
+      return withStubbedItemIds({ ...thread, turns }, retainer);
     } catch (err) {
       if (
         err instanceof CodexRpcError && err.code === -32600 &&
@@ -801,7 +849,12 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     }
 
     try {
-      return { ...thread, turns: await this.readTurnPages(threadId, "full") };
+      const retainer = new CodexHistoryRetainer(
+        MAX_RETAINED_HISTORY_CHARS,
+        options.fullItemIds,
+      );
+      const turns = await this.readTurnPages(threadId, "full", retainer);
+      return withStubbedItemIds({ ...thread, turns }, retainer);
     } catch (err) {
       if (!(err instanceof CodexRpcError) || err.code !== -32601) throw err;
     }
@@ -810,36 +863,33 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     })) as Record<string, unknown>;
     const legacyThread = asRecord(legacy.thread);
     if (!legacyThread) throw new Error("thread/read returned no thread");
+    const retainer = new CodexHistoryRetainer(
+      MAX_RETAINED_HISTORY_CHARS,
+      options.fullItemIds,
+    );
     if (Array.isArray(legacyThread.turns)) {
-      let chars = 0;
       for (const rawTurn of legacyThread.turns) {
         const turn = asRecord(rawTurn);
         if (!turn || !Array.isArray(turn.items)) continue;
-        turn.items = turn.items.map((rawItem) => {
+        const source = turn.items;
+        const items: unknown[] = [];
+        turn.items = items;
+        for (const rawItem of source) {
           const item = asRecord(rawItem);
-          if (!item) return rawItem;
-          const compacted = compactCodexHistoryItem(item);
-          chars += compacted.chars;
-          this.checkHistorySize(chars);
-          return compacted.item;
-        });
+          if (item) retainer.push(items, item);
+          else items.push(rawItem);
+        }
       }
     }
-    return legacyThread;
-  }
-
-  private checkHistorySize(chars: number): void {
-    if (chars > MAX_RETAINED_HISTORY_CHARS) {
-      throw new Error("Codex display history exceeds the Bridge 64 Mi-character limit");
-    }
+    return withStubbedItemIds(legacyThread, retainer);
   }
 
   private async readTurnPages(
     threadId: string,
     itemsView: "notLoaded" | "full",
+    retainer = new CodexHistoryRetainer(MAX_RETAINED_HISTORY_CHARS),
   ): Promise<Record<string, unknown>[]> {
     const turns: Record<string, unknown>[] = [];
-    let retainedChars = 0;
     await this.readHistoryPages("thread/turns/list", {
       threadId, limit: itemsView === "full" ? 1 : 50,
       sortDirection: "asc", itemsView,
@@ -847,14 +897,19 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       for (const rawTurn of data) {
         const turn = asRecord(rawTurn);
         if (!turn) throw new Error("thread/turns/list returned an invalid turn");
-        if (itemsView === "full" && Array.isArray(turn.items)) {
-          turn.items = turn.items.map((rawItem) => {
+        const source = itemsView === "full" && Array.isArray(turn.items)
+          ? turn.items
+          : undefined;
+        if (source) turn.items = [];
+        retainer.addChars(JSON.stringify(turn).length);
+        if (source) {
+          const items = turn.items as unknown[];
+          for (const rawItem of source) {
             const item = asRecord(rawItem);
-            return item ? compactCodexHistoryItem(item).item : rawItem;
-          });
+            if (item) retainer.push(items, item);
+            else items.push(rawItem);
+          }
         }
-        retainedChars += JSON.stringify(turn).length;
-        this.checkHistorySize(retainedChars);
         turns.push(turn);
       }
     });
@@ -1022,18 +1077,21 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     return { threadId, thread };
   }
 
+  private threadSortKey = "recency_at";
+
   async listThreads(
     params: {
       limit?: number;
       cursor?: string | null;
+      byUpdate?: boolean;
       cwd?: string;
       searchTerm?: string;
       modelProviders?: string[];
       sourceKinds?: CodexThreadSourceKind[];
     } = {},
   ): Promise<{ data: CodexThreadSummary[]; nextCursor: string | null }> {
-    const result = (await this.request("thread/list", {
-      sortKey: "updated_at",
+    const list = (sortKey: string) => this.request("thread/list", {
+      sortKey,
       archived: false,
       ...(params.limit != null ? { limit: params.limit } : {}),
       ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
@@ -1045,7 +1103,16 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         : {}),
       ...(params.cwd ? { cwd: params.cwd } : {}),
       ...(params.searchTerm ? { searchTerm: params.searchTerm } : {}),
-    })) as { data?: unknown[]; nextCursor?: unknown };
+    });
+    const sortKey = params.byUpdate ? "updated_at" : this.threadSortKey;
+    const result = await list(sortKey).catch((error: unknown) => {
+      // Older app-servers reject the new enum variant. Keep the same sort
+      // on subsequent pages so the cursor stays valid.
+      if (params.cursor || sortKey !== "recency_at" ||
+          !/recency_at|invalid (request|params|parameters)|-32602/i.test(String(error))) throw error;
+      this.threadSortKey = "updated_at";
+      return list(this.threadSortKey);
+    }) as { data?: unknown[]; nextCursor?: unknown };
 
     const data = Array.isArray(result.data)
       ? result.data.map((entry) => toCodexThreadSummary(entry))
@@ -1091,6 +1158,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           const serviceTierMetadata = extractCodexServiceTierMetadata(raw);
           models.push({
             model,
+            ...(raw.isDefault === true ? { isDefault: true } : {}),
             supportedReasoningEfforts: extractReasoningEfforts(raw),
             defaultReasoningEffort:
               typeof raw.defaultReasoningEffort === "string"
@@ -1139,14 +1207,16 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     void this.bootstrap(projectPath, options);
   }
 
-  async initializeOnly(projectPath: string, timeoutMs?: number): Promise<void> {
+  async initializeOnly(projectPath: string, timeoutMs?: number, privateServer = false): Promise<void> {
     if (this.transport) {
       this.stop();
     }
     this.resetReadiness();
     try {
       this.prepareLaunch(projectPath);
-      this.launchAppServer(projectPath);
+      // A dedicated reader has no editor to receive completion updates.
+      if (privateServer) this._projectPath = null;
+      this.launchAppServer(projectPath, undefined, privateServer);
       await this.initializeRpcConnection(timeoutMs);
       this.setStatus("idle");
       this.resolveReadiness();
@@ -1154,6 +1224,35 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       this.rejectReadiness(error);
       throw error;
     }
+  }
+
+  async readPetAccount(timeoutMs: number) {
+    const result = asRecord(await this.request("account/read", { refreshToken: false }, timeoutMs));
+    const user = result?.userId;
+    const workspace = asRecord(result?.workspaceRouting)?.chatgptAccountId;
+    if (asRecord(result?.account)?.type !== "chatgpt" ||
+        typeof user !== "string" || !user || typeof workspace !== "string" || !workspace) {
+      throw new Error("Cannot identify Pets account");
+    }
+    return { user, workspace };
+  }
+
+  /** MCP requires a thread. Never start a model turn or attach to a user thread. */
+  async startPetReader(timeoutMs: number) {
+    const response = asRecord(await this.request("thread/start", {
+      ephemeral: true, sandbox: "read-only", approvalPolicy: "never",
+    }, timeoutMs));
+    const threadId = asRecord(response?.thread)?.id;
+    if (typeof threadId !== "string") throw new Error("Missing Pets thread");
+    return async (tool: "pets.list_pets" | "pets.get_pet_download_link",
+      args: Record<string, unknown>, timeout: number) => {
+      const result = asRecord(await this.request("mcpServer/tool/call", {
+        threadId, server: "codex_apps", tool, arguments: args,
+      }, timeout));
+      const data = asRecord(result?.structuredContent);
+      if (result?.isError || !data) throw new Error("Pets unavailable");
+      return data;
+    };
   }
 
   async trustProject(projectPath: string): Promise<void> {
@@ -1354,6 +1453,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   private launchAppServer(
     projectPath: string,
     options?: CodexStartOptions,
+    privateServer = false,
   ): void {
     const sandboxLog = options?.sandboxMode ?? "config";
     const approvalLog = options?.approvalPolicy ?? "config";
@@ -1362,7 +1462,9 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       `[codex-process] Starting app-server (cwd: ${projectPath}, sandbox: ${sandboxLog}, approval: ${approvalLog}, reviewer: ${reviewerLog}, model: ${options?.model ?? "default"}, collaboration: ${this._collaborationMode})`,
     );
 
-    const transport = createCodexTransport(projectPath, this.platform, this.isCatalogClient && readCodexAppServerMode() !== "external");
+    const transport = privateServer || options?.coordinator
+      ? new StdioCodexTransport(this.platform)
+      : createCodexTransport(projectPath, this.platform, this.isCatalogClient && readCodexAppServerMode() !== "external");
     this.transport = transport;
 
     transport.on("data", (chunk: string) => {
@@ -1410,7 +1512,12 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       this.emit("exit", code);
     });
 
-    transport.start(projectPath);
+    const sessionEnv = this.sessionEnvResolver?.(projectPath);
+    if (sessionEnv && sessionEnv !== process.env) {
+      transport.start(projectPath, sessionEnv);
+    } else {
+      transport.start(projectPath);
+    }
   }
 
   interrupt(): void {
@@ -2182,8 +2289,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
 
       const threadParams: Record<string, unknown> = {
         cwd: projectPath,
-        experimentalRawEvents: false,
-        persistExtendedHistory: true,
+        ...(options?.threadId ? {} : { experimentalRawEvents: false }),
+        persistExtendedHistory: true, // Older servers only.
       };
       if (requestedApprovalPolicy) {
         threadParams.approvalPolicy = requestedApprovalPolicy;
@@ -2228,18 +2335,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         // not the top-level thread/start payload.
         threadConfig.model_reasoning_effort = requestedReasoningEffort;
       }
-      if (
-        options?.networkAccessEnabled !== undefined &&
-        threadParams.permissions === undefined
-      ) {
-        threadParams.sandboxPolicy = {
-          type: normalizeSandboxMode(options?.sandboxMode ?? "workspace-write"),
-          networkAccess: options.networkAccessEnabled,
-        };
-      }
-      if (options?.webSearchMode) {
-        threadParams.webSearchMode = options.webSearchMode;
-      }
+      if (options?.webSearchMode) threadConfig.web_search = options.webSearchMode;
 
       const method = options?.threadId ? "thread/resume" : "thread/start";
       this.sessionTools = options?.sessionTools ?? null;
@@ -2247,7 +2343,6 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         threadParams.threadId = options.threadId;
         threadParams.excludeTurns = true;
       } else {
-        threadParams.experimentalRawEvents = false;
         // Dynamic tools are fixed when the thread is created: Codex keeps
         // them across resumes and ignores them on thread/resume.
         if (options?.sessionTools) {
@@ -2261,17 +2356,64 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           );
         }
       }
-      threadParams.persistExtendedHistory = true;
+
       if (options?.profile) {
         threadConfig.profile = options.profile;
+      }
+      if (options?.coordinator) {
+        const { config } = await this.request("config/read", {
+          cwd: projectPath, includeLayers: false,
+        }) as { config: Record<string, unknown> };
+        // Omitting the model on resume keeps the thread's prior override.
+        // Resolve the provider default only when the user has cleared it.
+        if (options.coordinator.restoreModelDefaults && options.threadId && !requestedModel) {
+          const defaultModel = sanitizeCodexModel(config.model) ??
+            (await this.listAvailableModelMetadata()).find((model) => model.isDefault)?.model;
+          if (!defaultModel) throw new Error("Codex did not report a default model.");
+          threadParams.model = defaultModel;
+        }
+        threadParams.developerInstructions = options.coordinator.instructions;
+        if (options.coordinator.auto && autoReviewDisabled) throw new Error("Bot Auto Review disabled by policy.");
+        if ((!options.coordinator.auto && !options.coordinator.fullAccess) || options.coordinator.ephemeral) {
+          // An empty map would be merged with inherited servers.
+          threadConfig.mcp_servers = Object.fromEntries(
+            Object.keys(config.mcp_servers ?? {}).map(key => [key, { enabled: false }]),
+          );
+          threadConfig.features = Object.fromEntries([
+            "shell_tool", "unified_exec", "hooks", "apps", "plugins", "computer_use",
+            "browser_use", "multi_agent", "multi_agent_v2", "image_generation",
+            "view_image", "goals", "memories", "code_mode", "in_app_browser",
+            "remote_plugin", "skill_mcp_dependency_install", "default_mode_request_user_input",
+          ].map(key => [key, false]));
+          threadConfig.web_search = "disabled";
+          threadParams.environments = [];
+        }
+        const server = options.coordinator.scheduleServer;
+        if (server) {
+          threadConfig.mcp_servers = {
+            ...(threadConfig.mcp_servers ?? {}),
+            sozoro_schedule: {
+              command: server.command, args: server.args,
+              env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
+              tools: Object.fromEntries(server.toolNames.map(name => [name, { approval_mode: "prompt" }])),
+            },
+          };
+        }
+        if (options.coordinator.voice || options.coordinator.ephemeral) threadParams.ephemeral = true;
       }
       const writableRoots = await this.resolveWritableRootsConfig(
         projectPath,
         options?.additionalWritableRoots,
       );
-      if (writableRoots) {
+      // thread/start and thread/resume ignore top-level sandboxPolicy.
+      const networkAccess =
+        requestedSandboxMode === "workspace-write" &&
+        effectiveCodexPermissionsMode !== "custom" && !options?.profile
+          ? options?.networkAccessEnabled : undefined;
+      if (writableRoots || networkAccess !== undefined) {
         threadConfig.sandbox_workspace_write = {
-          writable_roots: writableRoots,
+          ...(writableRoots ? { writable_roots: writableRoots } : {}),
+          ...(networkAccess !== undefined ? { network_access: networkAccess } : {}),
         };
       }
       if (Object.keys(threadConfig).length > 0) {
@@ -2298,6 +2440,30 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       }
       const resolvedSettings =
         extractResolvedSettingsFromThreadResponse(response);
+      if (options?.coordinator?.auto && (
+        resolvedSettings.sandboxMode !== (options.coordinator.ephemeral ? "read-only" : "workspace-write") ||
+        resolvedSettings.approvalPolicy !== "on-request" ||
+        resolvedSettings.approvalsReviewer !== "auto_review" ||
+        (options.threadId && options.threadId !== threadId)
+      )) throw new Error("Codex did not confirm bot Auto Review.");
+      if (options?.coordinator?.fullAccess && (
+        resolvedSettings.sandboxMode !== (options.coordinator.ephemeral ? "read-only" : "danger-full-access") ||
+        resolvedSettings.approvalPolicy !== "never" ||
+        (options.threadId && options.threadId !== threadId)
+      )) throw new Error("Codex did not confirm bot Full Access.");
+      if (options?.coordinator && !options.coordinator.auto && !options.coordinator.fullAccess && (
+        resolvedSettings.sandboxMode !== "read-only" ||
+        resolvedSettings.networkAccessEnabled !== false ||
+        resolvedSettings.approvalPolicy !== "never" ||
+        (options.threadId && options.threadId !== threadId)
+      )) throw new Error("Codex did not confirm a read-only bot sandbox.");
+      // Rejoining a running thread can preserve its previous sandbox.
+      if (networkAccess === false && (
+        resolvedSettings.networkAccessEnabled === true ||
+        resolvedSettings.sandboxMode === "danger-full-access"
+      )) {
+        throw new Error("Codex retained network access despite the workspace restriction. Start a new thread or close the running thread before resuming.");
+      }
       const activeApprovalPolicy =
         resolvedSettings.approvalPolicy ?? requestedApprovalPolicy;
       const resolvedApprovalsReviewer = autoReviewDisabled
@@ -2407,11 +2573,19 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       this.setStatus("idle");
       this.resolveReadiness();
 
-      // Fetch completion entities in background (non-blocking).
+      if (options?.coordinator) return await this.runInputLoop(options);
+      const resumedStatusType = stringOrNull(
+        asRecord(thread?.status)?.type,
+      )?.toLowerCase();
+      // Fetch completion entities (and any live background terminals on resume)
+      // in background (non-blocking).
       this._projectPath = projectPath;
       setTimeout(() => {
         if (!this.stopped) {
           void this.fetchCompletionEntities(projectPath);
+          if (options?.threadId && resumedStatusType !== "active") {
+            void this.seedBackgroundTerminals(threadId);
+          }
         }
       }, 25);
 
@@ -2569,7 +2743,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
   }
 
   private scheduleCompletionFetchFromNotification(): void {
-    if (this.isCatalogClient || !this._projectPath || this.stopped) return;
+    if (this.isCatalogClient || !this._projectPath || this.stopped || this.launchOptions?.coordinator) return;
     if (Date.now() < this._completionFetchCooldownUntil) return;
     void this.fetchCompletionEntities(this._projectPath);
   }
@@ -3077,6 +3251,11 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     method: string,
     params: Record<string, unknown>,
   ): void {
+    if (this.launchOptions?.coordinator &&
+        (method !== "item/tool/call" || !this._threadId || params.threadId !== this._threadId)) {
+      this.respondToServerRequestError(id, -32601, "Unavailable to a Sozoro bot.");
+      return;
+    }
     switch (method) {
       case "item/commandExecution/requestApproval": {
         const toolUseId = this.extractToolUseId(params, id);
@@ -3285,10 +3464,27 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     }
   }
 
+  async realtime(
+    method: "start" | "appendText" | "appendSpeech" | "stop",
+    params: Record<string, unknown> = {},
+  ): Promise<void> {
+    if (!this.launchOptions?.coordinator?.voice || !this._threadId) {
+      throw new Error("No active bot call");
+    }
+    await this.request("thread/realtime/" + method, {
+      ...params, threadId: this._threadId,
+    }, method === "stop" ? 3000 : 20_000);
+  }
+
   private handleNotification(
     method: string,
     params: Record<string, unknown>,
   ): void {
+    if (method.startsWith("thread/realtime/") && this.launchOptions?.coordinator?.voice &&
+        this._threadId && params.threadId === this._threadId) {
+      this.emit("realtime", method, params);
+      return;
+    }
     const isChildAgentNotification = this.backgroundTracker.observe(
       method,
       params,
@@ -3335,7 +3531,10 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       }
 
       case "thread/name/updated": {
-        // Name change notification — handled by session manager
+        if (params.threadId === this._threadId && typeof params.threadName === "string" &&
+            params.threadName.trim()) {
+          this.emit("thread_name", params.threadName.trim());
+        }
         break;
       }
 
@@ -3524,19 +3723,14 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         const message = stringValue(params.message);
         if (!message) break;
         const approval = parseGuardianApproval(message);
-        if (
-          approval?.risk === "low" &&
-          isLowRiskAllowDecision(approval.reason)
-        ) {
+        // The guardian may give a specific explanation for a low-risk approval.
+        if (approval?.risk === "low") {
           console.debug(
             "[codex-process] suppressed informational guardian approval notification",
           );
           break;
         }
-        if (
-          approval &&
-          (approval.risk === "medium" || approval.risk === "high")
-        ) {
+        if (approval) {
           this.emitMessage({
             type: "guardian_approval",
             risk: approval.risk,
@@ -3969,6 +4163,23 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     const itemId = typeof item.id === "string" ? item.id : randomUUID();
     const itemType = normalizeItemType(item.type);
 
+    // Activity records can arrive as a single completed event.
+    const activity = codexActivity(item);
+    if (activity) {
+      this.emitMessage({
+        type: "assistant",
+        message: {
+          id: itemId, role: "assistant", model: this.getMessageModel(),
+          content: [{ type: "tool_use", id: itemId, name: activity.name, input: activity.input }],
+        },
+      });
+      this.emitMessage({
+        type: "tool_result", toolUseId: itemId,
+        toolName: activity.name, content: activity.content,
+      });
+      return;
+    }
+
     switch (itemType) {
       case "contextcompaction": {
         this.emitMessage({
@@ -3984,7 +4195,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
       }
 
       case "agentmessage": {
-        const completedText = extractAgentText(item);
+        const completedText = extractAgentBody(item);
         const hasCompletedText = completedText?.trim().length > 0;
         const directPendingText = this.pendingAgentTextByItemId.get(itemId);
         const unknownPendingText =
@@ -4003,7 +4214,8 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         const pendingText = usedUnknownPendingText
           ? (unknownPendingText ?? "")
           : (directPendingText ?? "");
-        const text = hasCompletedText ? completedText : pendingText;
+        const content = codexAgentContent(item, hasCompletedText ? completedText : pendingText);
+        const { text } = content;
         this.pendingAgentTextByItemId.delete(itemId);
         if (usedUnknownPendingText || matchedUnknownPendingText) {
           this.pendingAgentTextByItemId.delete(UNKNOWN_AGENT_ITEM_ID);
@@ -4031,7 +4243,7 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
           message: {
             id: itemId,
             role: "assistant",
-            content: [{ type: "text", text }],
+            content: [content],
             model: this.getMessageModel(),
           },
         });
@@ -4303,8 +4515,13 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
         tmpdir(),
         `ccpocket-codex-image-${randomUUID()}.${ext}`,
       );
-      await writeFile(tempPath, buffer);
       tempPaths.push(tempPath);
+      try {
+        await writeFile(tempPath, buffer, { mode: 0o600 });
+      } catch (error) {
+        await Promise.all(tempPaths.map(path => rm(path, { force: true }).catch(() => {})));
+        throw error;
+      }
       input.push({ type: "localImage", path: tempPath });
     }
 
@@ -4430,6 +4647,44 @@ export class CodexProcess extends EventEmitter<CodexProcessEvents> {
     return [...this.pendingUserInputs.values()].some(
       (request) => request.isBlocking !== false,
     );
+  }
+
+  private async seedBackgroundTerminals(threadId: string): Promise<void> {
+    if (
+      this.stopped ||
+      this._threadId !== threadId ||
+      this._status !== "idle" ||
+      this.pendingTurnId !== null
+    ) {
+      return;
+    }
+    try {
+      const response = (await this.request(
+        "thread/backgroundTerminals/list",
+        { threadId },
+        5_000,
+      )) as { data?: unknown } | undefined;
+      if (
+        this.stopped ||
+        this._threadId !== threadId ||
+        this._status !== "idle" ||
+        this.pendingTurnId !== null
+      ) {
+        return;
+      }
+      const rows = Array.isArray(response?.data) ? response.data : [];
+      const entries = rows.flatMap((entry) => {
+        const record = asRecord(entry);
+        const itemId = stringOrNull(record?.itemId);
+        if (!itemId) return [];
+        return [{ itemId, command: stringOrNull(record?.command) }];
+      });
+      if (entries.length === 0) return;
+      this.backgroundTracker.seedTerminals(entries);
+      this.emitBackgroundTasksIfChanged();
+    } catch {
+      // Older app-server versions may not expose thread/backgroundTerminals/list.
+    }
   }
 
   private resetBackgroundTasks(): void {
@@ -4908,7 +5163,7 @@ export function normalizeCodexReasoningEffortForModel(
   value: CodexStartOptions["modelReasoningEffort"],
 ): CodexStartOptions["modelReasoningEffort"] {
   if (
-    sanitizeCodexModel(model) === "gpt-6-astra" &&
+    ["gpt-6-astra", "gpt-6.3-astra"].includes(sanitizeCodexModel(model) ?? "") &&
     (value === "none" || value === "minimal")
   ) {
     return "low";
@@ -5349,6 +5604,7 @@ function toCodexThreadSummary(entry: unknown): CodexThreadSummary {
     preview: typeof record.preview === "string" ? record.preview : "",
     createdAt: numberOrUndefined(record.createdAt) ?? 0,
     updatedAt: numberOrUndefined(record.updatedAt) ?? 0,
+    recencyAt: numberOrUndefined(record.recencyAt),
     cwd: typeof record.cwd === "string" ? record.cwd : "",
     agentNickname: stringOrNull(record.agentNickname),
     agentRole: stringOrNull(record.agentRole),
@@ -5387,6 +5643,10 @@ function formatFileChangesWithDiff(changes: unknown): string {
 }
 
 function extractAgentText(item: Record<string, unknown>): string {
+  return codexAgentContent(item, extractAgentBody(item)).text;
+}
+
+function extractAgentBody(item: Record<string, unknown>): string {
   if (typeof item.text === "string") return item.text;
 
   const parts = item.content;
@@ -5565,13 +5825,6 @@ function parseGuardianApproval(message: string): GuardianApproval | null {
     reason,
     ...(authorization ? { authorization } : {}),
   };
-}
-
-function isLowRiskAllowDecision(reason: string): boolean {
-  const normalized = reason.trim().replace(/\s+/g, " ");
-  return /^auto-review returned a low[- ]risk allow decision\.?$/i.test(
-    normalized,
-  );
 }
 
 function normalizeAnswerValues(value: unknown): string[] {

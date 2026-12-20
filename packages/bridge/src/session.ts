@@ -1,3 +1,4 @@
+import { questionOnlyServer, withAsyncQuestion } from "./async-question.js";
 import { currentGitBranch } from "./git-project-state.js";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -7,7 +8,6 @@ import { join, resolve } from "node:path";
 import {
   pathToSlug,
   claudeAbandonedBranchUuids,
-  codexUserTurnUuid,
   isCodexUserTurnUuid,
   getClaudeSessionAiTitle,
   renameClaudeSession,
@@ -32,15 +32,19 @@ import {
   type AntigravitySettings,
   type AntigravityStartOptions,
 } from "./antigravity-process.js";
+import { trimAntigravityTranscript } from "./antigravity-transcript.js";
+import { generatedImageResultPaths } from "./antigravity-images.js";
 import type {
   AntigravityCompactionRecord,
   AntigravityPermissionGrants,
 } from "./antigravity-store.js";
+import type { AntigravityPermissionRequestedEvent } from "./antigravity-permissions.js";
 import type {
   ServerMessage,
   ProcessStatus,
   AssistantToolUseContent,
   AutoReviewMetadata,
+  MediaAttachmentInput,
   Provider,
   QueuedInputItem,
   CodexGoal,
@@ -61,7 +65,6 @@ import { createWorktree, worktreeExists } from "./worktree.js";
 import {
   SESSION_MESSAGE_HEADER,
   SessionMessenger,
-  type SessionMessengerHost,
   type SessionTranscriptEntry,
   type SessionInboxState,
   type SessionMessengerOptions,
@@ -71,6 +74,9 @@ import {
 } from "./session-messaging.js";
 import { nextCodexUserTurnUuid } from "./websocket/shared.js";
 import { SessionToolRelay } from "./session-tool-relay.js";
+import type { WorkerImages } from "./bots/worker-images.js";
+import { WorkerMailbox, type WorkerHost } from "./bots/worker-mailbox.js";
+import { resolveSessionEnv } from "./session-shell-env.js";
 import type { WorktreeStore } from "./worktree-store.js";
 import {
   buildAutoRenameTranscript,
@@ -82,23 +88,31 @@ export interface WorktreeOptions {
   worktreeBranch?: string;
   /** Reuse an existing worktree path (skip creation). */
   existingWorktreePath?: string;
+  /**
+   * Set by `prepareWorktree`: the worktree was created for this session, and
+   * its branch was named after this session id.
+   */
+  prepared?: { sessionId: string; setupErrors: string[] };
 }
 
 export interface SessionInfo {
   id: string;
+  /** All provider roots, including ad-hoc roots outside a saved project. */
+  additionalRoots?: string[];
   process: SdkProcess | CodexProcess | AntigravityProcess;
   provider: Provider;
   history: ServerMessage[];
   historyEntries: HistoryEntry[];
+  /** IDs only. Automatic retries can arrive long after the history window moved. */
+  inputReceipts?: Map<string, number | "queued" | "removed">;
   historyRevision: number;
   historyLowWatermark: number;
   /** Past conversation loaded from disk on resume (SessionHistoryMessage[]). */
   pastMessages?: unknown[];
-  /**
-   * Untrimmed Antigravity transcript (replayed + live, capped at 5,000 entries)
-   * served by `get_session_transcript` even after live history is trimmed.
-   */
+  /** Rich replay + live tail, separate from the 100-message chat window. */
   antigravityTranscript?: SessionHistoryMessage[];
+  /** Set on eviction so transcript reads can verify and prepend older disk rows. */
+  antigravityEvictedDigest?: string;
   /**
    * True until the first Codex history response consumes the history already
    * loaded during resume. This also distinguishes a loaded empty history from
@@ -172,10 +186,10 @@ export interface SessionInfo {
   codexOrderedHistoryEntries?: HistoryEntry[];
   /** Bridge history revision covered by codexOrderedHistoryEntries. */
   codexOrderedHistoryRevision?: number;
-  /** Whether to generate a session name after the first completed turn. */
+  /** Whether to generate a session name after the first assistant response. */
   autoRename?: boolean;
-  /** Prevents automatic rename from running more than once. */
-  autoRenameAttempted?: boolean;
+  autoRenameAttempts?: number;
+  autoRenamePending?: boolean;
   /**
    * `name` is the title Claude gave the session, not a name the user chose.
    * Such a name is shown but never saved as the session's custom title.
@@ -213,6 +227,7 @@ export interface QueuedSessionInput extends QueuedInputItem {
     mimeType: string;
   }>;
   imageRefs?: ImageRef[];
+  attachments?: MediaAttachmentInput[];
 }
 
 export function providerLabel(provider: Provider): string {
@@ -225,6 +240,7 @@ export function providerLabel(provider: Provider): string {
 
 export interface SessionSummary {
   id: string;
+  botOrigin?: { botId: string; operationId: string; name?: string; deleted: boolean; issue?: "failure" | "unknown" };
   provider: Provider;
   projectPath: string;
   claudeSessionId?: string;
@@ -239,6 +255,8 @@ export interface SessionSummary {
   /** Running Bridge terminals in this session's directory. Absent when none. */
   terminalCount?: number;
   backgroundTaskCount?: number;
+  /** The prompt remains open while its foreground work is paused. */
+  waitingForBackground?: boolean;
   /** Agents among backgroundTaskCount. Absent when there are none. */
   backgroundAgentCount?: number;
   worktreePath?: string;
@@ -387,7 +405,7 @@ function pastMessageText(content: unknown): string {
     .join("");
 }
 
-function publicQueuedInput(item?: QueuedSessionInput): QueuedInputItem | undefined {
+export function publicQueuedInput(item?: QueuedSessionInput): QueuedInputItem | undefined {
   if (!item) return undefined;
   return {
     ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
@@ -398,6 +416,7 @@ function publicQueuedInput(item?: QueuedSessionInput): QueuedInputItem | undefin
     createdAt: item.createdAt,
     ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
     ...(item.imageCount ? { imageCount: item.imageCount } : {}),
+    ...(item.attachmentSummaries?.length ? { attachmentSummaries: item.attachmentSummaries } : {}),
     ...(item.skills?.length ? { skills: item.skills } : {}),
     ...(item.mentions?.length ? { mentions: item.mentions } : {}),
   };
@@ -436,10 +455,21 @@ function sessionPeer(session: SessionInfo): SessionPeer {
   };
 }
 
+const WORKTREE_SETUP_FAILED = "worktree_setup_failed";
+
+// Codex warnings use the error envelope for display. They carry no turn
+// outcome. Runtime errors and unclassified errors still block worker success.
+// Worktree setup failures are recorded before the first prompt, not as a turn outcome.
+function isWorkerTurnError(message: Extract<ServerMessage, { type: "error" }>): boolean {
+  return message.errorCode !== "codex_warning" &&
+    message.errorCode !== WORKTREE_SETUP_FAILED;
+}
+
 /** What the agent said after the prompt recorded at `seq`. */
 function replyOutcomeSince(
   session: SessionInfo,
   seq: number,
+  strict = false,
 ): SessionReplyOutcome {
   let text = "";
   let failed = false;
@@ -460,10 +490,11 @@ function replyOutcomeSince(
       if (message.subtype === "error") failed = true;
       // The turn ends here; what follows belongs to the next one.
       break;
-    } else if (message.type === "error") {
+    } else if (message.type === "error" && (!strict || isWorkerTurnError(message))) {
       failed = true;
     }
   }
+  if (strict && failed) return { kind: "error" };
   if (text) return { kind: "text", text };
   return failed ? { kind: "error" } : { kind: "empty" };
 }
@@ -550,10 +581,38 @@ export class SessionManager {
   private onAntigravityPermissionGrants:
     | ((claudeSessionId: string, grants: AntigravityPermissionGrants) => void)
     | null = null;
+  private onAntigravityPermissionRequested:
+    | ((
+        sessionId: string,
+        projectPath: string,
+        event: AntigravityPermissionRequestedEvent,
+      ) => void)
+    | null = null;
+  private onAntigravityPermissionDecided:
+    | ((
+        toolUseId: string,
+        decision: "approved" | "approved_for_session" | "rejected",
+      ) => void)
+    | null = null;
   private readonly idleSessionTtlMs: number;
   private idleEvictionTimer: ReturnType<typeof setInterval>;
   /** Null unless session messaging is enabled (docs/session-messaging.md). */
   private messenger: SessionMessenger | null = null;
+  readonly workers = new WorkerMailbox(this.sessionMessengerHost(true));
+  private workerRelay?: SessionToolRelay;
+  private workerRelayReady?: Promise<void>;
+
+  /** Worker-only MCP relay when ordinary Antigravity messaging is off. */
+  async prepareWorkerRelay(): Promise<void> {
+    if (this.sessionToolRelay?.isReady) return;
+    this.workerRelay ??= new SessionToolRelay();
+    this.workerRelayReady ??= this.workerRelay.start().catch(error => {
+      this.workerRelay = undefined;
+      this.workerRelayReady = undefined;
+      throw error;
+    });
+    await this.workerRelayReady;
+  }
   /** Hands the tools to Antigravity; null when it does not take part. */
   private sessionToolRelay: SessionToolRelay | null = null;
   private sessionToolTokens = new Map<string, string>();
@@ -612,6 +671,26 @@ export class SessionManager {
     this.onAntigravityPermissionGrants = handler;
   }
 
+  /** Receives Antigravity user-facing permission requests and decisions for approval history. */
+  setAntigravityPermissionHistoryHandlers(
+    onRequested:
+      | ((
+          sessionId: string,
+          projectPath: string,
+          event: AntigravityPermissionRequestedEvent,
+        ) => void)
+      | null,
+    onDecided:
+      | ((
+          toolUseId: string,
+          decision: "approved" | "approved_for_session" | "rejected",
+        ) => void)
+      | null,
+  ): void {
+    this.onAntigravityPermissionRequested = onRequested;
+    this.onAntigravityPermissionDecided = onDecided;
+  }
+
   constructor(
     onMessage: (sessionId: string, msg: ServerMessage) => void,
     imageStore?: ImageStore,
@@ -637,6 +716,47 @@ export class SessionManager {
     this.idleEvictionTimer.unref?.();
   }
 
+  /**
+   * Creates the worktree requested by [worktreeOpts], without blocking the
+   * Bridge, and returns options for create() that use it. Options without
+   * a new worktree are returned unchanged.
+   *
+   * When creation fails, a bot worker gets the error. Other sessions run in
+   * [projectPath] and show the failure at the top of the chat.
+   */
+  async prepareWorktree(
+    projectPath: string,
+    worktreeOpts: WorktreeOptions | undefined,
+    creationOptions?: { botWorker?: boolean },
+  ): Promise<WorktreeOptions | undefined> {
+    if (!worktreeOpts?.useWorktree || worktreeOpts.existingWorktreePath) {
+      return worktreeOpts;
+    }
+    let sessionId = randomUUID().slice(0, 8);
+    while (this.sessions.has(sessionId)) sessionId = randomUUID().slice(0, 8);
+    try {
+      const wt = await createWorktree(projectPath, sessionId, worktreeOpts.worktreeBranch);
+      console.log(`[session] Created worktree at ${wt.worktreePath} (branch: ${wt.branch})`);
+      return {
+        existingWorktreePath: wt.worktreePath,
+        worktreeBranch: wt.branch,
+        prepared: { sessionId, setupErrors: wt.setupErrors ?? [] },
+      };
+    } catch (err) {
+      console.error(`[session] Failed to create worktree:`, err);
+      if (creationOptions?.botWorker) throw err;
+      // Fall through to use original projectPath
+      return {
+        prepared: {
+          sessionId,
+          setupErrors: [
+            `Could not create a worktree, so this session runs in ${projectPath}.\n${(err as Error).message ?? String(err)}`,
+          ],
+        },
+      };
+    }
+  }
+
   create(
     projectPath: string,
     options?: StartOptions,
@@ -644,10 +764,16 @@ export class SessionManager {
     worktreeOpts?: WorktreeOptions,
     provider?: Provider,
     codexOptions?: CodexStartOptions,
-    creationOptions?: { deferProcessMessages?: boolean },
+    creationOptions?: { deferProcessMessages?: boolean; botWorker?: boolean },
     antigravityOptions?: AntigravityStartOptions,
   ): string {
-    const id = randomUUID().slice(0, 8);
+    if (worktreeOpts?.useWorktree && !worktreeOpts.existingWorktreePath) {
+      // Creating a worktree can take minutes. Callers create it with
+      // prepareWorktree() first, so the Bridge keeps running meanwhile.
+      throw new Error("worktree_not_prepared");
+    }
+    const preparedId = worktreeOpts?.prepared?.sessionId;
+    const id = preparedId && !this.sessions.has(preparedId) ? preparedId : randomUUID().slice(0, 8);
     const effectiveProvider = provider ?? "claude";
     const effectiveCodexOptions = codexOptions
       ? {
@@ -664,6 +790,8 @@ export class SessionManager {
         : effectiveProvider === "antigravity"
           ? new AntigravityProcess()
           : new SdkProcess();
+    // Probes build their own processes and stay on the Bridge environment.
+    proc.sessionEnvResolver = resolveSessionEnv;
     const messageDelivery: ProcessMessageDeliveryState = {
       deferred: creationOptions?.deferProcessMessages === true,
       discarded: false,
@@ -683,23 +811,15 @@ export class SessionManager {
     // Handle worktree: reuse existing or create new
     let wtPath: string | undefined;
     let wtBranch: string | undefined;
+    // Shown at the top of the chat: a session that silently lost its
+    // worktree or its copied files is easy to misread as working normally.
+    const worktreeSetupErrors: string[] = [];
+    worktreeSetupErrors.push(...(worktreeOpts?.prepared?.setupErrors ?? []));
     if (worktreeOpts?.existingWorktreePath) {
-      // Reuse an existing worktree (resume case)
       wtPath = worktreeOpts.existingWorktreePath;
       wtBranch = worktreeOpts.worktreeBranch;
-      console.log(`[session] Reusing existing worktree at ${wtPath}`);
-    } else if (worktreeOpts?.useWorktree) {
-      // Create a new worktree
-      try {
-        const wt = createWorktree(projectPath, id, worktreeOpts.worktreeBranch);
-        wtPath = wt.worktreePath;
-        wtBranch = wt.branch;
-        console.log(
-          `[session] Created worktree at ${wtPath} (branch: ${wtBranch})`,
-        );
-      } catch (err) {
-        console.error(`[session] Failed to create worktree:`, err);
-        // Fall through to use original projectPath
+      if (!worktreeOpts.prepared) {
+        console.log(`[session] Reusing existing worktree at ${wtPath}`);
       }
     }
 
@@ -712,6 +832,8 @@ export class SessionManager {
       id,
       process: proc,
       provider: effectiveProvider,
+      additionalRoots: effectiveCodexOptions?.additionalWritableRoots ??
+        antigravityOptions?.additionalDirectories ?? options?.additionalDirectories,
       history: [],
       historyEntries: [],
       historyRevision: 0,
@@ -746,15 +868,34 @@ export class SessionManager {
     if (effectiveProvider === "codex") {
       this.seedCodexPastUserTurnUuidMap(session);
     }
+    // History only: the client has no session id yet and loads the history
+    // when it opens the chat.
+    for (const message of worktreeSetupErrors) {
+      this.appendHistoryToSession(session, {
+        type: "error",
+        errorCode: WORKTREE_SETUP_FAILED,
+        message,
+      } as ServerMessage);
+    }
 
     // Cache tool_use id → name for enriching tool_result messages
     const toolUseNames = new Map<string, string>();
 
     const goalNotifications = new GoalNotifications();
-    const pendingProcessMessages: ServerMessage[] = [];
+    // Image resolution can outlive session/load. Capture replay status when the
+    // event arrives, so queued history never leaks back out as live messages.
+    type ProcessEvent = { message: ServerMessage; replaying: boolean };
+    const pendingProcessMessages: ProcessEvent[] = [];
     let processingAsyncProcessMessage = false;
 
-    const processMessage = async (msg: ServerMessage): Promise<void> => {
+    const resultImagePaths = (msg: Extract<ServerMessage, { type: "tool_result" }>) =>
+      msg.replayImagePaths ?? (
+        proc instanceof AntigravityProcess && msg.toolName === "ImageGeneration"
+          ? generatedImageResultPaths(msg.content)
+          : this.imageStore?.extractImagePaths(msg.content) ?? []
+      );
+
+    const processMessage = async ({ message: msg, replaying }: ProcessEvent): Promise<void> => {
       try {
         session.lastActivityAt = new Date();
         const previousProviderSessionId = session.claudeSessionId;
@@ -775,7 +916,7 @@ export class SessionManager {
 
         if (msg.type === "agent_activity") {
           session.agentActivity = msg.activity;
-          if (!(proc instanceof AntigravityProcess && proc.isReplaying)) {
+          if (!replaying) {
             deliverProcessMessage({ ...msg, sessionId: session.id });
           }
           return;
@@ -872,6 +1013,27 @@ export class SessionManager {
           });
         }
 
+        // Claude sends a names-only init every turn; keep the descriptions
+        // from supportedCommands() so the app's command list does not lose them.
+        if (
+          effectiveProvider === "claude" &&
+          msg.type === "system" &&
+          msg.subtype === "init" &&
+          msg.slashCommands &&
+          !msg.skillMetadata
+        ) {
+          const names = new Set(msg.slashCommands);
+          const metadata = this.commandCache
+            .get(this.commandCacheKey(effectiveProvider, effectiveCwd))
+            ?.skillMetadata?.filter(
+              (entry) => typeof entry.name === "string" && names.has(entry.name),
+            )
+            .map(({ shortDescription: _short, ...entry }) => entry);
+          if (metadata && metadata.length > 0) {
+            msg = { ...msg, skillMetadata: metadata } as ServerMessage;
+          }
+        }
+
         if (effectiveProvider === "claude") {
           // Capture Claude session_id from result events
           if (msg.type === "result" && "sessionId" in msg && msg.sessionId) {
@@ -943,7 +1105,7 @@ export class SessionManager {
         if (
           session.claudeSessionId &&
           session.claudeSessionId !== previousProviderSessionId &&
-          !(proc instanceof AntigravityProcess && proc.isReplaying)
+          !replaying
         ) {
           this.onSessionUpdated?.(session.id);
         }
@@ -977,16 +1139,15 @@ export class SessionManager {
           }
         }
 
-        // Extract images from tool_result content for both Claude and Codex.
+        const replayImagePaths = msg.type === "tool_result" ? msg.replayImagePaths : undefined;
         if (msg.type === "tool_result") {
           const skipGallery = msg.skipGallery === true;
           if (this.imageStore) {
-            const paths = this.imageStore.extractImagePaths(msg.content);
+            const paths = resultImagePaths(msg);
             if (paths.length > 0) {
-              const images = await this.imageStore.registerImages(
-                paths,
-                session.projectPath,
-              );
+              const images = replayImagePaths && proc instanceof AntigravityProcess
+                ? await this.imageStore.registerArtifactImages(paths, proc.artifactDirectory)
+                : await this.imageStore.registerImages(paths, session.projectPath);
               if (images.length > 0) {
                 msg = { ...msg, images };
               }
@@ -1058,9 +1219,9 @@ export class SessionManager {
             }
           }
 
-          if (msg.rawContentBlocks !== undefined || msg.skipGallery !== undefined) {
+          if (msg.rawContentBlocks !== undefined || msg.skipGallery !== undefined || replayImagePaths) {
             // Strip transient fields before sending to client or storing in history
-            const { rawContentBlocks: _raw, skipGallery: _skip, ...cleanMsg } = msg;
+            const { rawContentBlocks: _raw, skipGallery: _skip, replayImagePaths: _paths, ...cleanMsg } = msg;
             msg = cleanMsg as typeof msg;
           }
         }
@@ -1080,11 +1241,11 @@ export class SessionManager {
             historyMsg = mergedMsg;
           } else {
             historyMsg = this.buildHistoryProcessMessage(session, msg);
-            this.appendHistoryToSession(session, historyMsg);
+            this.appendHistoryToSession(session, historyMsg, replayImagePaths);
           }
         }
 
-        if (!(proc instanceof AntigravityProcess && proc.isReplaying)) {
+        if (!replaying) {
           deliverProcessMessage(
             this.buildLiveProcessMessage(session, historyMsg, mergedUserInput),
           );
@@ -1109,6 +1270,7 @@ export class SessionManager {
           this.scheduleAutoRename(session);
           this.scheduleClaudeTitleLookup(session, [0, 5_000]);
         } else if (msg.type === "assistant") {
+          this.scheduleAutoRename(session);
           // Claude writes its title a few seconds after the first prompt,
           // without announcing it.
           this.scheduleClaudeTitleLookup(session, [1_000, 4_000, 15_000]);
@@ -1122,14 +1284,19 @@ export class SessionManager {
     };
 
     const drainProcessMessages = async (
-      firstMessage: ServerMessage,
+      firstMessage: ProcessEvent,
     ): Promise<void> => {
       processingAsyncProcessMessage = true;
       const run = (async () => {
-        let nextMessage: ServerMessage | undefined = firstMessage;
-        while (nextMessage) {
-          await processMessage(nextMessage);
-          nextMessage = pendingProcessMessages.shift();
+        try {
+          let nextMessage: ProcessEvent | undefined = firstMessage;
+          while (nextMessage) {
+            await processMessage(nextMessage);
+            nextMessage = pendingProcessMessages.shift();
+          }
+        } finally {
+          // Release the queue in the same tick as the last empty check.
+          processingAsyncProcessMessage = false;
         }
       })();
       this.pendingMessageDrains.set(id, run);
@@ -1139,7 +1306,6 @@ export class SessionManager {
         if (this.pendingMessageDrains.get(id) === run) {
           this.pendingMessageDrains.delete(id);
         }
-        processingAsyncProcessMessage = false;
       }
     };
 
@@ -1156,26 +1322,31 @@ export class SessionManager {
         return hasMarkdownImages(assistantTextBlocks(msg.message.content));
       }
       if (msg.type !== "tool_result" || !this.imageStore) return false;
-      if (this.imageStore.extractImagePaths(msg.content).length > 0) {
+      if (resultImagePaths(msg).length > 0) {
         return true;
       }
       return Boolean(msg.rawContentBlocks && this.galleryStore);
     };
 
     proc.on("message", (msg) => {
+      const event = {
+        message: msg,
+        replaying: proc instanceof AntigravityProcess && proc.isReplaying,
+      };
       if (processingAsyncProcessMessage) {
-        pendingProcessMessages.push(msg);
+        pendingProcessMessages.push(event);
         return;
       }
       if (processMessageMayAwait(msg)) {
-        void drainProcessMessages(msg);
+        void drainProcessMessages(event);
         return;
       }
-      void processMessage(msg);
+      void processMessage(event);
     });
 
     proc.on("status", (status) => {
-      const wasStarting = session.status === "starting";
+      const prevStatus = session.status;
+      const wasStarting = prevStatus === "starting";
       session.status = status;
       if (status === "idle") {
         this.evictStaleIdleSessions();
@@ -1185,10 +1356,23 @@ export class SessionManager {
             if (this.sessions.get(id) === session) this.messenger?.poke(id);
           });
         }
+      } else if (
+        status === "running" &&
+        prevStatus !== "running" &&
+        this.messenger
+      ) {
+        // Steer waiting messages once the session resumes working (for example
+        // after approval or compaction).
+        queueMicrotask(() => {
+          if (this.sessions.get(id) === session) this.messenger?.poke(id);
+        });
       }
     });
 
     if (proc instanceof AntigravityProcess) {
+      proc.on("background_wait_changed", () => {
+        if (this.sessions.get(id) === session) this.onSessionUpdated?.(id);
+      });
       proc.on("title", (title) => {
         if (this.sessions.get(id) !== session || session.name) return;
         session.name = title;
@@ -1208,8 +1392,27 @@ export class SessionManager {
           this.onAntigravityPermissionGrants?.(providerSessionId, grants);
         }
       });
+      proc.on("permission_requested", (event) => {
+        if (this.sessions.get(id) !== session) return;
+        this.onAntigravityPermissionRequested?.(
+          session.id,
+          session.projectPath,
+          event,
+        );
+      });
+      proc.on("permission_decided", ({ toolUseId, decision }) => {
+        if (this.sessions.get(id) !== session) return;
+        this.onAntigravityPermissionDecided?.(toolUseId, decision);
+      });
     }
 
+    if (proc instanceof CodexProcess) {
+      proc.on("thread_name", (name: string) => {
+        if (this.sessions.get(id) !== session || session.name === name) return;
+        this.renameSession(id, name);
+        this.onSessionUpdated?.(id);
+      });
+    }
     proc.on("usage_limit", (retryAt?: number) => {
       if (this.sessions.get(id) !== session) return;
       session.usageLimitRevision = (session.usageLimitRevision ?? 0) + 1;
@@ -1231,11 +1434,12 @@ export class SessionManager {
       // The user's queued input goes first; messages from other sessions
       // wait for the next free moment.
       this.drainQueuedInput(session);
-      if (this.sessions.get(id) !== session || !this.messenger) return;
+      if (this.sessions.get(id) !== session || (!this.messenger && !this.workers.waiting(id))) return;
       if (this.hasPendingMessages(id)) {
         void this.notifySessionTurnEnd(session);
       } else {
-        this.messenger.onTurnEnd(id);
+        this.workers.turnEnded(id);
+        this.messenger?.onTurnEnd(id);
       }
     });
 
@@ -1245,6 +1449,7 @@ export class SessionManager {
       session.usageLimitTimer = undefined;
       session.usageLimitUntil = undefined;
       session.queuedInput = undefined;
+      this.workers.gone(id);
       this.messenger?.onSessionGone(sessionPeer(session));
       this.revokeSessionToolToken(id);
       // Add status message to history so it stays in sync with session.status
@@ -1320,7 +1525,11 @@ export class SessionManager {
     }
 
     try {
-      const sessionTools = this.messenger?.toolsFor(id);
+      const normal = effectiveProvider === "antigravity" && !this.sessionToolRelay
+        ? undefined : this.messenger?.toolsFor(id);
+      const sessionTools = (creationOptions?.botWorker || (normal && effectiveProvider !== "claude"))
+        ? this.workers.tools(id, normal, creationOptions?.botWorker)
+        : normal;
       if (proc instanceof CodexProcess) {
         proc.start(
           effectiveCwd,
@@ -1329,9 +1538,12 @@ export class SessionManager {
             : effectiveCodexOptions,
         );
       } else if (proc instanceof AntigravityProcess) {
+        const relay = creationOptions?.botWorker && !this.sessionToolRelay?.isReady
+          ? this.workerRelay : this.sessionToolRelay;
         const relayed = sessionTools
-          ? this.sessionToolRelay?.register(sessionTools)
+          ? relay?.register(creationOptions?.botWorker ? sessionTools : withAsyncQuestion(sessionTools))
           : undefined;
+        if (creationOptions?.botWorker && !relayed) throw new Error("Worker relay is unavailable.");
         if (relayed) this.sessionToolTokens.set(id, relayed.token);
         else if (sessionTools && this.sessionToolRelay) {
           console.warn(
@@ -1342,12 +1554,12 @@ export class SessionManager {
           effectiveCwd,
           relayed
             ? { ...antigravityOptions, sessionToolServer: relayed.server }
-            : antigravityOptions,
+            : { ...antigravityOptions, sessionToolServer: questionOnlyServer() },
         );
       } else {
         proc.start(
           effectiveCwd,
-          sessionTools ? { ...options, sessionTools } : options,
+          { ...options, sessionTools: creationOptions?.botWorker ? sessionTools : withAsyncQuestion(sessionTools) },
         );
       }
     } catch (error) {
@@ -1389,7 +1601,9 @@ export class SessionManager {
     const session = this.sessions.get(sessionId);
     if (!session) return undefined;
     const entry = this.appendHistoryToSession(session, msg);
-    if (msg.type === "user_input") this.messenger?.onUserInput(sessionId);
+    if (msg.type === "user_input") {
+      this.messenger?.onUserInput(sessionId, msg.text);
+    }
     this.markPendingCodexUserEcho(session, msg);
     return entry;
   }
@@ -1474,6 +1688,7 @@ export class SessionManager {
   }
 
   private revokeSessionToolToken(sessionId: string): void {
+    this.workerRelay?.revoke(this.sessionToolTokens.get(sessionId));
     this.sessionToolRelay?.revoke(this.sessionToolTokens.get(sessionId));
     this.sessionToolTokens.delete(sessionId);
   }
@@ -1487,7 +1702,11 @@ export class SessionManager {
     return this.messenger;
   }
 
-  /** Workspace roots of a session; sessions sharing one are in one project. */
+  /**
+   * Workspace roots of a session; sessions sharing one are in one project.
+   * Those can always message each other; a session of another project only
+   * after the user mentioned it.
+   */
   setSessionProjectRoots(
     resolver: ((session: SessionInfo) => string[]) | null,
   ): void {
@@ -1501,7 +1720,7 @@ export class SessionManager {
     this.sessionDeliveryBlocked = blocked;
   }
 
-  private sessionMessengerHost(): SessionMessengerHost {
+  sessionMessengerHost(worker = false): WorkerHost {
     return {
       get: (sessionId) => {
         const session = this.sessions.get(sessionId);
@@ -1512,19 +1731,23 @@ export class SessionManager {
       peers: (sessionId) => {
         const self = this.sessions.get(sessionId);
         if (!self) return [];
-        const roots = new Set(this.projectRootsOf(self));
         return Array.from(this.sessions.values())
-          .filter(
-            (other) =>
-              other !== self &&
-              this.isMessagingPeer(other) &&
-              this.projectRootsOf(other).some((root) => roots.has(root)),
-          )
+          .filter((other) => other !== self && this.isMessagingPeer(other))
           .map((other) => this.sessionRef(other));
       },
       canDeliver: (sessionId) => {
         const session = this.sessions.get(sessionId);
         return session !== undefined && this.canStartAgentTurn(session);
+      },
+      deliverImages: (id, text, images) => {
+        const session = this.sessions.get(id);
+        if (!worker || !session || !this.canStartAgentTurn(session) || !this.acceptsWorkerImages(session)) return;
+        return this.startAgentTurn(session, text, images);
+      },
+      steerImages: async (id, text, images) => {
+        const session = this.sessions.get(id);
+        if (!worker || !session || !this.acceptsWorkerImages(session)) return { ok: false };
+        return this.steerAgentInputNow(session, text, images);
       },
       deliver: (sessionId, text) => {
         const session = this.sessions.get(sessionId);
@@ -1536,9 +1759,14 @@ export class SessionManager {
         if (!session || !this.canSteerAgentInput(session)) return false;
         return this.steerAgentInput(session, text, onRejected);
       },
+      steerNow: async (sessionId, text) => {
+        const session = this.sessions.get(sessionId);
+        if (!session) return { ok: false, error: "No active session." };
+        return this.steerAgentInputNow(session, text);
+      },
       replySince: (sessionId, seq) => {
         const session = this.sessions.get(sessionId);
-        return session ? replyOutcomeSince(session, seq) : { kind: "empty" };
+        return session ? replyOutcomeSince(session, seq, worker) : { kind: "empty" };
       },
       recent: (sessionId, limit) => {
         const session = this.sessions.get(sessionId);
@@ -1557,14 +1785,14 @@ export class SessionManager {
 
   /** The turn-end hook, once everything the turn produced is in the history. */
   private async notifySessionTurnEnd(session: SessionInfo): Promise<void> {
-    if (!this.messenger) return;
     // Messages with images are recorded asynchronously; reading the reply
     // before they land would return an earlier text, or none.
     while (this.hasPendingMessages(session.id)) {
       await this.waitForPendingMessages(session.id);
     }
     if (this.sessions.get(session.id) !== session) return;
-    this.messenger.onTurnEnd(session.id);
+    this.workers.turnEnded(session.id);
+    this.messenger?.onTurnEnd(session.id);
   }
 
   /**
@@ -1585,11 +1813,13 @@ export class SessionManager {
       return;
     }
     this.userInputsInFlight.delete(sessionId);
+    this.workers.poke(sessionId);
     this.messenger?.poke(sessionId);
   }
 
   /** The user stopped the running turn. */
   noteUserInterrupt(sessionId: string): void {
+    this.workers.interrupt(sessionId);
     this.messenger?.onInterrupted(sessionId);
   }
 
@@ -1603,6 +1833,8 @@ export class SessionManager {
     return {
       ...sessionPeer(session),
       status: session.status,
+      projectRoots: this.projectRootsOf(session),
+      ...(summary.waitingForBackground ? { waitingForBackground: true } : {}),
       ...(summary.model ? { model: summary.model } : {}),
       ...(summary.lastMessage ? { lastMessage: summary.lastMessage } : {}),
     };
@@ -1622,6 +1854,28 @@ export class SessionManager {
     if (this.isUsageLimited(session.id)) return false;
     if (this.sessionDeliveryBlocked?.(session.id)) return false;
     return this.isReadyForNewTurn(session);
+  }
+
+  canCloseCompletedWorker(id: string, seq: number): boolean {
+    const session = this.sessions.get(id);
+    if (!session || !this.canStartAgentTurn(session) || this.workers.waiting(id) ||
+      this.messenger?.hasPendingExchange(id) || session.backgroundTasks?.length ||
+      session.process.getPendingPermissions().length ||
+      (session.codexGoal && session.codexGoal.status !== "complete") ||
+      (session.process instanceof CodexProcess && session.process.getRecoveryState().phase === "waiting")) return false;
+    // A steer or even a fully finished follow-up invalidates the original completion.
+    let success = false;
+    for (const entry of session.historyEntries) {
+      if (entry.seq < seq) continue;
+      const msg = entry.message;
+      if (msg.type === "user_input" && entry.seq !== seq) return false;
+      if (msg.type === "error" && isWorkerTurnError(msg)) return false;
+      if (msg.type === "result") {
+        if (msg.subtype !== "success" || success) return false;
+        success = true;
+      }
+    }
+    return success && session.historyEntries.some(entry => entry.seq === seq && entry.message.type === "user_input");
   }
 
   private isReadyForNewTurn(session: SessionInfo): boolean {
@@ -1649,14 +1903,29 @@ export class SessionManager {
     return false;
   }
 
+  /** User-initiated immediate steer or delivery of waiting session messages. */
+  async steerSessionMessages(
+    id: string,
+    itemId?: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.messenger) {
+      return { ok: false, error: "Session messaging is disabled." };
+    }
+    if (!this.sessions.has(id)) {
+      return { ok: false, error: "No active session." };
+    }
+    return this.messenger.deliverNow(id, itemId);
+  }
+
   /**
    * Whether input from another session may join the running turn. Not while
-   * the session waits for its user (approval, queued or arriving input), and
-   * not while it compacts, is limited or is handed off.
+   * the session waits for approval, has user input arriving right now,
+   * compacts, is usage-limited, or is handed off. A user's queued input for
+   * the next turn does not block steering into the current turn.
    */
   private canSteerAgentInput(session: SessionInfo): boolean {
     if (!this.isSessionPublished(session.id)) return false;
-    if (session.status !== "running" || session.queuedInput) return false;
+    if (session.status !== "running") return false;
     if (this.userInputsInFlight.has(session.id)) return false;
     if (this.isUsageLimited(session.id)) return false;
     if (this.sessionDeliveryBlocked?.(session.id)) return false;
@@ -1676,6 +1945,24 @@ export class SessionManager {
     return false;
   }
 
+  private recordSteeredAgentInput(session: SessionInfo, text: string): void {
+    if (this.sessions.get(session.id) !== session) return;
+    const userMsg = {
+      type: "user_input",
+      text,
+      ...(session.process instanceof CodexProcess
+        ? { userMessageUuid: nextCodexUserTurnUuid(session) }
+        : {}),
+      timestamp: new Date().toISOString(),
+    } as ServerMessage;
+    session.lastActivityAt = new Date();
+    const hadTurnOutput = session.turnOutputSinceUserInput;
+    this.appendHistoryToSession(session, userMsg);
+    session.turnOutputSinceUserInput = hadTurnOutput;
+    this.markPendingCodexUserEcho(session, userMsg);
+    this.onMessage(session.id, userMsg);
+  }
+
   /**
    * Put `text` into the running turn and record it as a prompt. It is no
    * input of the user: the count of agent-started turns is left alone. Once
@@ -1687,35 +1974,19 @@ export class SessionManager {
     text: string,
     onRejected: () => void,
   ): boolean {
-    const record = () => {
-      if (this.sessions.get(session.id) !== session) return;
-      const userMsg = {
-        type: "user_input",
-        text,
-        ...(session.process instanceof CodexProcess
-          ? { userMessageUuid: nextCodexUserTurnUuid(session) }
-          : {}),
-        timestamp: new Date().toISOString(),
-      } as ServerMessage;
-      session.lastActivityAt = new Date();
-      const hadTurnOutput = session.turnOutputSinceUserInput;
-      this.appendHistoryToSession(session, userMsg);
-      session.turnOutputSinceUserInput = hadTurnOutput;
-      this.markPendingCodexUserEcho(session, userMsg);
-      this.onMessage(session.id, userMsg);
-    };
+    const record = () => this.recordSteeredAgentInput(session, text);
     if (session.process instanceof CodexProcess) {
       // Codex answers the steer; a turn that just ended refuses it.
       session.process
         .steerInputStructured(text, { unattended: true })
         .then(record, (err) => {
           console.warn(
-            `[session] Steered notice refused for ${session.id}; it waits in the inbox: ${err instanceof Error ? err.message : err}`,
+            `[session] Steered message refused for ${session.id}; it waits in the inbox: ${err instanceof Error ? err.message : err}`,
           );
           onRejected();
         })
         .catch((err) => {
-          console.warn(`[session] Steered notice not recorded for ${session.id}: ${err}`);
+          console.warn(`[session] Steered message not recorded for ${session.id}: ${err}`);
         });
       return true;
     }
@@ -1733,8 +2004,75 @@ export class SessionManager {
     return true;
   }
 
+  /** User-initiated steer of waiting session messages into the running turn. */
+  private async steerAgentInputNow(
+    session: SessionInfo,
+    text: string,
+    images?: WorkerImages,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.isSessionPublished(session.id)) {
+      return { ok: false, error: "No active session." };
+    }
+    if (this.isUsageLimited(session.id)) {
+      return {
+        ok: false,
+        error: "Message is waiting for the usage limit to reset.",
+      };
+    }
+    if (this.sessionDeliveryBlocked?.(session.id)) {
+      return { ok: false, error: "Session is busy with a handoff." };
+    }
+    if (session.status === "waiting_approval") {
+      return { ok: false, error: "Session is waiting for approval." };
+    }
+    if (session.status !== "running") {
+      return { ok: false, error: "Session is not running a turn." };
+    }
+    try {
+      if (session.process instanceof CodexProcess) {
+        await session.process.steerInputStructured(text, { unattended: true, ...(images && { images }) });
+      } else if (session.process instanceof SdkProcess) {
+        if (!session.process.isTurnActive) {
+          return { ok: false, error: "Session is not running a turn." };
+        }
+        session.process.steerInput(text);
+      } else if (session.process instanceof AntigravityProcess) {
+        if (
+          !session.process.isRunning ||
+          session.process.isReplaying ||
+          !session.process.isTurnActive
+        ) {
+          return { ok: false, error: "Session is not running a turn." };
+        }
+        if (images) {
+          const delivery = session.process.steerWorkerImages(text, images);
+          if (!delivery) return { ok: false, error: "Image steer unavailable." };
+          this.recordSteeredAgentInput(session, text);
+          return await delivery ? { ok: true } : { ok: false, error: "Image steer rejected." };
+        }
+        if (!session.process.sendInput(text)) {
+          return { ok: false, error: "Antigravity session is not running." };
+        }
+      } else {
+        return { ok: false, error: "No active session process." };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    this.recordSteeredAgentInput(session, text);
+    return { ok: true };
+  }
+
+  private acceptsWorkerImages(session: SessionInfo): boolean {
+    return session.process instanceof CodexProcess ||
+      (session.process instanceof AntigravityProcess && session.process.supportsImages);
+  }
+
   /** Record `text` as a prompt and start a turn with it. */
-  private startAgentTurn(session: SessionInfo, text: string): number {
+  private startAgentTurn(session: SessionInfo, text: string, images?: WorkerImages): number | undefined {
     if (session.process instanceof AntigravityProcess) {
       session.process.flushPendingOutput();
     }
@@ -1751,9 +2089,12 @@ export class SessionManager {
     this.markPendingCodexUserEcho(session, userMsg);
     this.onMessage(session.id, userMsg);
     if (session.process instanceof CodexProcess) {
-      session.process.sendInputStructured(text, {});
+      if (images && !session.process.isWaitingForInput) return;
+      session.process.sendInputStructured(text, images ? { images } : {});
     } else if (session.process instanceof AntigravityProcess) {
-      session.process.sendInput(text);
+      if (images) {
+        if (!session.process.sendInput(text, images)) return;
+      } else session.process.sendInput(text);
     } else {
       session.process.dispatchInput(text);
     }
@@ -1834,6 +2175,7 @@ export class SessionManager {
     }
     if (inheritedTranscript && inheritedTranscript.length > 0) {
       target.antigravityTranscript = inheritedTranscript;
+      target.antigravityEvictedDigest = source.antigravityEvictedDigest;
     }
     target.olderHistoryDropped = source.olderHistoryDropped;
     return true;
@@ -1873,12 +2215,11 @@ export class SessionManager {
         return pending ? [pending] : [];
       })();
     // Non-blocking questions remain answerable after the turn is idle.
-    const pendingInput = processPendingPermissions.find(
-      (pending) =>
-        session.status === "waiting_approval" ||
-        (pending.toolName === "AskUserQuestion" &&
-          pending.input.isBlocking === false),
-    );
+    const optional = (pending: (typeof processPendingPermissions)[number]) =>
+      pending.toolName === "AskUserQuestion" && pending.input.isBlocking === false;
+    const pendingInput = session.status === "waiting_approval"
+      ? processPendingPermissions.find(pending => !optional(pending)) ?? processPendingPermissions[0]
+      : processPendingPermissions.find(optional);
     const executionMode =
       session.process instanceof SdkProcess
         ? session.process.permissionMode === "bypassPermissions"
@@ -1914,6 +2255,9 @@ export class SessionManager {
       gitBranch: session.gitBranch,
       lastMessage: this.extractLastMessage(session),
       ...backgroundTaskCounts(session.backgroundTasks),
+      ...(session.process instanceof AntigravityProcess && session.process.waitingForBackground
+        ? { waitingForBackground: true }
+        : {}),
       worktreePath: session.worktreePath,
       worktreeBranch: session.worktreeBranch,
       permissionMode:
@@ -1960,6 +2304,7 @@ export class SessionManager {
   private appendHistoryToSession(
     session: SessionInfo,
     msg: ServerMessage,
+    replayImagePaths?: string[],
   ): HistoryEntry {
     const entry = {
       seq: session.historyRevision + 1,
@@ -1967,8 +2312,19 @@ export class SessionManager {
     };
     (msg as Record<string, unknown>).historySeq = entry.seq;
     session.historyRevision = entry.seq;
+    if (
+      session.provider === "claude" &&
+      msg.type === "system" &&
+      msg.subtype === "init" &&
+      msg.skillMetadata
+    ) {
+      this.dropOlderInitCommandMetadata(session);
+    }
     session.history.push(msg);
     session.historyEntries.push(entry);
+    if (msg.type === "user_input" && msg.clientMessageId) {
+      (session.inputReceipts ??= new Map()).set(msg.clientMessageId, entry.seq);
+    }
     if (msg.type === "user_input" && !msg.isMeta) {
       session.turnOutputSinceUserInput = false;
     }
@@ -1976,7 +2332,7 @@ export class SessionManager {
       session.codexLatestUserInput = msg;
     }
     if (session.provider === "antigravity") {
-      this.appendAntigravityTranscript(session, msg);
+      this.appendAntigravityTranscript(session, msg, replayImagePaths);
     }
     this.trimHistory(session);
     return entry;
@@ -1987,6 +2343,7 @@ export class SessionManager {
   private appendAntigravityTranscript(
     session: SessionInfo,
     msg: ServerMessage,
+    replayImagePaths?: string[],
   ): void {
     let item: SessionHistoryMessage | null = null;
     if (msg.type === "user_input") {
@@ -1996,13 +2353,15 @@ export class SessionManager {
         ...(msg.timestamp ? { timestamp: msg.timestamp } : {}),
         ...(msg.isMeta ? { isMeta: true } : {}),
         ...(msg.imageCount ? { imageCount: msg.imageCount } : {}),
+        ...(msg.images?.length ? { images: msg.images } : {}),
+        ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
         content: msg.text,
       };
     } else if (msg.type === "assistant") {
       const blocks: SessionHistoryContentItem[] = msg.message.content.map(
         (block) =>
           block.type === "text"
-            ? { type: "text", text: block.text }
+            ? { ...block }
             : block.type === "thinking"
               ? { type: "thinking", thinking: block.thinking }
               : {
@@ -2014,14 +2373,16 @@ export class SessionManager {
       );
       item = {
         role: "assistant",
-        ...(msg.messageUuid ? { uuid: msg.messageUuid } : {}),
+        uuid: msg.messageUuid ?? msg.message.id,
         content: blocks,
       };
     } else if (msg.type === "tool_result") {
       item = {
         role: "tool_result",
         toolUseId: msg.toolUseId,
+        ...(replayImagePaths ? { imagePaths: replayImagePaths } : {}),
         ...(msg.toolName ? { toolName: msg.toolName } : {}),
+        ...(msg.images?.length ? { images: msg.images } : {}),
         content: msg.content,
       };
     } else if (msg.type === "context_compaction") {
@@ -2041,16 +2402,11 @@ export class SessionManager {
     if (!item) return;
     session.antigravityTranscript ??= [];
     session.antigravityTranscript.push(item);
-    if (
-      session.antigravityTranscript.length >
-      SessionManager.MAX_ANTIGRAVITY_TRANSCRIPT
-    ) {
-      session.antigravityTranscript.splice(
-        0,
-        session.antigravityTranscript.length -
-          SessionManager.MAX_ANTIGRAVITY_TRANSCRIPT,
-      );
-    }
+    session.antigravityEvictedDigest = trimAntigravityTranscript(
+      session.antigravityTranscript,
+      session.antigravityEvictedDigest,
+      SessionManager.MAX_ANTIGRAVITY_TRANSCRIPT,
+    );
   }
 
   private mergeUserInputIntoHistory(
@@ -2179,6 +2535,12 @@ export class SessionManager {
     if (existing.type !== "user_input" || incoming.type !== "user_input") {
       return false;
     }
+    // Internal messages are hidden by the client. A visible input merged
+    // into one would disappear, even if it has a real provider UUID.
+    if (
+      (existing.isMeta === true) !== (incoming.isMeta === true) ||
+      (existing.isSynthetic === true) !== (incoming.isSynthetic === true)
+    ) return false;
 
     const existingClientId =
       "clientMessageId" in existing ? existing.clientMessageId : undefined;
@@ -2196,7 +2558,11 @@ export class SessionManager {
       return true;
     }
 
-    if (session.provider !== "codex" && !existingUuid && incomingUuid) {
+    // ACP replays numbered turns. Live decisions carry separate client ids
+    // and must never be consumed as text echoes of those earlier turns.
+    if (session.provider === "antigravity") return false;
+
+    if (session.provider === "claude" && !existingUuid && incomingUuid) {
       return true;
     }
 
@@ -2276,45 +2642,29 @@ export class SessionManager {
     session.codexUserTurnUuidByRawId ??= new Map<string, string>();
     const existing = session.codexUserTurnUuidByRawId.get(rawId);
     if (existing) return existing;
-    const uuid = this.nextCodexUserTurnUuid(session);
+    const uuid = nextCodexUserTurnUuid(session, { includeQueued: true });
     session.codexUserTurnUuidByRawId.set(rawId, uuid);
     return uuid;
   }
 
-  private nextCodexUserTurnUuid(session: SessionInfo): string {
-    let maxOrdinal = 0;
-    let userTurnCount = 0;
-
-    const observe = (uuid?: string): void => {
-      userTurnCount += 1;
-      if (!isCodexUserTurnUuid(uuid)) return;
-      const ordinal = Number(uuid.slice("codex:user-turn:".length));
-      if (Number.isInteger(ordinal)) {
-        maxOrdinal = Math.max(maxOrdinal, ordinal);
+  /**
+   * Claude sends an init every turn, each forwarded with the command
+   * descriptions. Keep them only on the newest init in history: replay ends
+   * with it, so the app still gets them, and history does not hold a copy
+   * per turn.
+   */
+  private dropOlderInitCommandMetadata(session: SessionInfo): void {
+    for (let i = session.history.length - 1; i >= 0; i--) {
+      const old = session.history[i];
+      if (old.type !== "system" || old.subtype !== "init" || !old.skillMetadata) {
+        continue;
       }
-    };
-
-    for (const message of session.pastMessages ?? []) {
-      if (!message || typeof message !== "object") continue;
-      const item = message as {
-        role?: unknown;
-        uuid?: unknown;
-        isMeta?: unknown;
-      };
-      if (item.role !== "user" || item.isMeta === true) continue;
-      observe(typeof item.uuid === "string" ? item.uuid : undefined);
+      const { skillMetadata: _metadata, ...rest } = old;
+      const stripped = rest as ServerMessage;
+      session.history[i] = stripped;
+      const historyEntry = session.historyEntries[i];
+      if (historyEntry?.message === old) historyEntry.message = stripped;
     }
-
-    for (const message of session.history) {
-      if (message.type !== "user_input") continue;
-      observe(
-        "userMessageUuid" in message ? message.userMessageUuid : undefined,
-      );
-    }
-    if (session.queuedInput) {
-      observe(session.queuedInput.userMessageUuid);
-    }
-    return codexUserTurnUuid(Math.max(maxOrdinal, userTurnCount) + 1);
   }
 
   private trimHistory(session: SessionInfo): void {
@@ -2371,23 +2721,25 @@ export class SessionManager {
     return true;
   }
 
-  private scheduleAutoRename(session: SessionInfo): void {
+  private scheduleAutoRename(session: SessionInfo, delayMs = 0): void {
     if (!this.shouldAutoRename(session)) return;
-    session.autoRenameAttempted = true;
+    session.autoRenamePending = true;
+    session.autoRenameAttempts = (session.autoRenameAttempts ?? 0) + 1;
     setTimeout(() => {
       void this.autoRenameSession(session).catch((err) => {
-        console.warn(
-          `[session] Failed to auto-rename session ${session.id}:`,
-          err,
-        );
+        console.warn(`[session] Failed to auto-rename session ${session.id}:`, err);
+      }).finally(() => {
+        session.autoRenamePending = false;
+        if (this.sessions.get(session.id) === session && this.shouldAutoRename(session)) {
+          this.scheduleAutoRename(session, 5_000);
+        }
       });
-    }, 0);
+    }, delayMs).unref?.();
   }
 
   private shouldAutoRename(session: SessionInfo): boolean {
-    if (!session.autoRename || session.autoRenameAttempted || session.name) {
-      return false;
-    }
+    if (!session.autoRename || session.autoRenamePending || session.name ||
+        (session.autoRenameAttempts ?? 0) >= 2) return false;
     if (this.isInternalAutoRenameSession(session)) return false;
     return buildAutoRenameTranscript(session.history) !== null;
   }
@@ -2404,7 +2756,7 @@ export class SessionManager {
   }
 
   private async autoRenameSession(session: SessionInfo): Promise<void> {
-    if (session.name) return;
+    if (!session.autoRename || session.name || this.sessions.get(session.id) !== session) return;
     const transcript = buildAutoRenameTranscript(session.history);
     if (!transcript) return;
 
@@ -2413,12 +2765,12 @@ export class SessionManager {
       projectPath: session.worktreePath ?? session.projectPath,
       transcript,
     });
-    if (!name || session.name) return;
+    if (!name || !session.autoRename || session.name) return;
     // The CLI can take a while; skip if the session was destroyed meanwhile.
     if (this.sessions.get(session.id) !== session) return;
 
     const persisted = await this.persistSessionName(session, name);
-    if (!persisted || session.name) return;
+    if (!persisted || !session.autoRename || session.name) return;
     session.name = name;
     this.onSessionUpdated?.(session.id);
   }
@@ -2486,6 +2838,9 @@ export class SessionManager {
       session.process.noteManualInput();
     }
     session.queuedInput = input;
+    if (input.clientMessageId) {
+      (session.inputReceipts ??= new Map()).set(input.clientMessageId, "queued");
+    }
     this.scheduleUsageLimitQueue(session);
     session.lastActivityAt = new Date();
     this.broadcastQueue(session);
@@ -2530,6 +2885,7 @@ export class SessionManager {
     session.usageLimitTimer = undefined;
     session.lastActivityAt = new Date();
     this.broadcastQueue(session);
+    this.workers.poke(id);
     this.messenger?.poke(id);
     return true;
   }
@@ -2622,7 +2978,7 @@ export class SessionManager {
         session.process.steerInput(input.text, input.images);
       } else if (session.process instanceof AntigravityProcess) {
         // A prompt sent during a turn joins it.
-        if (!session.process.sendInput(input.text, input.images)) {
+        if (!session.process.sendInput(input.text, input.images, input.attachments)) {
           return { ok: false, error: "Antigravity session is not running." };
         }
       } else {
@@ -2648,7 +3004,10 @@ export class SessionManager {
     // still makes it non-retractable.
     const hadTurnOutput = session.turnOutputSinceUserInput;
     this.appendHistoryToSession(session, userMsg);
-    this.messenger?.onUserInput(session.id);
+    this.messenger?.onUserInput(
+      session.id,
+      userMsg.type === "user_input" ? userMsg.text : undefined,
+    );
     session.turnOutputSinceUserInput = hadTurnOutput;
     this.markPendingCodexUserEcho(session, userMsg);
     this.onMessage(session.id, userMsg);
@@ -2738,6 +3097,7 @@ export class SessionManager {
     session.queuedInput = { ...session.queuedInput, retryAt: undefined, waitingForUsageLimit: undefined };
     this.broadcastQueue(session);
     this.drainQueuedInput(session);
+    this.workers.poke(session.id);
     this.messenger?.poke(session.id);
   }
 
@@ -2776,7 +3136,10 @@ export class SessionManager {
 
     const userMsg = this.buildQueuedUserInputMessage(queued);
     this.appendHistoryToSession(session, userMsg);
-    this.messenger?.onUserInput(session.id);
+    this.messenger?.onUserInput(
+      session.id,
+      userMsg.type === "user_input" ? userMsg.text : undefined,
+    );
     this.markPendingCodexUserEcho(session, userMsg);
     this.onMessage(session.id, userMsg);
 
@@ -2787,7 +3150,7 @@ export class SessionManager {
         mentions: queued.mentions,
       });
     } else if (session.process instanceof AntigravityProcess) {
-      session.process.sendInput(queued.text, queued.images);
+      session.process.sendInput(queued.text, queued.images, queued.attachments);
     } else if (queued.images && queued.images.length > 0) {
       session.process.dispatchInputWithImages(queued.text, queued.images);
     } else {
@@ -2806,6 +3169,9 @@ export class SessionManager {
       timestamp: new Date().toISOString(),
       ...(queued.imageCount ? { imageCount: queued.imageCount } : {}),
       ...(queued.imageRefs ? { images: queued.imageRefs } : {}),
+      ...(queued.attachmentSummaries?.length
+        ? { attachments: queued.attachmentSummaries }
+        : {}),
     } as ServerMessage;
   }
 
@@ -3031,6 +3397,13 @@ export class SessionManager {
       );
     }
 
+    // A late transport retry must not re-run a prompt removed by rewind.
+    const firstRemoved = target.source === "past" ? 0 : target.index;
+    for (const { message } of session.historyEntries.slice(firstRemoved)) {
+      if (message.type === "user_input" && message.clientMessageId) {
+        session.inputReceipts?.set(message.clientMessageId, "removed");
+      }
+    }
     // Drop the prompt and everything after it from Bridge-side history.
     if (target.source === "past") {
       session.pastMessages = (session.pastMessages ?? []).slice(0, target.index);
@@ -3059,9 +3432,10 @@ export class SessionManager {
   private claudeCarriedOptions(session: SessionInfo): StartOptions {
     const sdkProcess = session.process as SdkProcess;
     const { model, effort, fastMode, ultracode } = sdkProcess.settings;
-    const sessionTools = this.messenger?.toolsFor(session.id);
+    const sessionTools = withAsyncQuestion(this.messenger?.toolsFor(session.id));
     return {
-      ...(sessionTools ? { sessionTools } : {}),
+      sessionTools,
+      ...sdkProcess.startLimits,
       permissionMode: sdkProcess.permissionMode,
       ...(session.sandboxEnabled != null
         ? { sandboxEnabled: session.sandboxEnabled }
@@ -3309,7 +3683,7 @@ export class SessionManager {
     if (!session) return false;
     session.name = name ?? undefined;
     session.nameIsClaudeTitle = false;
-    session.autoRenameAttempted = true;
+    session.autoRename = false;
     // A session whose name was cleared goes back to Claude's own title.
     if (!session.name) this.scheduleClaudeTitleLookup(session, [0]);
     return true;
@@ -3326,6 +3700,7 @@ export class SessionManager {
     // Remove first so synchronous status/exit events from stop() cannot try to
     // evict the same session recursively.
     this.sessions.delete(id);
+    this.workers.gone(id);
     this.messenger?.onSessionGone(sessionPeer(session));
     this.revokeSessionToolToken(id);
     clearTimeout(session.usageLimitTimer);
@@ -3341,6 +3716,7 @@ export class SessionManager {
     const now = Date.now();
     const idleSessions = Array.from(this.sessions.values())
       .filter((session) => session.status === "idle" &&
+        !this.workers.waiting(session.id) &&
         !session.queuedInput &&
         // Background agents/shells keep running after the turn goes idle;
         // destroying the session would kill them mid-flight.
@@ -3380,6 +3756,7 @@ export class SessionManager {
   destroyAll(): void {
     clearInterval(this.idleEvictionTimer);
     this.sessionToolRelay?.close();
+    this.workerRelay?.close();
     for (const [id] of this.sessions) {
       this.destroy(id);
     }

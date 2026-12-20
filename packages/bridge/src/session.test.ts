@@ -129,7 +129,14 @@ vi.mock("./sdk-process.js", () => ({
       return pending ? [pending] : [];
     });
     public getPendingPermission = vi.fn(() => undefined);
-    public start = vi.fn((_: string, __?: unknown) => {});
+    public startLimits: Record<string, unknown> = {};
+    public start = vi.fn((_: string, options?: Record<string, unknown>) => {
+      const { fallbackModel, maxTurns, maxBudgetUsd } = options ?? {};
+      this.startLimits = Object.fromEntries(
+        Object.entries({ fallbackModel, maxTurns, maxBudgetUsd })
+          .filter(([, value]) => value != null),
+      );
+    });
     public stop = vi.fn(() => {});
     public rewindFiles = vi.fn(async () => ({ canRewind: false }));
     public status = "idle";
@@ -148,6 +155,7 @@ vi.mock("./sdk-process.js", () => ({
 
 import { SessionManager } from "./session.js";
 import { AntigravityProcess } from "./antigravity-process.js";
+import { nextCodexUserTurnUuid } from "./websocket/shared.js";
 
 describe("SessionManager codex path", () => {
   it("preserves goal transitions queued during the initial lookup", async () => {
@@ -344,9 +352,11 @@ describe("SessionManager codex path", () => {
     };
 
     codexInstances[0].getPendingPermissions.mockReturnValue([
-      blockingApproval,
       optionalQuestion,
+      blockingApproval,
     ]);
+    codexInstances[0].emit("status", "waiting_approval");
+    expect(manager.summary(sessionId)?.pendingPermission).toEqual(blockingApproval);
     codexInstances[0].emit("status", "idle");
 
     expect(manager.summary(sessionId)?.pendingPermission).toEqual(
@@ -532,6 +542,66 @@ describe("SessionManager codex path", () => {
     ).toEqual(["claude-command"]);
   });
 
+  it("keeps Claude command descriptions on the names-only init", () => {
+    const sent: ServerMessage[] = [];
+    const manager = new SessionManager((_id, msg) => sent.push(msg));
+    manager.create("/tmp/claude-commands", undefined, undefined, undefined, "claude");
+
+    sdkInstances[0].emit("message", {
+      type: "system",
+      subtype: "supported_commands",
+      slashCommands: ["compact", "deploy"],
+      skills: ["deploy"],
+      skillMetadata: [{
+        name: "deploy",
+        path: "",
+        description: "Ship it (project)",
+        shortDescription: "Ship it (project)",
+        enabled: true,
+        scope: "project",
+      }],
+    } satisfies ServerMessage);
+    sdkInstances[0].emit("message", {
+      type: "system",
+      subtype: "init",
+      sessionId: "s1",
+      model: "m",
+      slashCommands: ["compact", "deploy"],
+      skills: [],
+    } satisfies ServerMessage);
+
+    const init = sent.find(
+      (m) => m.type === "system" && m.subtype === "init",
+    ) as Extract<ServerMessage, { type: "system" }> | undefined;
+    expect(init?.skillMetadata).toEqual([{
+      name: "deploy",
+      path: "",
+      description: "Ship it (project)",
+      enabled: true,
+      scope: "project",
+    }]);
+
+    // The next turn's init carries them again; history keeps one copy.
+    sdkInstances[0].emit("message", {
+      type: "system",
+      subtype: "init",
+      sessionId: "s1",
+      model: "m",
+      slashCommands: ["compact", "deploy"],
+      skills: [],
+    } satisfies ServerMessage);
+    const id = manager.list()[0].id;
+    const inits = manager.get(id)!.history.filter(
+      (m) => m.type === "system" && m.subtype === "init",
+    ) as Array<Extract<ServerMessage, { type: "system" }>>;
+    expect(inits).toHaveLength(2);
+    expect(inits[0].skillMetadata).toBeUndefined();
+    expect(inits[1].skillMetadata).toHaveLength(1);
+    expect(manager.get(id)!.historyEntries.map((e) => e.message)).toEqual(
+      manager.get(id)!.history,
+    );
+  });
+
   it("keys completion caches by the effective worktree cwd", () => {
     const manager = new SessionManager(() => {});
     manager.create(
@@ -683,6 +753,7 @@ describe("SessionManager codex path", () => {
       manager.appendHistory(sessionId, {
         type: "user_input",
         text: `question ${i}`,
+        clientMessageId: `send-${i}`,
       } as ServerMessage);
       manager.appendHistory(sessionId, {
         type: "assistant",
@@ -698,6 +769,8 @@ describe("SessionManager codex path", () => {
     const session = manager.get(sessionId);
     const result = manager.getHistorySince(sessionId, 0);
 
+    expect(session?.inputReceipts?.get("send-0")).toBe(1);
+    expect(session?.inputReceipts?.get("send-59")).toBe(119);
     expect(session?.history).toHaveLength(100);
     expect(result).toMatchObject({
       kind: "snapshot",
@@ -749,6 +822,12 @@ describe("SessionManager codex path", () => {
       text: "delegate this task",
       userMessageUuid: "codex:user-turn:1",
     });
+    expect(nextCodexUserTurnUuid(session!)).toBe("codex:user-turn:2");
+    session!.process.emit("message", {
+      type: "user_input", text: "next from another client", userMessageUuid: "other-id",
+    });
+    expect(session?.codexLatestUserInput?.userMessageUuid).toBe("codex:user-turn:2");
+    expect(nextCodexUserTurnUuid(session!)).toBe("codex:user-turn:3");
   });
 
   it("keeps history delta sequences isolated per running session", () => {
@@ -1026,6 +1105,29 @@ describe("SessionManager codex path", () => {
       },
     );
 
+    it("only allows auto-close after a successful worker turn without later input or pending work", () => {
+      const id = manager.create("/tmp/worker", undefined, undefined, undefined, "codex");
+      const proc = codexInstances[0];
+      proc.isWaitingForInput = true;
+      proc.emit("status", "idle");
+      const session = manager.get(id)!;
+      const seq = manager.sessionMessengerHost(true).deliver(id, "assignment")!;
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(false);
+      session.historyEntries.push({ seq: seq + 1, message: { type: "result", subtype: "success" } });
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(true);
+      proc.getPendingPermissions.mockReturnValue([{ toolName: "AskUserQuestion" }]);
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(false);
+      proc.getPendingPermissions.mockReturnValue([]);
+      session.backgroundTasks = [{} as never];
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(false);
+      session.backgroundTasks = [];
+      session.queuedInput = { itemId: "next", text: "wait", createdAt: new Date().toISOString() };
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(false);
+      session.queuedInput = undefined;
+      session.historyEntries.push({ seq: seq + 2, message: { type: "user_input", text: "follow up" } });
+      expect(manager.canCloseCompletedWorker(id, seq)).toBe(false);
+    });
+
     it("reclaims expired idle sessions without requiring a new session event", () => {
       const id = manager.create("/tmp/expired", undefined, undefined, undefined, "codex");
       codexInstances[0].emit("status", "idle");
@@ -1258,18 +1360,87 @@ describe("SessionManager codex path", () => {
       const off = new SessionManager(() => {});
       sdkInstances.length = 0;
       off.create("/tmp/off");
-      expect(sdkInstances[0].start).toHaveBeenCalledWith("/tmp/off", undefined);
+      const host = sdkInstances[0].start.mock.calls[0][1].sessionTools;
+      expect(host.definitions.map((d: any) => d.name)).toEqual(["ask_user_async"]);
 
       const { claude, codex } = setup();
-      expect(claude.start.mock.calls[0][1].sessionTools.definitions).toHaveLength(4);
+      expect(claude.start.mock.calls[0][1].sessionTools.definitions).toHaveLength(5);
       expect(codex.start.mock.calls[0][1].sessionTools.definitions).toHaveLength(4);
     });
 
+    it.each([false, true])("reserves a worker turn and preserves its reply with ordinary messaging %s", async enabled => {
+      const manager = new SessionManager(() => {});
+      if (enabled) manager.enableSessionMessaging({ antigravity: false });
+      codexInstances.length = 0;
+      const id = manager.create("/tmp/shared", undefined, undefined, undefined, "codex",
+        undefined, { botWorker: true, deferProcessMessages: true });
+      const proc = codexInstances[0] as any;
+      proc.isWaitingForInput = true;
+      proc.emit("status", "idle");
+      expect(manager.summary(id)).toBeUndefined();
+      const tools = proc.start.mock.calls[0][1].sessionTools;
+      expect(tools.definitions).toHaveLength(enabled ? 5 : 3);
+      const completed = vi.fn();
+      const finish = vi.fn();
+      const status = vi.fn();
+      const from = { sessionId: "bot", name: "Bot", provider: "codex" as const };
+      manager.releaseDeferredProcessMessages(id);
+      manager.workers.enqueue(id, { from, operationId: "op", text: "assignment", completed, finish, status, allowed: () => true });
+      expect(status).toHaveBeenLastCalledWith("sent");
+      expect(proc.sendInputStructured.mock.calls[0][0]).toContain("assignment");
+      expect(proc.sendInputStructured.mock.calls[0][0]).toMatch(/mark_worker_complete.* bot-operation=op\]$/);
+      await tools.call("mark_worker_complete", { operationId: "op" });
+      proc.emit("status", "running");
+      proc.isWaitingForInput = false;
+      proc.emit("message", { type: "error", errorCode: "codex_warning", message: "Model fallback is active." });
+      proc.emit("message", { type: "assistant", message: { id: "a", role: "assistant", model: "x",
+        content: [{ type: "text", text: "real worker answer" }] } });
+      proc.emit("message", { type: "result", subtype: "success" });
+      proc.emit("status", "idle");
+      proc.isWaitingForInput = true;
+      proc.emit("input_ready");
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: "text", text: "real worker answer" }));
+      expect(manager.workers.waiting(id)).toBe(false);
+      expect(completed).toHaveBeenCalledOnce();
+      expect(manager.canCloseCompletedWorker(id, completed.mock.calls[0][0])).toBe(true);
+      manager.destroy(id);
+    });
+
+    it.each([
+      ["codex_runtime_error", "success", "error"],
+      [undefined, "success", "error"],
+      ["codex_warning", "error", "error"],
+      ["codex_warning", "interrupted", "interrupted"],
+    ] as const)("preserves worker failure for %s and result %s", (errorCode, subtype, kind) => {
+      const { manager, codexId, codex } = setup();
+      const host = manager.sessionMessengerHost(true);
+      const seq = host.deliver(codexId, "assignment")!;
+      codex.emit("message", { type: "error", errorCode, message: "notice" });
+      codex.emit("message", { type: "assistant", message: { id: "a", role: "assistant", model: "x",
+        content: [{ type: "text", text: "partial answer" }] } });
+      codex.emit("message", { type: "result", subtype });
+      expect(host.replySince(codexId, seq)).toEqual({ kind });
+      expect(manager.canCloseCompletedWorker(codexId, seq)).toBe(false);
+      manager.destroyAll();
+    });
+
     it("starts a turn in the other session and returns its reply", async () => {
-      const { manager, messenger, claudeId, codexId, claude, codex, forwarded } = setup();
-      const listed = messenger.listSessions(claudeId).text;
+      const { manager, messenger, claudeId, codexId, otherId, claude, codex, forwarded } = setup();
+      const listed = messenger.listSessions(claudeId).text ?? "";
       expect(listed).toContain(`id ${codexId}; codex`);
-      expect(listed).not.toContain("elsewhere");
+      expect(listed).toContain("project: /tmp/shared (the same as this session)");
+      // A session of another project stays out until the user mentions it.
+      expect(listed).not.toContain(otherId);
+      expect(messenger.readSession(claudeId, otherId).isError).toBe(true);
+      manager.appendHistory(claudeId, {
+        type: "user_input",
+        text: `Ask @claude-${otherId} about the build`,
+        timestamp: new Date().toISOString(),
+      } as ServerMessage);
+      const opened = messenger.listSessions(claudeId).text ?? "";
+      expect(opened).toContain(`id ${otherId}; claude, idle)\n  project: /tmp/elsewhere\n`);
+      expect(opened.indexOf(codexId)).toBeLessThan(opened.indexOf(otherId));
+      expect(messenger.readSession(claudeId, otherId).isError).not.toBe(true);
 
       // The Claude session is in a turn when it calls the tool.
       claude.isTurnActive = true;
@@ -1299,35 +1470,32 @@ describe("SessionManager codex path", () => {
       codex.isWaitingForInput = true;
       codex.emit("input_ready");
 
-      // The result is recorded asynchronously (goal lookup); the reply is
-      // read once it is in the history. It then waits for the Claude turn.
-      await vi.waitFor(() => expect(messenger.inbox(claudeId)).toHaveLength(1));
+      // The result is recorded asynchronously (goal lookup); once it lands,
+      // the reply is steered directly into Claude's running turn.
+      await vi.waitFor(() => expect(claude.steerInput).toHaveBeenCalledTimes(1));
       expect(claude.dispatchInput).not.toHaveBeenCalled();
-      claude.isTurnActive = false;
-      claude.emit("status", "idle");
-      claude.emit("input_ready");
-      expect(claude.dispatchInput).toHaveBeenCalledTimes(1);
-      expect(claude.dispatchInput.mock.calls[0][0]).toContain(
+      expect(claude.steerInput.mock.calls[0][0]).toContain(
         `(codex, session ${codexId})]\nSaved to out/title.png`,
       );
-      expect(claude.dispatchInput.mock.calls[0][0]).toMatch(/^\[ccpocket reply from /);
+      expect(claude.steerInput.mock.calls[0][0]).toMatch(/^\[sozoro reply from /);
 
       // The other session can read the exchange without starting a turn.
       const read = messenger.readSession(claudeId, codexId).text;
-      expect(read).toContain("[another session]\n[ccpocket message from ");
+      expect(read).toContain("[another session]\n[sozoro message from ");
       expect(read).toMatch(/\[the agent\]\nSaved to out\/title\.png$/);
       expect(codex.sendInputStructured).toHaveBeenCalledTimes(1);
     });
 
-    it("leaves a session alone while its user has input queued", () => {
+    it("delivers user's queued input before waiting agent messages on idle", () => {
       const { manager, messenger, claudeId, codexId, claude, codex } = setup();
       codex.isWaitingForInput = false;
-      codex.emit("status", "running");
+      codex.emit("status", "waiting_approval");
       manager.queueInput(codexId, {
         itemId: "q1", text: "user first", createdAt: new Date().toISOString(),
       });
       messenger.send(claudeId, codexId, "agent second", false);
       expect(claude.dispatchInput).not.toHaveBeenCalled();
+      expect(messenger.inbox(codexId)).toHaveLength(1);
 
       codex.emit("status", "idle");
       codex.isWaitingForInput = true;
@@ -1344,7 +1512,7 @@ describe("SessionManager codex path", () => {
       expect(codex.sendInputStructured.mock.calls[1][0]).toContain("agent second");
     });
 
-    it("steers a notice into the running turn and records it as a prompt", () => {
+    it("steers notices and messages into the running turn and records them as prompts", () => {
       const { manager, messenger, claudeId, codexId, claude, forwarded } = setup();
       claude.isTurnActive = true;
       claude.emit("status", "running");
@@ -1353,7 +1521,7 @@ describe("SessionManager codex path", () => {
       expect(claude.steerInput).toHaveBeenCalledTimes(1);
       expect(claude.dispatchInput).not.toHaveBeenCalled();
       const text = claude.steerInput.mock.calls[0][0] as string;
-      expect(text).toMatch(/^\[ccpocket notice from /);
+      expect(text).toMatch(/^\[sozoro notice from /);
       const recorded = forwarded.filter(
         (item) => item.id === claudeId && item.message.type === "user_input",
       );
@@ -1363,10 +1531,12 @@ describe("SessionManager codex path", () => {
       expect(manager.retractableUserInput(claudeId)).toBeNull();
       expect(messenger.inbox(claudeId)).toHaveLength(0);
 
-      // A question still waits for a turn of its own.
-      messenger.send(codexId, claudeId, "And a question", true);
-      expect(claude.steerInput).toHaveBeenCalledTimes(1);
-      expect(messenger.inbox(claudeId)).toHaveLength(1);
+      // A message also steers into the running turn with the steered footer.
+      const question = messenger.send(codexId, claudeId, "And a question", true);
+      expect(question.text).toContain("in its current turn without waiting");
+      expect(claude.steerInput).toHaveBeenCalledTimes(2);
+      expect(claude.steerInput.mock.calls[1][0]).toContain("into your running turn");
+      expect(messenger.inbox(claudeId)).toHaveLength(0);
     });
 
     it("starts no turn while a steer is still on its way into Claude", () => {
@@ -1395,20 +1565,27 @@ describe("SessionManager codex path", () => {
       expect(read).toMatch(/\[the agent\]\nold answer$/);
     });
 
-    it("does not steer while the session waits for its user", () => {
+    it("does not steer while waiting for approval or user input is in flight, then steers once running", async () => {
       const { manager, messenger, claudeId, codexId, claude } = setup();
       claude.isTurnActive = true;
       claude.emit("status", "waiting_approval");
       messenger.send(codexId, claudeId, "one", false);
-      claude.emit("status", "running");
-      manager.queueInput(claudeId, {
-        itemId: "q1", text: "user first", createdAt: new Date().toISOString(),
-      });
-      messenger.send(codexId, claudeId, "two", false);
-      manager.beginUserInput(claudeId);
-      messenger.send(codexId, claudeId, "three", false);
       expect(claude.steerInput).not.toHaveBeenCalled();
-      expect(messenger.inbox(claudeId)).toHaveLength(3);
+      expect(messenger.inbox(claudeId)).toHaveLength(1);
+
+      manager.beginUserInput(claudeId);
+      claude.emit("status", "running");
+      await Promise.resolve();
+      messenger.send(codexId, claudeId, "two", false);
+      expect(claude.steerInput).not.toHaveBeenCalled();
+      expect(messenger.inbox(claudeId)).toHaveLength(2);
+
+      // Once user input finishes sending, queued messages steer into the running turn.
+      manager.endUserInput(claudeId);
+      expect(claude.steerInput).toHaveBeenCalledTimes(1);
+      expect(claude.steerInput.mock.calls[0][0]).toContain("one");
+      expect(claude.steerInput.mock.calls[0][0]).toContain("two");
+      expect(messenger.inbox(claudeId)).toHaveLength(0);
     });
 
     it("queues a notice that Codex refuses to steer", async () => {
@@ -1517,10 +1694,21 @@ describe("SessionManager codex path", () => {
       expect(target.dispatchInput).toHaveBeenCalledTimes(1);
     });
 
+    it("does not open another project for a mention inside a delivered message", () => {
+      const { messenger, claudeId, codexId, otherId, codex } = setup();
+      const sent = messenger.send(
+        claudeId, codexId, `Pass this on to @claude-${otherId}`, true,
+      );
+      expect(sent.text).toContain("Delivered to");
+      expect(codex.sendInputStructured).toHaveBeenCalledTimes(1);
+      expect(messenger.listSessions(codexId).text).not.toContain(otherId);
+      expect(messenger.send(codexId, otherId, "hello", true).isError).toBe(true);
+    });
+
     it("does not offer a session whose process has ended", () => {
       const { messenger, claudeId, codexId, codex } = setup();
       codex.isRunning = false;
-      expect(messenger.listSessions(claudeId).text).toMatch(/^No other agent session/);
+      expect(messenger.listSessions(claudeId).text).not.toContain(codexId);
       expect(messenger.send(claudeId, codexId, "x", true).isError).toBe(true);
     });
 
@@ -1581,12 +1769,12 @@ describe("SessionManager codex path", () => {
       expect(manager.retractableUserInput(claudeId)?.text).toBe("mine");
     });
 
-    it("lists waiting messages in the session summary and lets the user drop them", () => {
+    it("lists waiting messages in the session summary and lets the user drop or steer them", async () => {
       const { manager, messenger, claudeId, codexId, claude, codex } = setup();
       const updated: string[] = [];
       (manager as any).onSessionUpdated = (id: string) => updated.push(id);
       codex.isWaitingForInput = false;
-      codex.emit("status", "running");
+      codex.emit("status", "waiting_approval");
       expect(manager.summary(codexId)?.sessionInbox).toBeUndefined();
 
       claude.isTurnActive = true;
@@ -1607,6 +1795,52 @@ describe("SessionManager codex path", () => {
       claude.isTurnActive = false;
       claude.emit("input_ready");
       expect(claude.dispatchInput.mock.calls[0][0]).toContain("discarded your message");
+    });
+
+    it("lets the user steer waiting session messages into a running turn or start a turn when idle", async () => {
+      codexInstances.length = 0;
+      sdkInstances.length = 0;
+      const forwarded: Array<{ id: string; message: ServerMessage }> = [];
+      const manager = new SessionManager((id, message) =>
+        forwarded.push({ id, message }),
+      );
+      const messenger = manager.enableSessionMessaging({ maxAgentTurns: 1 });
+      const claudeId = manager.create("/tmp/shared");
+      const codexId = manager.create(
+        "/tmp/shared", undefined, undefined, undefined, "codex",
+      );
+      const claude = sdkInstances[0] as any;
+      const codex = codexInstances[0] as any;
+      claude.emit("status", "idle");
+      codex.emit("status", "idle");
+      codex.isWaitingForInput = false;
+      codex.emit("status", "running");
+
+      // First message steers automatically and hits maxAgentTurns=1.
+      messenger.send(claudeId, codexId, "first", false);
+      await vi.waitFor(() => expect(codex.steerInputStructured).toHaveBeenCalledTimes(1));
+      // Second and third wait in the inbox due to the limit.
+      messenger.send(claudeId, codexId, "second", true);
+      messenger.send(claudeId, codexId, "third", false);
+      expect(messenger.inbox(codexId)).toHaveLength(2);
+      expect(manager.summary(codexId)?.sessionInbox?.heldByLimit).toBe(true);
+
+      // User steers one message immediately: limit resets and it joins the turn.
+      const secondId = messenger.inbox(codexId)[0].id;
+      const single = await manager.steerSessionMessages(codexId, secondId);
+      expect(single).toEqual({ ok: true });
+      expect(codex.steerInputStructured).toHaveBeenCalledTimes(2);
+      expect(codex.steerInputStructured.mock.calls[1][0]).toContain("second");
+      expect(codex.steerInputStructured.mock.calls[1][0]).toContain("into your running turn");
+      expect(messenger.inbox(codexId)).toHaveLength(1);
+      expect(manager.summary(codexId)?.sessionInbox?.heldByLimit).toBe(false);
+
+      // User steers the rest.
+      const rest = await manager.steerSessionMessages(codexId);
+      expect(rest).toEqual({ ok: true });
+      expect(codex.steerInputStructured).toHaveBeenCalledTimes(3);
+      expect(codex.steerInputStructured.mock.calls[2][0]).toContain("third");
+      expect(messenger.inbox(codexId)).toHaveLength(0);
     });
 
     it("tells a waiting sender when the other session is destroyed", () => {
@@ -2597,6 +2831,20 @@ describe("SessionManager claude UUID backfill", () => {
     expect(merged?.text).toBe("check this screenshot");
   });
 
+  it("never attaches a real Claude prompt to an internal user message", () => {
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/tmp/project-internal");
+    manager.appendHistory(id, { type: "user_input", text: "skill", isMeta: true });
+    sdkInstances[0].emit("message", {
+      type: "user_input", text: "visible", userMessageUuid: "real",
+    });
+    const users = manager.get(id)!.history.filter((msg) => msg.type === "user_input");
+    expect(users).toMatchObject([
+      { text: "skill", isMeta: true },
+      { text: "visible", userMessageUuid: "real" },
+    ]);
+  });
+
   it("SDK echo merge works for text-only user_input even when echo text changes", () => {
     const manager = new SessionManager(() => {});
     const sessionId = manager.create("/tmp/project-merge-text");
@@ -3044,6 +3292,22 @@ describe("SessionManager Claude session title", () => {
     },
   };
 
+  it("starts Codex naming before turn completion and retries only once", async () => {
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/tmp/title", { autoRename: true }, undefined, undefined, "codex");
+    const proc = codexInstances.at(-1)!;
+    const generate = vi.spyOn(manager as any, "autoRenameSession").mockResolvedValue(undefined);
+    manager.appendHistory(id, { type: "user_input", text: "hello" });
+    proc.emit("message", assistantMessage);
+    proc.emit("message", assistantMessage);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(generate).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(generate).toHaveBeenCalledTimes(2);
+    proc.emit("thread_name", "Official title");
+    expect(manager.get(id)?.name).toBe("Official title");
+  });
+
   function startClaudeSession() {
     const onSessionUpdated = vi.fn();
     const manager = new SessionManager(
@@ -3120,6 +3384,91 @@ describe("SessionManager Claude session title", () => {
 describe("SessionManager Antigravity fork & autoReview metadata", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("keeps repeated live decisions separate from a replayed Antigravity turn", () => {
+    vi.spyOn(AntigravityProcess.prototype, "start").mockImplementation(() => {});
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/workspace", undefined, undefined, undefined, "antigravity");
+    const session = manager.get(id)!;
+    const proc = session.process as AntigravityProcess;
+    proc.emit("message", {
+      type: "user_input", text: "continue", userMessageUuid: "antigravity:replay:1",
+    });
+    for (const clientMessageId of ["new", "new", "next"]) {
+      proc.emit("message", { type: "user_input", text: "continue", clientMessageId });
+    }
+    expect(session.history.filter((row) => row.type === "user_input")).toHaveLength(3);
+    expect(session.antigravityTranscript).toHaveLength(3);
+  });
+
+  it("exposes only metadata for attachment-only Antigravity queue items", () => {
+    vi.spyOn(AntigravityProcess.prototype, "start").mockImplementation(() => {});
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/workspace", undefined, undefined, undefined, "antigravity");
+    const file = { name: "clip.mp4", mimeType: "video/mp4" };
+    const attachmentSummaries = [{ ...file, size: 3 }];
+    expect(manager.queueInput(id, {
+      itemId: "attachment", text: "", createdAt: "2026-12-01T00:00:00Z",
+      attachments: [{ ...file, base64: "YWJj" }], attachmentSummaries,
+    })).toBe(true);
+    const item = manager.summary(id)?.queuedInput;
+    expect(item?.attachmentSummaries).toEqual(attachmentSummaries);
+    expect(item).not.toHaveProperty("attachments");
+  });
+
+  it("registers only saved Antigravity outputs, never files in image prompts or errors", async () => {
+    vi.spyOn(AntigravityProcess.prototype, "start").mockImplementation(() => {});
+    const registerImages = vi.fn(async () => []);
+    const extractImagePaths = vi.fn(() => ["/workspace/input.png"]);
+    const manager = new SessionManager(() => {}, {
+      registerImages, extractImagePaths,
+    } as unknown as import("./image-store.js").ImageStore);
+    const id = manager.create("/workspace", undefined, undefined, undefined, "antigravity");
+    const proc = manager.get(id)!.process as AntigravityProcess;
+    const prompt = "revisedPrompt: Use /workspace/input.png";
+    const paths = ["/workspace/first photo.png", "/workspace/second.JPG"];
+    const outputs = paths.map((p) => "\nsavedPath: " + p).join("");
+    for (const [toolUseId, content] of [
+      ["a", `status: completed\n${prompt}${outputs}`],
+      ["b", `status: completed\n${prompt}`],
+      ["c", `status: failed\n${prompt}${outputs}`],
+    ]) {
+      proc.emit("message", { type: "tool_result", toolUseId, toolName: "ImageGeneration", content });
+    }
+    await manager.waitForPendingMessages(id);
+    expect(extractImagePaths).not.toHaveBeenCalled();
+    expect(registerImages.mock.calls).toEqual([[paths, "/workspace"]]);
+  });
+
+  it("preserves queued replay and media without delivering them as new activity", async () => {
+    vi.spyOn(AntigravityProcess.prototype, "start").mockImplementation(() => {});
+    const forwarded: ServerMessage[] = [];
+    const manager = new SessionManager((_, msg) => forwarded.push(msg));
+    manager.setAssistantImageResolver(async () => []);
+    const id = manager.create("/workspace", undefined, undefined, undefined, "antigravity");
+    const session = manager.get(id)!;
+    const proc = session.process as AntigravityProcess;
+    const replay = vi.spyOn(proc, "isReplaying", "get").mockReturnValue(true);
+    const attachments = [{ name: "clip.mp4", mimeType: "video/mp4", size: 4 }];
+    const images = [{ id: "one", url: "/images/one", mimeType: "image/png" }];
+    proc.emit("message", {
+      type: "assistant",
+      message: {
+        id: "past", role: "assistant", model: "test",
+        content: [{ type: "text", text: "![Image](/workspace/photo.png)" }],
+      },
+    });
+    proc.emit("message", { type: "user_input", text: "", attachments, images });
+    replay.mockReturnValue(false);
+    proc.emit("message", { type: "tool_result", toolUseId: "live", content: "done", images });
+    await manager.waitForPendingMessages(id);
+    expect(forwarded).toMatchObject([{ type: "tool_result", toolUseId: "live" }]);
+    expect(session.antigravityTranscript).toMatchObject([
+      { role: "assistant", uuid: "past" },
+      { role: "user", content: "", attachments, images },
+      { role: "tool_result", toolUseId: "live", images },
+    ]);
   });
 
   it("preserves optional autoReview metadata in SessionSummary.pendingPermission", () => {
@@ -3212,5 +3561,44 @@ describe("SessionManager Antigravity fork & autoReview metadata", () => {
       "assistant",
       "system",
     ]);
+  });
+});
+
+describe("Claude restarts keep spawn-time limits", () => {
+  const limits = { fallbackModel: "sonnet", maxTurns: 8, maxBudgetUsd: 1 };
+
+  it("rewindConversation carries fallbackModel, maxTurns and maxBudgetUsd", () => {
+    const manager = new SessionManager(() => {});
+    const id = manager.create("/tmp/rewind", { ...limits });
+    expect(sdkInstances.at(-1)!.start).toHaveBeenCalledWith(
+      "/tmp/rewind",
+      expect.objectContaining(limits),
+    );
+    const session = manager.get(id)!;
+    session.claudeSessionId = "claude-session-1";
+    session.history.push(
+      { type: "user_input", text: "first", userMessageUuid: "user-1" } as ServerMessage,
+      {
+        type: "assistant",
+        message: { role: "assistant", content: [] },
+        messageUuid: "assistant-1",
+      } as unknown as ServerMessage,
+      { type: "user_input", text: "second", userMessageUuid: "user-2" } as ServerMessage,
+    );
+    (sdkInstances.at(-1) as unknown as { settings: unknown }).settings = {};
+
+    const onReady = vi.fn();
+    manager.rewindConversation(id, "user-2", onReady);
+
+    expect(onReady).toHaveBeenCalled();
+    expect(sdkInstances.at(-1)!.start).toHaveBeenLastCalledWith(
+      "/tmp/rewind",
+      expect.objectContaining({
+        sessionId: "claude-session-1",
+        resumeSessionAt: "assistant-1",
+        ...limits,
+      }),
+    );
+    manager.destroyAll();
   });
 });

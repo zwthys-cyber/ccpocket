@@ -58,7 +58,6 @@ export const BRIDGE_SETTINGS: readonly BridgeSettingDefinition[] = [
   { key: "host", env: "BRIDGE_HOST", type: "string" },
   { key: "publicWsUrl", env: "BRIDGE_PUBLIC_WS_URL", type: "wsUrl" },
   { key: "allowedDirs", env: "BRIDGE_ALLOWED_DIRS", type: "dirs" },
-  { key: "readOnlyDirs", env: "BRIDGE_READONLY_DIRS", type: "dirs" },
   {
     key: "fileDownloadAllowAllPaths",
     env: "BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS",
@@ -81,6 +80,7 @@ export const BRIDGE_SETTINGS: readonly BridgeSettingDefinition[] = [
     env: "BRIDGE_CODEX_SHARED_APP_SERVER_URL",
     type: "wsUrl",
   },
+  { key: "bots", env: "BRIDGE_BOTS", type: "boolean", defaultTrue: true },
   { key: "codexAssistModel", env: "BRIDGE_CODEX_ASSIST_MODEL", type: "string" },
   {
     key: "codexAssistReasoningEffort",
@@ -152,12 +152,11 @@ function normalizeValue(
         throw new Error("expected a list of paths");
       }
       const dirs = value.map((dir) => (dir as string).trim()).filter(Boolean);
-      if (dirs.length === 0) throw new Error("expected at least one path");
+      if (dirs.length === 0) {
+        throw new Error("expected at least one path");
+      }
       if (dirs.includes("*") && dirs.length > 1) {
         throw new Error('expected either ["*"] or a list of paths');
-      }
-      if (def.key !== "allowedDirs" && dirs.includes("*")) {
-        throw new Error('"*" is only valid for allowedDirs');
       }
       // The env format separates paths with commas.
       if (dirs.some((dir) => dir.includes(","))) {
@@ -246,6 +245,8 @@ export async function readBridgeConfigFile(
       ? (parsed as { settings?: unknown }).settings ?? {}
       : null;
   const { settings, errors } = validateBridgeSettings(body);
+  // Discard the retired list on load without granting broader access.
+  delete errors.readOnlyDirs;
   return {
     settings,
     warnings: Object.entries(errors).map(
@@ -281,7 +282,9 @@ function toEnvValue(
     // variable unset.
     return value === true ? def.trueValue ?? "1" : undefined;
   }
-  if (Array.isArray(value)) return value.join(",");
+  if (Array.isArray(value)) {
+    return value.join(",");
+  }
   return String(value);
 }
 
@@ -365,7 +368,10 @@ export function applyBridgeConfig(
       settings[def.key] = { value: fromFile, source: "file" };
       continue;
     }
-    settings[def.key] = { value: defaultValue(def, home), source: "default" };
+    settings[def.key] = {
+      value: defaultValue(def, home),
+      source: "default",
+    };
   }
   return { fileSettings: { ...fileSettings }, settings };
 }
@@ -453,11 +459,11 @@ export function describeBridgeConfig(
 export const LIVE_BRIDGE_SETTINGS: ReadonlySet<string> = new Set([
   "publicWsUrl",
   "allowedDirs",
-  "readOnlyDirs",
   "fileDownloadAllowAllPaths",
   "allowClaudeOAuth",
   "codexAssistModel",
   "codexAssistReasoningEffort",
+  "bots",
   "sessionMessaging",
   "sessionMessagingExcludeAntigravity",
   "notifyGoalTurnCompleted",

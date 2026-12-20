@@ -1,4 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { WebSocket } from "ws";
 import type { ClientMessage, ServerMessage } from "../parser.js";
@@ -10,6 +11,18 @@ import {
 import { downloadMimeType } from "./shared.js";
 import type { BridgeWebSocketServer } from "../websocket.js";
 
+function privateBotPath(server: BridgeWebSocketServer, path: string): boolean {
+  const store = server.bots?.store;
+  if (!store) return false;
+  if (isPathWithinAllowedDirectory(path, store.root, server.platform)) return true;
+  if (!store.bots.length && !store.privateThreads.size && !store.privacyUnknown) return false;
+  try {
+    return isPathWithinAllowedDirectory(realpathSync.native(path), realpathSync.native(store.root), server.platform);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validate that a project path is within the allowed directories.
  * Returns true if the path is allowed, false otherwise.
@@ -18,6 +31,7 @@ export function isPathAllowed(
   server: BridgeWebSocketServer,
   path: string,
 ): boolean {
+  if (privateBotPath(server, path)) return false;
   if (server.allowedDirs.length === 0) return true;
   return server.allowedDirs.some(
     (dir) => isPathWithinAllowedDirectory(path, dir, server.platform),
@@ -28,6 +42,7 @@ export async function isCanonicalPathAllowed(
   server: BridgeWebSocketServer,
   path: string,
 ): Promise<boolean> {
+  if (privateBotPath(server, path)) return false;
   if (server.allowedDirs.length === 0) return true;
   for (const dir of server.allowedDirs) {
     let canonicalDir = dir;
@@ -43,52 +58,23 @@ export async function isCanonicalPathAllowed(
   return false;
 }
 
-export function isPathInReadOnlyDir(
-  server: BridgeWebSocketServer,
-  path: string,
-): boolean {
-  return server.readOnlyDirs.some(
-    (dir) => isPathWithinAllowedDirectory(path, dir, server.platform),
-  );
-}
-
-export async function isCanonicalPathInReadOnlyDir(
-  server: BridgeWebSocketServer,
-  path: string,
-): Promise<boolean> {
-  for (const dir of server.readOnlyDirs) {
-    let canonicalDir = dir;
-    try {
-      canonicalDir = await realpath(dir);
-    } catch {
-      // Keep the configured path when the read-only root cannot be resolved.
-    }
-    if (isPathWithinAllowedDirectory(path, canonicalDir, server.platform)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Read access: allowed directories plus BRIDGE_READONLY_DIRS. Use only for
- * file preview, download, and reveal — never for projects or writes.
- */
+/** Shared by preview, download and reveal. Never use for projects or writes. */
 export function isPathReadable(
   server: BridgeWebSocketServer,
   path: string,
 ): boolean {
-  return isPathAllowed(server, path) || isPathInReadOnlyDir(server, path);
+  return server.fileDownloadAllowAllPaths
+    ? !privateBotPath(server, path)
+    : isPathAllowed(server, path);
 }
 
 export async function isCanonicalPathReadable(
   server: BridgeWebSocketServer,
   path: string,
 ): Promise<boolean> {
-  return (
-    (await isCanonicalPathAllowed(server, path)) ||
-    (await isCanonicalPathInReadOnlyDir(server, path))
-  );
+  return server.fileDownloadAllowAllPaths
+    ? !privateBotPath(server, path)
+    : isCanonicalPathAllowed(server, path);
 }
 
 export function sendFileDownloadError(
@@ -123,8 +109,7 @@ export async function prepareFileDownload(
   const requestedPath = pathApi.resolve(projectPath, request.filePath);
   if (
     !isPathAllowed(server, projectPath) ||
-    (!server.fileDownloadAllowAllPaths &&
-      !isPathReadable(server, requestedPath))
+    !isPathReadable(server, requestedPath)
   ) {
     sendFileDownloadError(
       server,
@@ -171,10 +156,7 @@ export async function prepareFileDownload(
     return;
   }
 
-  if (
-    !server.fileDownloadAllowAllPaths &&
-    !(await isCanonicalPathReadable(server, canonicalFilePath))
-  ) {
+  if (!(await isCanonicalPathReadable(server, canonicalFilePath))) {
     sendFileDownloadError(
       server,
       ws,

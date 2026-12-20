@@ -45,6 +45,7 @@ import {
   codexErrorMessage,
   CodexProcess,
   CodexRpcError,
+  codexStubbedItemIds,
   normalizeCodexReasoningEffortForModel,
   parseCodexGoal,
 } from "./codex-process.js";
@@ -185,6 +186,72 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it.each([true, false])("sends workspace and search config on start and resume (network=%s)", async (network) => {
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "config/read") {
+        return { config: { sandbox_workspace_write: { writable_roots: ["/tmp/configured"] } } };
+      }
+      return { thread: { id: "thread-settings" } };
+    });
+    try {
+      proc.start("/tmp/project", {
+        ...(network ? {} : { threadId: "thread-settings" }),
+        sandboxMode: "workspace-write", networkAccessEnabled: network,
+        additionalWritableRoots: ["/tmp/extra"], webSearchMode: "disabled",
+      });
+      await proc.waitUntilReady();
+      const params = request.mock.calls.find(([method]) =>
+        method === (network ? "thread/start" : "thread/resume"))?.[1];
+      expect(params).toMatchObject({ config: {
+        web_search: "disabled",
+        sandbox_workspace_write: {
+          network_access: network, writable_roots: ["/tmp/configured", "/tmp/extra"],
+        },
+      } });
+      expect(params).not.toHaveProperty("sandboxPolicy");
+      expect(params).not.toHaveProperty("webSearchMode");
+    } finally {
+      proc.stop();
+    }
+  });
+
+  it("rejects a running thread that retained network access after disabling it", async () => {
+    const proc = new CodexProcess("linux");
+    vi.spyOn(proc as any, "request").mockResolvedValue({
+      thread: { id: "running" }, sandbox: { type: "workspaceWrite", networkAccess: true },
+    });
+    try {
+      proc.start("/tmp/project", {
+        threadId: "running", sandboxMode: "workspace-write", networkAccessEnabled: false,
+      });
+      await expect(proc.waitUntilReady()).rejects.toThrow("retained network access");
+    } finally {
+      proc.stop();
+    }
+  });
+
+  it("includes async choices alongside streamed text and reports completed activity", () => {
+    const proc = new CodexProcess("linux");
+    const messages: any[] = [];
+    proc.on("message", (message) => messages.push(message));
+    const notify = (method: string, params: unknown) => (proc as any).handleNotification(method, params);
+    notify("turn/started", { turn: { id: "t" } });
+    notify("item/agentMessage/delta", { itemId: "a", delta: "Choose" });
+    notify("item/completed", { item: {
+      type: "agentMessage", id: "a", delivery: "async", text: "",
+      questions: [{ title: "Which?", options: ["A", "B"] }],
+    } });
+    notify("item/completed", { item: {
+      type: "subAgentActivity", id: "b", kind: "started", agentThreadId: "child", agentPath: "/worker",
+    } });
+    expect(messages.filter(m => m.type === "assistant").map(m => m.message.content[0])).toMatchObject([
+      { text: "Choose\n\nWhich?\n- A\n- B", asyncInput: { intro: "Choose" } },
+      { name: "SubAgent", input: { tool: "started", receiverThreadIds: ["child"] } },
+    ]);
+    expect(messages.at(-1)).toMatchObject({ type: "tool_result", toolUseId: "b" });
+  });
+
   it.each([false, true])("preserves inherited Ultrafast settings before input (resume=%s)", async (resume) => {
     const proc = new CodexProcess("linux");
     const requests: Array<{ method: string; params: any }> = [];
@@ -285,6 +352,7 @@ describe("CodexProcess (app-server)", () => {
   });
 
   it("normalizes unsupported GPT-6 Astra reasoning efforts to low", () => {
+    expect(normalizeCodexReasoningEffortForModel("gpt-6.3-astra", "none")).toBe("low");
     expect(
       normalizeCodexReasoningEffortForModel("gpt-6-astra", "none"),
     ).toBe("low");
@@ -615,6 +683,7 @@ describe("CodexProcess (app-server)", () => {
       .filter((message) => message.type === "background_tasks")
       .map((message) => message.tasks);
     expect(snapshots).toEqual([
+      [{ taskId: "child-1", taskType: "codex_agent", description: "Scout" }],
       [
         { taskId: "cmd-1", taskType: "codex_terminal", description: "npm run dev" },
         { taskId: "child-1", taskType: "codex_agent", description: "Scout" },
@@ -624,6 +693,130 @@ describe("CodexProcess (app-server)", () => {
     expect(
       messages.filter((message) => message.type === "result"),
     ).toHaveLength(1);
+  });
+
+  it("tracks multi-agent v2 subagents from subAgentActivity without thread/started", () => {
+    const proc = new CodexProcess("linux");
+    const messages: Array<Record<string, unknown>> = [];
+    proc.on("message", (message) =>
+      messages.push(message as Record<string, unknown>),
+    );
+    (proc as any)._threadId = "thread-1";
+
+    (proc as any).handleNotification("turn/started", {
+      threadId: "thread-1",
+      turn: { id: "turn-1" },
+    });
+    (proc as any).handleNotification("item/started", {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      item: {
+        type: "subAgentActivity",
+        id: "call_1",
+        kind: "started",
+        agentThreadId: "child-v2",
+        agentPath: "/root/sleep_sub",
+      },
+    });
+    (proc as any).handleNotification("item/completed", {
+      threadId: "thread-1",
+      turnId: "turn-1",
+      item: {
+        type: "subAgentActivity",
+        id: "call_1",
+        kind: "started",
+        agentThreadId: "child-v2",
+        agentPath: "/root/sleep_sub",
+      },
+    });
+    (proc as any).handleNotification("thread/status/changed", {
+      threadId: "child-v2",
+      status: { type: "idle" },
+    });
+    (proc as any).handleNotification("thread/status/changed", {
+      threadId: "child-v2",
+      status: { type: "active", activeFlags: [] },
+    });
+    (proc as any).handleNotification("turn/started", {
+      threadId: "child-v2",
+      turn: { id: "child-turn-1" },
+    });
+    (proc as any).handleNotification("item/started", {
+      threadId: "child-v2",
+      item: {
+        type: "commandExecution",
+        id: "exec-child",
+        command: "/bin/zsh -lc 'sleep 6 && echo done'",
+        commandActions: [{ type: "unknown", command: "sleep 6 && echo done" }],
+      },
+    });
+    // Child activity must not leak into parent tool_use stream.
+    expect(
+      messages.filter(
+        (m) =>
+          m.type === "assistant" &&
+          JSON.stringify(m).includes("exec-child"),
+      ),
+    ).toEqual([]);
+    // Parent still emits its own SubAgent tool card.
+    expect(
+      messages.some(
+        (m) => m.type === "tool_result" && m.toolName === "SubAgent",
+      ),
+    ).toBe(true);
+
+    (proc as any).handleNotification("turn/completed", {
+      threadId: "child-v2",
+      turn: { id: "child-turn-1", status: "completed" },
+    });
+
+    const snapshots = messages
+      .filter((message) => message.type === "background_tasks")
+      .map((message) => message.tasks);
+    expect(snapshots).toEqual([
+      [{ taskId: "child-v2", taskType: "codex_agent", description: "sleep_sub" }],
+      [
+        {
+          taskId: "child-v2",
+          taskType: "codex_agent",
+          description: "sleep_sub",
+          summary: "sleep 6 && echo done",
+          lastToolName: "Bash",
+        },
+      ],
+      [],
+    ]);
+  });
+
+  it("seeds existing background terminals via thread/backgroundTerminals/list", async () => {
+    const proc = new CodexProcess("linux");
+    const messages: Array<Record<string, unknown>> = [];
+    proc.on("message", (message) =>
+      messages.push(message as Record<string, unknown>),
+    );
+    (proc as any)._threadId = "thread-1";
+    (proc as any)._status = "idle";
+    (proc as any).request = vi.fn().mockResolvedValue({
+      data: [
+        {
+          itemId: "exec-1",
+          processId: "42",
+          command: "npm run dev",
+          cwd: "/tmp",
+        },
+      ],
+      nextCursor: null,
+    });
+
+    await (proc as any).seedBackgroundTerminals("thread-1");
+
+    expect(
+      messages
+        .filter((message) => message.type === "background_tasks")
+        .map((message) => message.tasks),
+    ).toEqual([
+      [{ taskId: "exec-1", taskType: "codex_terminal", description: "npm run dev" }],
+    ]);
   });
 
   it("finalizes streamed agent text before turn completion", () => {
@@ -2206,6 +2399,20 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
+  it("gives the app-server the session environment but finds codex on the Bridge PATH", () => {
+    const inherited = buildCodexSpawnSpec("/repo", "darwin");
+    expect(inherited.command).toBe("codex");
+    expect(inherited.options.env).toBe(process.env);
+
+    const sessionEnv = { PATH: "/project/pinned/bin" };
+    const spec = buildCodexSpawnSpec("/repo", "darwin", sessionEnv);
+    expect(spec.options.env).toBe(sessionEnv);
+    // Either the absolute path found on the Bridge PATH, or the bare name
+    // when codex is not installed here; never a lookup on the session PATH.
+    expect(spec.command === "codex" || spec.command.endsWith("/codex")).toBe(true);
+    expect(spec.command.startsWith("/project/pinned/bin")).toBe(false);
+  });
+
   it("builds a normalized Windows spawn spec", () => {
     expect(buildCodexSpawnSpec("\\\\?\\D:\\Users\\alice\\repo", "win32")).toEqual(
       {
@@ -2406,10 +2613,10 @@ describe("CodexProcess (app-server)", () => {
       .mockResolvedValueOnce({ data: [{ id: "turn1", items: [], status: "completed", startedAt: 1 }], nextCursor: "turn-page2" })
       .mockResolvedValueOnce({ data: [{ id: "turn2", items: [], status: "completed" }], nextCursor: null })
       .mockResolvedValueOnce({ data: [{ turnId: "turn1", item: first }], nextCursor: "item-page2" })
-      .mockResolvedValueOnce({ data: [{ turnId: "turn1", item: second }, { turnId: "turn2", item: first }], nextCursor: null });
+      .mockResolvedValueOnce({ data: [{ turnId: "turn1", item: second, completedAtMs: 2001 }, { turnId: "turn2", item: first }], nextCursor: null });
     await expect(proc.readThread("thr_read")).resolves.toEqual({
       id: "thr_read", turns: [
-        { id: "turn1", items: [first, second], itemsView: "full", status: "completed", startedAt: 1 },
+        { id: "turn1", items: [first, { ...second, completedAtMs: 2001 }], itemsView: "full", status: "completed", startedAt: 1 },
         { id: "turn2", items: [first], itemsView: "full", status: "completed" },
       ],
     });
@@ -2508,6 +2715,34 @@ describe("CodexProcess (app-server)", () => {
     expect(item.command).toBe("echo");
     expect(item.aggregatedOutput).toContain("Truncated in Bridge history");
     expect(item.aggregatedOutput.length).toBeLessThan(17_000);
+  });
+
+  it("shortens tool output before the latest compaction unless requested in full", async () => {
+    const output = "x".repeat(5_000);
+    const pages = () => [
+      { thread: { id: "thr" } },
+      { data: [{ id: "t", items: [] }], nextCursor: null },
+      { data: [
+        { turnId: "t", item: { type: "commandExecution", id: "old", command: "ls", aggregatedOutput: output } },
+        { turnId: "t", item: { type: "contextCompaction", id: "c1" } },
+      ], nextCursor: "p2" },
+      { data: [
+        { turnId: "t", item: { type: "commandExecution", id: "new", command: "ls", aggregatedOutput: output } },
+      ], nextCursor: null },
+    ];
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request");
+    for (const page of pages()) request.mockResolvedValueOnce(page);
+    const thread = await proc.readThread("thr");
+    const items = (thread.turns as any[])[0].items;
+    expect(items[0].aggregatedOutput).toContain("open earlier messages");
+    expect(items[2].aggregatedOutput).toBe(output);
+    expect([...(codexStubbedItemIds(thread) ?? [])]).toEqual(["old"]);
+
+    for (const page of pages()) request.mockResolvedValueOnce(page);
+    const full = await proc.readThread("thr", true, { fullItemIds: new Set(["old"]) });
+    expect((full.turns as any[])[0].items[0].aggregatedOutput).toBe(output);
+    expect(codexStubbedItemIds(full)?.size).toBe(0);
   });
 
   it("returns empty history for a new unmaterialized thread", async () => {
@@ -2691,6 +2926,42 @@ describe("CodexProcess (app-server)", () => {
     expect(() => nextOutgoingRequest(child)).toThrow();
 
     proc.stop();
+  });
+
+  it("reads Pets through a read-only ephemeral thread without a turn", async () => {
+    const proc = new CodexProcess("linux");
+    const initializing = proc.initializeOnly("/tmp/pets", 1000, true);
+    const child = fakeChildren[0];
+    const reply = (id: unknown, result: unknown) =>
+      child.stdout.emit("data", JSON.stringify({ id, result }) + "\n");
+    reply(nextOutgoingRequest(child).id, {});
+    await initializing;
+    expect(nextOutgoingNotification(child).method).toBe("initialized");
+    const account = proc.readPetAccount(1000);
+    const lookup = nextOutgoingRequest(child);
+    expect(lookup).toMatchObject({ method: "account/read", params: { refreshToken: false } });
+    reply(lookup.id, { account: { type: "chatgpt" }, userId: "u", workspaceRouting: { chatgptAccountId: "w" } });
+    expect(await account).toEqual({ user: "u", workspace: "w" });
+    const missing = proc.readPetAccount(1000);
+    reply(nextOutgoingRequest(child).id, { account: { type: "chatgpt" }, userId: "u" });
+    await expect(missing).rejects.toThrow("Cannot identify");
+    const starting = proc.startPetReader(1000);
+    const start = nextOutgoingRequest(child);
+    expect(start).toMatchObject({ method: "thread/start", params: {
+      ephemeral: true, sandbox: "read-only", approvalPolicy: "never",
+    } });
+    reply(start.id, { thread: { id: "pets-thread" } });
+    const call = await starting;
+    const listing = call("pets.list_pets", { limit: 20 }, 1000);
+    const request = nextOutgoingRequest(child);
+    expect(request).toMatchObject({ method: "mcpServer/tool/call", params: {
+      threadId: "pets-thread", server: "codex_apps", tool: "pets.list_pets", arguments: { limit: 20 },
+    } });
+    reply(request.id, { structuredContent: { pets: [] } });
+    expect(await listing).toEqual({ pets: [] });
+    expect(() => nextOutgoingRequest(child)).toThrow();
+    proc.stop();
+    expect(child.killed).toBe(true);
   });
 
   it("reads account quota without creating a thread or turn", async () => {
@@ -3012,13 +3283,14 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("sends reasoning effort on turn/start in default mode", async () => {
+  it.each(["high", "persistent"])("sends %s effort on thread and turn start", async (effort) => {
     const proc = new CodexProcess("linux");
 
     proc.start("/tmp/project-default-effort", {
+      model: "gpt-6.3-astra",
       sandboxMode: "workspace-write",
       approvalPolicy: "on-request",
-      modelReasoningEffort: "high",
+      modelReasoningEffort: effort,
     });
 
     const child = fakeChildren[0];
@@ -3035,7 +3307,7 @@ describe("CodexProcess (app-server)", () => {
     const startReq = nextOutgoingRequest(child);
     expect(startReq.params).toMatchObject({
       config: {
-        model_reasoning_effort: "high",
+        model_reasoning_effort: effort,
       },
     });
     child.stdout.emit(
@@ -3044,7 +3316,7 @@ describe("CodexProcess (app-server)", () => {
         id: startReq.id,
         result: {
           thread: { id: "thr_default_effort" },
-          reasoningEffort: "high",
+          reasoningEffort: effort,
         },
       })}\n`,
     );
@@ -3057,12 +3329,12 @@ describe("CodexProcess (app-server)", () => {
     const turnReq = nextOutgoingRequest(child);
     expect(turnReq.method).toBe("turn/start");
     expect(turnReq.params).toMatchObject({
-      effort: "high",
+      effort,
       collaborationMode: {
         mode: "default",
         settings: {
-          model: "gpt-5.5",
-          reasoning_effort: "high",
+          model: "gpt-6.3-astra",
+          reasoning_effort: effort,
         },
       },
     });
@@ -3993,12 +4265,12 @@ describe("CodexProcess (app-server)", () => {
     expect(messages[0].message.content[0]).toEqual({
       type: "tool_use",
       id: "dyn_send",
-      name: "mcp__ccpocket__send_message",
+      name: "mcp__sozoro__send_message",
       input: { to: "Render", message: "Scene 1 is ready" },
     });
     expect(messages.find((msg) => msg.type === "tool_result")).toMatchObject({
       toolUseId: "dyn_send",
-      toolName: "mcp__ccpocket__send_message",
+      toolName: "mcp__sozoro__send_message",
       // Plain text, without the status lines other dynamic tools get.
       content: 'Delivered to "Render"',
     });
@@ -4103,15 +4375,15 @@ describe("CodexProcess (app-server)", () => {
     proc.stop();
   });
 
-  it("suppresses low-risk guardian allow decisions", () => {
+  it.each([
+    "Automatic approval review approved (risk: low, authorization: unknown):\nAuto-review returned a\n  low-risk   allow decision.",
+    "Automatic approval review approved (risk: low, authorization: high): This read-only query verifies the requested commit.",
+  ])("suppresses low-risk guardian approvals regardless of the reason (%s)", (message) => {
     const proc = new CodexProcess("linux");
     const messages: unknown[] = [];
     proc.on("message", (message) => messages.push(message));
 
-    (proc as any).handleNotification("guardianWarning", {
-      message:
-        "Automatic approval review approved (risk: low, authorization: unknown):\nAuto-review returned a\n  low-risk   allow decision.",
-    });
+    (proc as any).handleNotification("guardianWarning", { message });
     expect(messages).toEqual([]);
     proc.stop();
   });
@@ -5337,6 +5609,76 @@ describe("CodexProcess (app-server)", () => {
     (proc as any).handleStdoutChunk(JSON.stringify({ id: sent.id, result: { marketplaces: [] } }) + "\n");
     expect((proc as any).pendingRpc.size).toBe(0);
     proc.stop();
+
+  });
+
+  it.each(["configured", undefined])("restores the default model on bot resume (config=%s)", async configured => {
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request").mockImplementation(async (method) => {
+      if (method === "config/read") return { config: { model: configured } };
+      if (method === "model/list") return { data: [{ model: "other" }, { model: "catalog", isDefault: true }] };
+      return {
+        thread: { id: "thread" }, approvalPolicy: "never",
+        sandbox: { type: "readOnly", networkAccess: false },
+      };
+    });
+    try {
+      proc.start("/tmp/bot", {
+        threadId: "thread", sandboxMode: "read-only", approvalPolicy: "never",
+        coordinator: { instructions: "Coordinate only", restoreModelDefaults: true },
+      });
+      await proc.waitUntilReady();
+      const params = request.mock.calls.find(([method]) => method === "thread/resume")?.[1];
+      expect(params).toMatchObject({ threadId: "thread", model: configured ?? "catalog" });
+      expect(params).not.toHaveProperty("config.model_reasoning_effort");
+      if (configured) expect(request.mock.calls.map(([method]) => method)).not.toContain("model/list");
+    } finally {
+      proc.stop();
+    }
+  });
+
+  it.each([true, false])("checks coordinator restrictions before accepting input (safe=%s)", async safe => {
+    const proc = new CodexProcess("linux");
+    const internal = proc as any;
+    const request = vi.spyOn(internal, "request").mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === "config/read") {
+        return { config: { mcp_servers: { inherited: { command: "ignored" } } } };
+      }
+      return {
+        thread: { id: "coordinator-thread" }, approvalPolicy: "never",
+        sandbox: { type: "readOnly", networkAccess: !safe },
+      };
+    });
+    try {
+      proc.start("/tmp/bot", {
+        coordinator: { instructions: "Coordinate only", voice: true },
+        sandboxMode: "read-only", approvalPolicy: "never",
+      });
+      if (!safe) {
+        await expect(proc.waitUntilReady()).rejects.toThrow("read-only bot sandbox");
+        return;
+      }
+      await proc.waitUntilReady();
+      const params = request.mock.calls.find(([method]) => method === "thread/start")?.[1];
+      expect(params).toMatchObject({
+        developerInstructions: "Coordinate only", ephemeral: true, environments: [],
+        config: {
+          web_search: "disabled", mcp_servers: { inherited: { enabled: false } },
+          features: { shell_tool: false, apps: false, hooks: false, multi_agent: false },
+        },
+      });
+      internal.handleNotification("app/list/updated", {});
+      await tick();
+      expect(request.mock.calls.map(([method]) => method)).not.toContain("app/list");
+      const notifications = vi.fn();
+      proc.on("realtime", notifications);
+      internal.handleNotification("thread/realtime/closed", { threadId: "unrelated" });
+      expect(notifications).not.toHaveBeenCalled();
+      internal.handleNotification("thread/realtime/closed", { threadId: "coordinator-thread" });
+      expect(notifications).toHaveBeenCalledOnce();
+    } finally {
+      proc.stop();
+    }
   });
 
   it("ignores completion entity update echoes during fetch cooldown", async () => {
@@ -5880,3 +6222,26 @@ async function tick(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+describe("CodexProcess.listThreads", () => {
+  it("requests official recency ordering and reads the distinct timestamp", async () => {
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request").mockResolvedValue({
+      data: [{ id: "a", updatedAt: 90, recencyAt: 10 }],
+    });
+    const page = await proc.listThreads();
+    expect(request).toHaveBeenCalledWith("thread/list", expect.objectContaining({ sortKey: "recency_at" }));
+    expect(page.data[0]).toMatchObject({ updatedAt: 90, recencyAt: 10 });
+  });
+
+  it("keeps legacy ordering for subsequent pages when recency is unsupported", async () => {
+    const proc = new CodexProcess("linux");
+    const request = vi.spyOn(proc as any, "request")
+      .mockRejectedValueOnce(new Error("unknown variant recency_at"))
+      .mockResolvedValue({ data: [{ updatedAt: 5, recencyAt: null }] });
+    expect((await proc.listThreads()).data[0].recencyAt).toBeUndefined();
+    await proc.listThreads({ cursor: "next" });
+    expect(request.mock.calls.map(([, args]) => args.sortKey))
+      .toEqual(["recency_at", "updated_at", "updated_at"]);
+  });
+});

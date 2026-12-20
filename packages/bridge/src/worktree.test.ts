@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { join } from "node:path";
-import { mkdirSync, writeFileSync, rmSync, existsSync, realpathSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync, realpathSync, readFileSync, symlinkSync, statSync, chmodSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -16,6 +16,8 @@ import {
   worktreeExists,
   copyConfiguredFiles,
   getWorktreeConfig,
+  listWorktreeIncludeFiles,
+  copyWorktreeIncludeFiles,
 } from "./worktree.js";
 
 // ---- parseGtrConfig ----
@@ -257,8 +259,8 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     }
   });
 
-  it("creates a worktree with auto-generated branch", () => {
-    const wt = createWorktree(projectDir, "test1234");
+  it("creates a worktree with auto-generated branch", async () => {
+    const wt = await createWorktree(projectDir, "test1234");
     expect(wt.branch).toBe("ccpocket/test1234");
     expect(wt.projectPath).toBe(projectDir);
     expect(existsSync(wt.worktreePath)).toBe(true);
@@ -266,15 +268,15 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     expect(wt.head).toBeTruthy();
   });
 
-  it("creates a worktree with specified branch", () => {
-    const wt = createWorktree(projectDir, "sess123", "feature/my-feature");
+  it("creates a worktree with specified branch", async () => {
+    const wt = await createWorktree(projectDir, "sess123", "feature/my-feature");
     expect(wt.branch).toBe("feature/my-feature");
     expect(existsSync(wt.worktreePath)).toBe(true);
   });
 
-  it("checks out an existing local branch", () => {
+  it("checks out an existing local branch", async () => {
     execFileSync("git", ["branch", "existing"], { cwd: projectDir });
-    const wt = createWorktree(projectDir, "sess-existing", "existing");
+    const wt = await createWorktree(projectDir, "sess-existing", "existing");
     const head = execFileSync("git", ["branch", "--show-current"], {
       cwd: wt.worktreePath,
       encoding: "utf-8",
@@ -282,9 +284,9 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     expect(head).toBe("existing");
   });
 
-  it("creates a new branch when the name only matches a tag", () => {
+  it("creates a new branch when the name only matches a tag", async () => {
     execFileSync("git", ["tag", "v1"], { cwd: projectDir });
-    const wt = createWorktree(projectDir, "sess-tag", "v1");
+    const wt = await createWorktree(projectDir, "sess-tag", "v1");
     expect(wt.branch).toBe("v1");
     const head = execFileSync("git", ["branch", "--show-current"], {
       cwd: wt.worktreePath,
@@ -293,17 +295,17 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     expect(head).toBe("v1");
   });
 
-  it("lists created worktrees", () => {
-    createWorktree(projectDir, "s1");
-    createWorktree(projectDir, "s2");
+  it("lists created worktrees", async () => {
+    await createWorktree(projectDir, "s1");
+    await createWorktree(projectDir, "s2");
     const list = listWorktrees(projectDir);
     expect(list).toHaveLength(2);
     expect(list.map((w) => w.branch).sort()).toEqual(["ccpocket/s1", "ccpocket/s2"]);
   });
 
-  it("ignores worktrees in a sibling directory that shares the prefix", () => {
+  it("ignores worktrees in a sibling directory that shares the prefix", async () => {
     const root = worktreesRoot(projectDir);
-    const inside = createWorktree(projectDir, "inside");
+    const inside = await createWorktree(projectDir, "inside");
     // `<project>-worktrees-legacy/` starts with `<project>-worktrees`, but it
     // belongs to another checkout, not to this project's worktrees root.
     const siblingRoot = `${root}-legacy`;
@@ -324,15 +326,15 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
     }
   });
 
-  it("removes a worktree", () => {
-    const wt = createWorktree(projectDir, "rm-test");
+  it("removes a worktree", async () => {
+    const wt = await createWorktree(projectDir, "rm-test");
     expect(existsSync(wt.worktreePath)).toBe(true);
     removeWorktree(projectDir, wt.worktreePath);
     expect(existsSync(wt.worktreePath)).toBe(false);
     expect(listWorktrees(projectDir)).toHaveLength(0);
   });
 
-  it("copies files when .gtrconfig has copy patterns", () => {
+  it("copies files when .gtrconfig has copy patterns", async () => {
     // Create an untracked file matching the pattern
     writeFileSync(join(projectDir, ".env.example"), "DB_HOST=localhost");
     writeFileSync(
@@ -340,7 +342,7 @@ describe("createWorktree / listWorktrees / removeWorktree", () => {
       ["[copy]", "include = .env.example"].join("\n"),
     );
 
-    const wt = createWorktree(projectDir, "copy-test");
+    const wt = await createWorktree(projectDir, "copy-test");
     expect(existsSync(join(wt.worktreePath, ".env.example"))).toBe(true);
   });
 
@@ -445,6 +447,87 @@ describe("copyConfiguredFiles", () => {
 
 // ---- createWorktree - hooks ----
 
+// On macOS the files are cloned from the main checkout by default. Both
+// ways must give the same clean checkout of HEAD.
+describe.each([
+  { mode: "default", clone: undefined },
+  { mode: "plain checkout", clone: "0" },
+])("createWorktree - checkout contents ($mode)", ({ clone }) => {
+  let projectDir: string;
+  const savedClone = process.env.BRIDGE_WORKTREE_CLONE;
+  const git = (args: string[], cwd = projectDir) =>
+    execFileSync("git", args, { cwd, encoding: "utf-8" });
+
+  beforeEach(() => {
+    if (clone === undefined) delete process.env.BRIDGE_WORKTREE_CLONE;
+    else process.env.BRIDGE_WORKTREE_CLONE = clone;
+    const rawDir = join(tmpdir(), `wt-fill-${randomUUID().slice(0, 8)}`);
+    mkdirSync(rawDir, { recursive: true });
+    projectDir = realpathSync(rawDir);
+    git(["init"]);
+    git(["config", "user.email", "test@test.com"]);
+    git(["config", "user.name", "Test"]);
+    mkdirSync(join(projectDir, "deep", "dir with space"), { recursive: true });
+    writeFileSync(join(projectDir, "README.md"), "# Test");
+    writeFileSync(join(projectDir, "deep", "dir with space", "ファイル.txt"), "nested");
+    writeFileSync(join(projectDir, "run.sh"), "#!/bin/sh\necho hi\n");
+    chmodSync(join(projectDir, "run.sh"), 0o755);
+    writeFileSync(join(projectDir, "edited.txt"), "committed");
+    writeFileSync(join(projectDir, "staged.txt"), "committed");
+    symlinkSync("README.md", join(projectDir, "link.md"));
+    git(["add", "."]);
+    git(["commit", "-m", "initial"]);
+    // Uncommitted work in the main checkout must not reach the worktree.
+    writeFileSync(join(projectDir, "edited.txt"), "edited");
+    writeFileSync(join(projectDir, "staged.txt"), "staged");
+    git(["add", "staged.txt"]);
+    writeFileSync(join(projectDir, "untracked.txt"), "untracked");
+  });
+
+  afterEach(() => {
+    if (savedClone === undefined) delete process.env.BRIDGE_WORKTREE_CLONE;
+    else process.env.BRIDGE_WORKTREE_CLONE = savedClone;
+    rmSync(projectDir, { recursive: true, force: true });
+    rmSync(worktreesRoot(projectDir), { recursive: true, force: true });
+  });
+
+  it("checks out HEAD cleanly", async () => {
+    const log = vi.spyOn(console, "log");
+    const wt = await createWorktree(projectDir, "fill");
+    // A failed clone silently falls back to a checkout. Catch that here.
+    const cloned = log.mock.calls.some(([line]) => String(line).startsWith("[worktree] Cloned"));
+    log.mockRestore();
+    expect(cloned).toBe(process.platform === "darwin" && clone === undefined);
+    const path = wt.worktreePath;
+    expect(git(["status", "--porcelain"], path)).toBe("");
+    expect(readFileSync(join(path, "deep", "dir with space", "ファイル.txt"), "utf-8")).toBe("nested");
+    expect(readFileSync(join(path, "edited.txt"), "utf-8")).toBe("committed");
+    expect(readFileSync(join(path, "staged.txt"), "utf-8")).toBe("committed");
+    expect(existsSync(join(path, "untracked.txt"))).toBe(false);
+    expect(statSync(join(path, "run.sh")).mode & 0o111).not.toBe(0);
+    expect(readFileSync(join(path, "link.md"), "utf-8")).toBe("# Test");
+    expect(git(["rev-parse", "HEAD"], path)).toBe(git(["rev-parse", "HEAD"]));
+  });
+
+  it("checks out the whole repository for a project in a subdirectory", async () => {
+    const subdir = join(projectDir, "deep");
+    const wt = await createWorktree(subdir, "fill-sub");
+    try {
+      expect(git(["status", "--porcelain"], wt.worktreePath)).toBe("");
+      expect(readFileSync(join(wt.worktreePath, "README.md"), "utf-8")).toBe("# Test");
+      expect(readFileSync(join(wt.worktreePath, "deep", "dir with space", "ファイル.txt"), "utf-8")).toBe("nested");
+    } finally {
+      rmSync(worktreesRoot(subdir), { recursive: true, force: true });
+    }
+  });
+
+  it("does not leave hooks waiting for input", async () => {
+    writeFileSync(join(projectDir, ".gtrconfig"), ["[hook]", "postCreate = cat"].join("\n"));
+    const wt = await createWorktree(projectDir, "fill-stdin");
+    expect(wt.setupErrors).toBeUndefined();
+  }, 10_000);
+});
+
 describe("createWorktree - hooks", () => {
   let projectDir: string;
 
@@ -468,17 +551,17 @@ describe("createWorktree - hooks", () => {
     }
   });
 
-  it("runs postCreate hooks in worktree directory", () => {
+  it("runs postCreate hooks in worktree directory", async () => {
     writeFileSync(
       join(projectDir, ".gtrconfig"),
       ["[hook]", "postCreate = touch hook-ran.txt"].join("\n"),
     );
 
-    const wt = createWorktree(projectDir, "hook-post");
+    const wt = await createWorktree(projectDir, "hook-post");
     expect(existsSync(join(wt.worktreePath, "hook-ran.txt"))).toBe(true);
   });
 
-  it("runs preRemove hooks before removal", () => {
+  it("runs preRemove hooks before removal", async () => {
     writeFileSync(
       join(projectDir, ".gtrconfig"),
       [
@@ -488,7 +571,7 @@ describe("createWorktree - hooks", () => {
       ].join("\n"),
     );
 
-    const wt = createWorktree(projectDir, "hook-pre");
+    const wt = await createWorktree(projectDir, "hook-pre");
     expect(existsSync(join(wt.worktreePath, "marker.txt"))).toBe(true);
 
     removeWorktree(projectDir, wt.worktreePath);
@@ -497,13 +580,13 @@ describe("createWorktree - hooks", () => {
     expect(existsSync(join(wtRoot, "preremove-ran.txt"))).toBe(true);
   });
 
-  it("continues if postCreate hook fails", () => {
+  it("continues if postCreate hook fails", async () => {
     writeFileSync(
       join(projectDir, ".gtrconfig"),
       ["[hook]", "postCreate = false"].join("\n"),
     );
 
-    const wt = createWorktree(projectDir, "hook-fail");
+    const wt = await createWorktree(projectDir, "hook-fail");
     expect(existsSync(wt.worktreePath)).toBe(true);
     expect(existsSync(join(wt.worktreePath, "README.md"))).toBe(true);
   });
@@ -534,20 +617,20 @@ describe("createWorktree - edge cases", () => {
     }
   });
 
-  it("creates worktree when branch already exists from previous worktree", () => {
-    const wt1 = createWorktree(projectDir, "reuse-branch");
+  it("creates worktree when branch already exists from previous worktree", async () => {
+    const wt1 = await createWorktree(projectDir, "reuse-branch");
     const branchName = wt1.branch;
     removeWorktree(projectDir, wt1.worktreePath);
 
-    const wt2 = createWorktree(projectDir, "reuse-branch");
+    const wt2 = await createWorktree(projectDir, "reuse-branch");
     expect(wt2.branch).toBe(branchName);
     expect(existsSync(wt2.worktreePath)).toBe(true);
     expect(existsSync(join(wt2.worktreePath, "README.md"))).toBe(true);
   });
 
-  it("multiple worktrees have independent file systems", () => {
-    const wt1 = createWorktree(projectDir, "indep1");
-    const wt2 = createWorktree(projectDir, "indep2");
+  it("multiple worktrees have independent file systems", async () => {
+    const wt1 = await createWorktree(projectDir, "indep1");
+    const wt2 = await createWorktree(projectDir, "indep2");
 
     writeFileSync(join(wt1.worktreePath, "only-in-wt1.txt"), "hello");
 
@@ -555,19 +638,19 @@ describe("createWorktree - edge cases", () => {
     expect(existsSync(join(wt2.worktreePath, "only-in-wt1.txt"))).toBe(false);
   });
 
-  it("worktree HEAD matches project HEAD on creation", () => {
+  it("worktree HEAD matches project HEAD on creation", async () => {
     const projectHead = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: projectDir,
       encoding: "utf-8",
     }).trim();
 
-    const wt = createWorktree(projectDir, "head-check");
+    const wt = await createWorktree(projectDir, "head-check");
     expect(wt.head).toBe(projectHead);
   });
 
-  it("listWorktrees includes head commit for each worktree", () => {
-    createWorktree(projectDir, "list-head1");
-    createWorktree(projectDir, "list-head2");
+  it("listWorktrees includes head commit for each worktree", async () => {
+    await createWorktree(projectDir, "list-head1");
+    await createWorktree(projectDir, "list-head2");
 
     const list = listWorktrees(projectDir);
     expect(list).toHaveLength(2);
@@ -575,6 +658,114 @@ describe("createWorktree - edge cases", () => {
       expect(wt.head).toBeTruthy();
       expect(typeof wt.head).toBe("string");
       expect(wt.head).toMatch(/^[0-9a-f]{40}$/);
+    }
+  });
+});
+
+// ---- .worktreeinclude ----
+
+describe(".worktreeinclude", () => {
+  let projectDir: string;
+
+  const write = (rel: string, content = rel) => {
+    mkdirSync(join(projectDir, rel, ".."), { recursive: true });
+    writeFileSync(join(projectDir, rel), content);
+  };
+
+  beforeEach(() => {
+    const rawDir = join(tmpdir(), `wt-include-${randomUUID().slice(0, 8)}`);
+    mkdirSync(rawDir, { recursive: true });
+    projectDir = realpathSync(rawDir);
+    execFileSync("git", ["init"], { cwd: projectDir });
+    execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: projectDir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: projectDir });
+    write(".gitignore", ".env\nsecret*\nlink.env\nlocal.sh\nnode_modules/\nbuild/\nprivate/\n");
+    write("tracked.env", "tracked");
+    execFileSync("git", ["add", "."], { cwd: projectDir });
+    execFileSync("git", ["commit", "-m", "initial"], { cwd: projectDir });
+  });
+
+  afterEach(() => {
+    rmSync(projectDir, { recursive: true, force: true });
+    rmSync(worktreesRoot(projectDir), { recursive: true, force: true });
+  });
+
+  it("does nothing without the file", async () => {
+    write(".env");
+    expect(listWorktreeIncludeFiles(projectDir)).toEqual([]);
+    const wt = await createWorktree(projectDir, "no-include");
+    expect(existsSync(join(wt.worktreePath, ".env"))).toBe(false);
+    expect(wt.setupErrors).toBeUndefined();
+  });
+
+  it("lists only ignored files, with gitignore matching", () => {
+    write(".env");
+    write("packages/app/.env");
+    write("secret.key");
+    write("secret.pub");
+    write("untracked.txt");
+    write(".worktreeinclude", ".env\nsecret*\n!secret.pub\ntracked.env\nuntracked.txt\n");
+    expect(listWorktreeIncludeFiles(projectDir)).toEqual([
+      ".env",
+      "packages/app/.env",
+      "secret.key",
+    ]);
+  });
+
+  it("does not search ignored directories unless a pattern points there", () => {
+    write("node_modules/pkg/.env");
+    write("build/out/config.json");
+    write("build/out/other.json");
+    write("private/a.key");
+    write("private/nested/b.key");
+    write(".worktreeinclude", ".env\nbuild/out/config.json\nprivate/\n");
+    expect(listWorktreeIncludeFiles(projectDir)).toEqual([
+      "build/out/config.json",
+      "private/a.key",
+      "private/nested/b.key",
+    ]);
+  });
+
+  it("copies files into a new worktree, keeping modes", async () => {
+    write(".env", "KEY=1");
+    write("packages/app/.env", "KEY=2");
+    write("local.sh", "#!/bin/sh");
+    chmodSync(join(projectDir, "local.sh"), 0o755);
+    write(".worktreeinclude", ".env\nlocal.sh\n");
+    const wt = await createWorktree(projectDir, "include-copy");
+    expect(readFileSync(join(wt.worktreePath, ".env"), "utf-8")).toBe("KEY=1");
+    expect(readFileSync(join(wt.worktreePath, "packages/app/.env"), "utf-8")).toBe("KEY=2");
+    expect(statSync(join(wt.worktreePath, "local.sh")).mode & 0o777).toBe(0o755);
+    expect(wt.setupErrors).toBeUndefined();
+  });
+
+  it("skips symlinks and keeps existing files", () => {
+    write("real.txt", "real");
+    symlinkSync(join(projectDir, "real.txt"), join(projectDir, "link.env"));
+    write(".env", "from-project");
+    write(".worktreeinclude", ".env\nlink.env\n");
+    const dest = join(projectDir, "..", `wt-include-dest-${randomUUID().slice(0, 8)}`);
+    mkdirSync(dest);
+    writeFileSync(join(dest, ".env"), "already-there");
+    try {
+      expect(copyWorktreeIncludeFiles(projectDir, dest)).toEqual([]);
+      expect(existsSync(join(dest, "link.env"))).toBe(false);
+      expect(readFileSync(join(dest, ".env"), "utf-8")).toBe("already-there");
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+
+  it("reports copy failures without failing the worktree", async () => {
+    write(".env");
+    write(".worktreeinclude", ".env\n");
+    chmodSync(join(projectDir, ".env"), 0o000);
+    try {
+      const wt = await createWorktree(projectDir, "include-fail");
+      expect(existsSync(join(wt.worktreePath, "tracked.env"))).toBe(true);
+      expect(wt.setupErrors).toEqual([expect.stringContaining("Could not copy .env")]);
+    } finally {
+      chmodSync(join(projectDir, ".env"), 0o644);
     }
   });
 });

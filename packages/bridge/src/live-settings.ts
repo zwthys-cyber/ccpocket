@@ -1,17 +1,14 @@
 import { homedir } from "node:os";
 import { setAntigravityApiKey } from "./antigravity-process.js";
 import type { LiveBridgeSettingChange } from "./bridge-config.js";
-import {
-  parseAllowedDirectories,
-  parseReadOnlyDirectories,
-} from "./path-utils.js";
+import { parseAllowedDirectories } from "./path-utils.js";
 
 /** The parts of the WebSocket server that saved settings change. */
 export interface LiveSettingsServer {
   allowedDirs: string[];
-  readOnlyDirs: string[];
   fileDownloadAllowAllPaths: boolean;
   broadcastSessionList(): void;
+  bots?: { setEnabled(enabled: boolean): void; reconcileScope?(): void };
   applySessionMessaging(desired: {
     enabled: boolean;
     antigravity: boolean;
@@ -36,11 +33,9 @@ export function applyLiveSetting(
       server.allowedDirs = parseAllowedDirectories(change.envValue, platform, [
         home,
       ]);
+      server.bots?.reconcileScope?.();
       // Clients show the list and offer folders from it.
       server.broadcastSessionList();
-      return true;
-    case "readOnlyDirs":
-      server.readOnlyDirs = parseReadOnlyDirectories(change.envValue, platform);
       return true;
     case "fileDownloadAllowAllPaths":
       server.fileDownloadAllowAllPaths = change.value === true;
@@ -49,6 +44,11 @@ export function applyLiveSetting(
       setAntigravityApiKey(
         typeof change.value === "string" ? change.value : undefined,
       );
+      return true;
+    case "bots":
+      if (!server.bots) return false;
+      server.bots.setEnabled(change.value === true);
+      server.broadcastSessionList();
       return true;
     case "sessionMessaging":
     case "sessionMessagingExcludeAntigravity":

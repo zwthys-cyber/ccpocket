@@ -6,6 +6,8 @@ import { WebSocket } from "ws";
 import { textPreview } from "../../text-preview.js";
 import {
   consumeFinderProof,
+  isSafeExternalOpenPath,
+  openFileExternally,
   verifyFinderSocketProof,
   revealInFinder,
 } from "../../finder-reveal.js";
@@ -18,6 +20,7 @@ import {
   FILE_PEEK_MEDIA_TYPES,
   FILE_PEEK_IMAGE_EXTENSIONS,
   MAX_IMAGE_SIZE,
+  MAX_IMAGE_URL_SIZE,
   mimeTypeForExt,
 } from "../shared.js";
 import type { BridgeWebSocketServer } from "../../websocket.js";
@@ -113,6 +116,69 @@ export async function handleRevealFileLocal(
   })();
 }
 
+export async function handleCheckLocalBridge(
+  server: BridgeWebSocketServer,
+  msg: Extract<ClientMessage, { type: "check_local_bridge" }>,
+  ws: WebSocket,
+): Promise<void> {
+  void (async () => {
+    const isLocal = await verifyFinderSocketProof(msg.proofPort, msg.proofToken);
+    server.send(ws, {
+      type: "local_bridge_check_result",
+      requestId: msg.requestId,
+      isLocal,
+      ...(isLocal ? { platform: server.platform } : {}),
+    });
+  })();
+}
+
+export async function handleOpenFileLocal(
+  server: BridgeWebSocketServer,
+  msg: Extract<ClientMessage, { type: "open_file_local" }>,
+  ws: WebSocket,
+): Promise<void> {
+  void (async () => {
+    const reply = (
+      errorCode?:
+        | "not_local_mac"
+        | "path_not_allowed"
+        | "unsafe_file_type"
+        | "open_failed",
+    ) => server.send(ws, {
+      type: "open_file_result",
+      requestId: msg.requestId,
+      ...(errorCode ? { errorCode } : {}),
+    });
+    if (
+      server.platform !== "darwin" ||
+      !(await verifyFinderSocketProof(msg.proofPort, msg.proofToken))
+    ) {
+      reply("not_local_mac");
+      return;
+    }
+    try {
+      const path = resolve(msg.projectPath, msg.filePath);
+      if (!isPathReadable(server, path)) {
+        reply("path_not_allowed");
+        return;
+      }
+      const canonicalPath = await realpath(path);
+      if (!(await isCanonicalPathReadable(server, canonicalPath))) {
+        reply("path_not_allowed");
+        return;
+      }
+      if (!(await isSafeExternalOpenPath(canonicalPath))) {
+        reply("unsafe_file_type");
+        return;
+      }
+      await openFileExternally(canonicalPath);
+      reply();
+    } catch {
+      reply("open_failed");
+    }
+  })();
+}
+
 export async function handleReadFile(
   server: BridgeWebSocketServer,
   msg: Extract<ClientMessage, { type: "read_file" | "read_media_file" | "read_model_file" }>,
@@ -200,6 +266,15 @@ export async function handleReadFile(
         });
         return;
       }
+      if (!resolvedFileStat.isFile()) {
+        server.send(ws, {
+          type: "file_content",
+          ...responseMetadata,
+          content: "",
+          error: "Only regular files can be previewed.",
+        });
+        return;
+      }
       const ext = extname(absPath).toLowerCase();
       if (msg.type === "read_model_file") {
         const error =
@@ -281,6 +356,29 @@ export async function handleReadFile(
       if (FILE_PEEK_IMAGE_EXTENSIONS.has(ext)) {
         const mimeType = mimeTypeForExt(ext);
         if (resolvedFileStat.size > MAX_IMAGE_SIZE) {
+          if (
+            msg.type === "read_file" &&
+            msg.largeImageUrl === true &&
+            server.mediaStore &&
+            mimeType !== "image/svg+xml" &&
+            resolvedFileStat.size <= MAX_IMAGE_URL_SIZE
+          ) {
+            const ref = await server.mediaStore.register(
+              canonicalPath,
+              mimeType,
+              resolvedFileStat.size,
+            );
+            server.send(ws, {
+              type: "file_content",
+              ...responseMetadata,
+              kind: "image",
+              content: "",
+              mimeType: ref.mimeType,
+              sizeBytes: ref.sizeBytes,
+              mediaUrl: ref.url,
+            });
+            return;
+          }
           server.send(ws, {
             type: "file_content",
             ...responseMetadata,
@@ -410,6 +508,56 @@ export async function handleListFiles(
   })();
 }
 
+export async function handleSyncFileIndex(
+  server: BridgeWebSocketServer,
+  msg: Extract<ClientMessage, { type: "sync_file_index" }>,
+  ws: WebSocket,
+): Promise<void> {
+  if (!isPathAllowed(server, msg.projectPath)) {
+    server.send(ws, {
+      type: "file_index_sync",
+      ...projectRequestMetadata(msg),
+      mode: "full",
+      files: [],
+      error: buildPathNotAllowedError(msg.projectPath, msg.requestId).message,
+    });
+    return;
+  }
+  void (async () => {
+    try {
+      const canonicalPath = await realpath(msg.projectPath);
+      if (!(await isCanonicalPathAllowed(server, canonicalPath))) {
+        server.send(ws, {
+          type: "file_index_sync",
+          ...projectRequestMetadata(msg),
+          mode: "full",
+          files: [],
+          error: buildPathNotAllowedError(msg.projectPath, msg.requestId).message,
+        });
+        return;
+      }
+      const result = await server.fileIndexStore.sync(
+        canonicalPath,
+        msg.knownRevision,
+      );
+      server.send(ws, {
+        type: "file_index_sync",
+        ...projectRequestMetadata(msg),
+        ...result,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      server.send(ws, {
+        type: "file_index_sync",
+        ...projectRequestMetadata(msg),
+        mode: "full",
+        files: [],
+        error: `Failed to sync file index: ${message}`,
+      });
+    }
+  })();
+}
+
 // ---- In-app editor (docs/design/file-editor.md) ----
 
 /**
@@ -472,7 +620,6 @@ async function fileEditScope(
       editHome(server).homeDir,
       editHome(server).env,
     ),
-    // BRIDGE_READONLY_DIRS grants reading only, so it is not consulted here.
     isAllowed: (canonicalPath) => isCanonicalPathAllowed(server, canonicalPath),
   };
 }

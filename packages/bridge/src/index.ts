@@ -23,7 +23,8 @@ import {
 } from "./bridge-auth.js";
 import { ProjectHistory } from "./project-history.js";
 import { WorkspaceStore } from "./workspace-store.js";
-import { getVersionInfo } from "./version.js";
+import { getPackageName, getVersionInfo } from "./version.js";
+import { legacyPackageDeprecationNotice } from "./distribution.js";
 import { fetchAllUsage } from "./usage.js";
 import { runDoctor } from "./doctor.js";
 import { getCachedToolsReport } from "./tools.js";
@@ -47,7 +48,6 @@ import {
 import {
   directoryListWarnings,
   parseAllowedDirectories,
-  parseReadOnlyDirectories,
 } from "./path-utils.js";
 import { parseBridgePort } from "./bridge-port.js";
 import { listenForStartup } from "./server-listen.js";
@@ -93,12 +93,6 @@ export async function startServer() {
     process.platform,
     [homedir()],
   );
-  // Extra roots for file preview/download/reveal only (never projects).
-  const READONLY_DIRS = parseReadOnlyDirectories(
-    process.env.BRIDGE_READONLY_DIRS,
-    process.platform,
-  );
-
   console.log("[bridge] Starting Sozoro Bridge server...");
 
   const { apiKey: API_KEY, source: apiKeySource } = await resolveApiKey({
@@ -134,19 +128,10 @@ export async function startServer() {
       ALLOWED_DIRS.length > 0 ? ALLOWED_DIRS.join(", ") : "(unrestricted)"
     }`,
   );
-  if (READONLY_DIRS.length > 0) {
-    console.log(`[bridge] Read-only dirs: ${READONLY_DIRS.join(", ")}`);
-  }
-  for (const warning of [
-    ...directoryListWarnings(
-      "BRIDGE_ALLOWED_DIRS",
-      process.env.BRIDGE_ALLOWED_DIRS,
-    ),
-    ...directoryListWarnings(
-      "BRIDGE_READONLY_DIRS",
-      process.env.BRIDGE_READONLY_DIRS,
-    ),
-  ]) {
+  for (const warning of directoryListWarnings(
+    "BRIDGE_ALLOWED_DIRS",
+    process.env.BRIDGE_ALLOWED_DIRS,
+  )) {
     console.warn(`[bridge] WARNING: ${warning}`);
   }
 
@@ -466,10 +451,10 @@ export async function startServer() {
   getAntigravityConfig();
   wsServer = new BridgeWebSocketServer({
     detectAntigravity: () => isAntigravityCliAvailable(),
+    hiddenProjects: true,
     server: httpServer,
     apiKey: API_KEY,
     allowedDirs: ALLOWED_DIRS,
-    readOnlyDirs: READONLY_DIRS,
     fileDownloadAllowAllPaths: process.env.BRIDGE_FILE_DOWNLOAD_ALLOW_ALL_PATHS === "1",
     imageStore,
     mediaStore,
@@ -521,6 +506,10 @@ export async function startServer() {
   console.log(
     `[bridge] Ready. Listening on http://${HOST}:${PORT} (HTTP + WebSocket)`,
   );
+  const deprecationNotice = legacyPackageDeprecationNotice(getPackageName());
+  if (deprecationNotice) {
+    console.warn(deprecationNotice);
+  }
   if (process.stdout.isTTY || !API_KEY) {
     printStartupInfo(PORT, HOST, API_KEY);
   } else {

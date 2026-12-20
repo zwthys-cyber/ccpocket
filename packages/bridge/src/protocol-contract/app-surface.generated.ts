@@ -41,6 +41,12 @@ export type AppSent =
       sometimes: "sourcePath";
     }
   | {
+      type: "bot_request";
+      from: "ClientMessage.botRequest";
+      always: "command" | "requestId" | "type";
+      sometimes: never;
+    }
+  | {
       type: "cancel_codex_recovery";
       from: "ClientMessage.cancelCodexRecovery";
       always: "sessionId" | "type";
@@ -56,6 +62,12 @@ export type AppSent =
       type: "cancel_queued_input";
       from: "ClientMessage.cancelQueuedInput";
       always: "itemId" | "sessionId" | "type";
+      sometimes: never;
+    }
+  | {
+      type: "check_local_bridge";
+      from: "ClientMessage.checkLocalBridge";
+      always: "proofPort" | "proofToken" | "requestId" | "type";
       sometimes: never;
     }
   | {
@@ -89,6 +101,12 @@ export type AppSent =
       sometimes: "itemId";
     }
   | {
+      type: "dismiss_antigravity_approval_history";
+      from: "ClientMessage.dismissAntigravityApprovalHistory";
+      always: "type";
+      sometimes: "clearAll" | "id" | "requestId" | "sessionId";
+    }
+  | {
       type: "edit_message";
       from: "ClientMessage.editMessage";
       always: "sessionId" | "targetUuid" | "text" | "type";
@@ -111,6 +129,12 @@ export type AppSent =
       from: "ClientMessage.getAntigravityCatalog";
       always: "type";
       sometimes: "requestId";
+    }
+  | {
+      type: "get_antigravity_permissions";
+      from: "ClientMessage.getAntigravityPermissions";
+      always: "type";
+      sometimes: "requestId" | "sessionId";
     }
   | {
       type: "get_debug_bundle";
@@ -332,7 +356,7 @@ export type AppSent =
       type: "input";
       from: "ClientMessage.input";
       always: "text" | "type";
-      sometimes: "baseSeq" | "clientMessageId" | "delivery" | "images" | "mentions" | "sessionId" | "skill" | "skills";
+      sometimes: "attachments" | "baseSeq" | "clientMessageId" | "delivery" | "images" | "mentions" | "sessionId" | "skill" | "skills";
     }
   | {
       type: "install_tool_suggestion";
@@ -344,7 +368,7 @@ export type AppSent =
       type: "interrupt";
       from: "ClientMessage.interrupt";
       always: "type";
-      sometimes: "retract" | "sessionId";
+      sometimes: "retract" | "sessionId" | "target";
     }
   | {
       type: "list_ai_settings";
@@ -386,7 +410,7 @@ export type AppSent =
       type: "list_recent_sessions";
       from: "ClientMessage.listRecentSessions";
       always: "type";
-      sometimes: "dateField" | "includeAntigravity" | "limit" | "modifiedAfter" | "modifiedBefore" | "namedOnly" | "offset" | "pinnedOnly" | "pinnedProjects" | "pinnedSessions" | "projectFilters" | "projectId" | "projectPath" | "provider" | "requestId" | "requestScope" | "searchContent" | "searchQuery" | "workspaceKind";
+      sometimes: "dateField" | "excludeHiddenProjects" | "includeAntigravity" | "limit" | "modifiedAfter" | "modifiedBefore" | "namedOnly" | "offset" | "originBotId" | "pinnedOnly" | "pinnedProjects" | "pinnedSessions" | "projectFilters" | "projectId" | "projectPath" | "provider" | "requestId" | "requestScope" | "searchContent" | "searchQuery" | "sessionOrigin" | "workspaceKind";
     }
   | {
       type: "list_recordings";
@@ -419,6 +443,12 @@ export type AppSent =
       sometimes: "id" | "isFavorite" | "projectId" | "projectPath" | "text" | "updatedAt";
     }
   | {
+      type: "open_file_local";
+      from: "ClientMessage.openFileLocal";
+      always: "filePath" | "projectPath" | "proofPort" | "proofToken" | "requestId" | "type";
+      sometimes: never;
+    }
+  | {
       type: "prepare_file_download";
       from: "ClientMessage.prepareFileDownload";
       always: "filePath" | "projectPath" | "requestId" | "type";
@@ -446,7 +476,7 @@ export type AppSent =
       type: "read_file";
       from: "ClientMessage.readFile";
       always: "filePath" | "projectPath" | "type";
-      sometimes: "maxLines" | "requestId";
+      sometimes: "largeImageUrl" | "maxLines" | "requestId";
     }
   | {
       type: "read_file_for_edit";
@@ -524,7 +554,7 @@ export type AppSent =
       type: "resume_session";
       from: "ClientMessage.resumeSession";
       always: "projectPath" | "sessionId" | "type";
-      sometimes: "additionalWritableRoots" | "approvalPolicy" | "approvalsReviewer" | "claudeFastMode" | "claudeUltracode" | "codexPermissionsMode" | "effort" | "executionMode" | "fallbackModel" | "forkSession" | "maxBudgetUsd" | "maxTurns" | "model" | "modelReasoningEffort" | "networkAccessEnabled" | "permissionMode" | "persistSession" | "planMode" | "profile" | "projectId" | "projectName" | "provider" | "resumeRequestId" | "sandboxMode" | "serviceTier" | "webSearchMode" | "workspaceKind";
+      sometimes: "additionalWritableRoots" | "approvalPolicy" | "approvalsReviewer" | "claudeFastMode" | "claudeUltracode" | "codexPermissionsMode" | "effort" | "executionMode" | "fallbackModel" | "forkSession" | "maxBudgetUsd" | "maxTurns" | "model" | "modelReasoningEffort" | "networkAccessEnabled" | "permissionMode" | "persistSession" | "planMode" | "profile" | "projectId" | "projectName" | "provider" | "resumeRequestId" | "sandboxMode" | "serviceTier" | "webSearchMode" | "workspaceKind" | "workspaceNetworkOptIn";
     }
   | {
       type: "reveal_file";
@@ -638,7 +668,7 @@ export type AppSent =
       type: "start";
       from: "ClientMessage.start";
       always: "projectPath" | "type";
-      sometimes: "additionalWritableRoots" | "approvalPolicy" | "approvalsReviewer" | "autoRename" | "claudeFastMode" | "claudeUltracode" | "codexPermissionsMode" | "continue" | "effort" | "executionMode" | "existingWorktreePath" | "fallbackModel" | "forkSession" | "initialPrompt" | "maxBudgetUsd" | "maxTurns" | "model" | "modelReasoningEffort" | "networkAccessEnabled" | "permissionMode" | "persistSession" | "planMode" | "profile" | "projectId" | "projectName" | "provider" | "requestId" | "sandboxMode" | "serviceTier" | "sessionId" | "useWorktree" | "webSearchMode" | "workspaceKind" | "worktreeBranch";
+      sometimes: "additionalWritableRoots" | "approvalPolicy" | "approvalsReviewer" | "autoRename" | "claudeFastMode" | "claudeUltracode" | "codexPermissionsMode" | "continue" | "effort" | "executionMode" | "existingWorktreePath" | "fallbackModel" | "forkSession" | "initialPrompt" | "maxBudgetUsd" | "maxTurns" | "model" | "modelReasoningEffort" | "networkAccessEnabled" | "permissionMode" | "persistSession" | "planMode" | "profile" | "projectId" | "projectName" | "provider" | "requestId" | "sandboxMode" | "serviceTier" | "sessionId" | "useWorktree" | "webSearchMode" | "workspaceKind" | "workspaceNetworkOptIn" | "worktreeBranch";
     }
   | {
       type: "steer_queued_input";
@@ -647,10 +677,22 @@ export type AppSent =
       sometimes: never;
     }
   | {
+      type: "steer_session_messages";
+      from: "ClientMessage.steerSessionMessages";
+      always: "sessionId" | "type";
+      sometimes: "itemId";
+    }
+  | {
       type: "stop_session";
       from: "ClientMessage.stopSession";
       always: "sessionId" | "type";
       sometimes: never;
+    }
+  | {
+      type: "sync_file_index";
+      from: "ClientMessage.syncFileIndex";
+      always: "projectPath" | "type";
+      sometimes: "knownRevision" | "requestId";
     }
   | {
       type: "sync_prompt_history";
@@ -713,6 +755,12 @@ export type AppSent =
       sometimes: "sessionId";
     }
   | {
+      type: "update_antigravity_permission";
+      from: "ClientMessage.updateAntigravityPermission";
+      always: "action" | "list" | "rule" | "type";
+      sometimes: "requestId" | "sessionId";
+    }
+  | {
       type: "update_project";
       from: "ClientMessage.updateProject";
       always: "name" | "projectId" | "rootPaths" | "type";
@@ -750,6 +798,11 @@ export type AppRead =
       optional: "catalog" | "error" | "requestId";
     }
   | {
+      type: "antigravity_permissions";
+      required: never;
+      optional: "configPath" | "error" | "history" | "permissions" | "requestId";
+    }
+  | {
       type: "archive_result";
       required: never;
       optional: "error" | "sessionId" | "success";
@@ -763,6 +816,16 @@ export type AppRead =
       type: "background_tasks";
       required: never;
       optional: "sessionId" | "tasks";
+    }
+  | {
+      type: "bot_response";
+      required: "requestId";
+      optional: "botId" | "error" | "result";
+    }
+  | {
+      type: "bot_update";
+      required: "botId";
+      optional: "callId" | "reason";
     }
   | {
       type: "branch_update";
@@ -828,6 +891,11 @@ export type AppRead =
       type: "file_edit_content";
       required: never;
       optional: "content" | "error" | "errorCode" | "filePath" | "projectPath" | "requestId" | "sha256" | "sizeBytes";
+    }
+  | {
+      type: "file_index_sync";
+      required: "mode";
+      optional: "added" | "error" | "files" | "projectPath" | "removed" | "requestId" | "revision" | "totalFiles" | "truncated";
     }
   | {
       type: "file_list";
@@ -995,9 +1063,19 @@ export type AppRead =
       optional: "text";
     }
   | {
+      type: "local_bridge_check_result";
+      required: "isLocal" | "requestId";
+      optional: "platform";
+    }
+  | {
       type: "message_images_result";
       required: never;
       optional: "images" | "messageUuid";
+    }
+  | {
+      type: "open_file_result";
+      required: "requestId";
+      optional: "errorCode";
     }
   | {
       type: "past_history";
@@ -1132,7 +1210,7 @@ export type AppRead =
   | {
       type: "session_list";
       required: "sessions";
-      optional: "allowedDirs" | "bridgeInstanceId" | "bridgeVersion" | "claudeModelEfforts" | "claudeModelOptions" | "claudeModels" | "codexAutoReviewDisabled" | "codexModelReasoningEfforts" | "codexModelServiceTierMetadata" | "codexModelServiceTiers" | "codexModels" | "codexProfiles" | "defaultCodexProfile" | "minimumProtocolVersion" | "protocolCapabilities" | "protocolVersion";
+      optional: "allowedDirs" | "bridgeInstanceId" | "bridgeVersion" | "claudeModelEfforts" | "claudeModelOptions" | "claudeModels" | "codexAutoReviewDisabled" | "codexFallbackEffortModels" | "codexModelReasoningEfforts" | "codexModelServiceTierMetadata" | "codexModelServiceTiers" | "codexModels" | "codexProfiles" | "defaultCodexProfile" | "minimumProtocolVersion" | "protocolCapabilities" | "protocolVersion";
     }
   | {
       type: "session_recap";
@@ -1232,7 +1310,7 @@ export type AppRead =
   | {
       type: "user_input";
       required: never;
-      optional: "clientMessageId" | "imageCount" | "images" | "isMeta" | "isSynthetic" | "text" | "timestamp" | "userMessageUuid";
+      optional: "attachments" | "clientMessageId" | "imageCount" | "images" | "isMeta" | "isSynthetic" | "text" | "timestamp" | "userMessageUuid";
     }
   | {
       type: "window_list";
@@ -1260,6 +1338,8 @@ export type AppRead =
 export type AppSupportedServerMessage =
   | "agent_activity"
   | "background_tasks"
+  | "bot_response"
+  | "bot_update"
   | "codex_recovery_state"
   | "context_compaction"
   | "conversation_queue"

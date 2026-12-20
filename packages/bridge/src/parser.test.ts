@@ -19,6 +19,18 @@ describe("consume_usage_reset validation", () => {
   });
 });
 
+it.each(["start", "resume_session"])("requires explicit workspace network opt-in for %s", (type) => {
+  const parse = (workspaceNetworkOptIn?: unknown, networkAccessEnabled = true) =>
+    parseClientMessage(JSON.stringify({
+      type, projectPath: "/tmp/project", sessionId: "thread", provider: "codex",
+      networkAccessEnabled, workspaceNetworkOptIn,
+    }));
+  expect(parse()).not.toHaveProperty("networkAccessEnabled");
+  expect(parse(true)).toMatchObject({ networkAccessEnabled: true });
+  expect(parse(undefined, false)).toMatchObject({ networkAccessEnabled: false });
+  expect(parse("true")).toBeNull();
+});
+
 // ---- normalizeToolResultContent ----
 
 describe("normalizeToolResultContent", () => {
@@ -72,6 +84,31 @@ describe("parseClientMessage", () => {
       { proofPort: "12345" }, { proofPort: 1234.5 }, { proofHost: "example.com" },
       { proofPath: "/some/file" }, { proofToken: "bad" }]) {
       expect(parseClientMessage(JSON.stringify({ ...request, ...patch }))).toBeNull();
+    }
+  });
+  it("validates check_local_bridge and open_file_local requests strictly", () => {
+    const checkRequest = { type: "check_local_bridge", requestId: "check-1",
+      proofPort: 54321, proofToken: "a".repeat(64) };
+    expect(parseClientMessage(JSON.stringify(checkRequest))).toEqual(checkRequest);
+    for (const patch of [{ requestId: undefined }, { requestId: "" }, { requestId: " " },
+      { requestId: "r\0x" }, { requestId: "r".repeat(4097) },
+      { proofPort: 1023 }, { proofPort: 65536 }, { proofPort: "54321" }, { proofPort: 54321.5 },
+      { proofToken: undefined }, { proofToken: "a".repeat(63) }, { proofToken: "A".repeat(64) },
+      { projectPath: "/p" }, { extra: true }]) {
+      expect(parseClientMessage(JSON.stringify({ ...checkRequest, ...patch }))).toBeNull();
+    }
+
+    const openRequest = { type: "open_file_local", projectPath: "/p", filePath: "index.html",
+      requestId: "open-1", proofPort: 54321, proofToken: "b".repeat(64) };
+    expect(parseClientMessage(JSON.stringify(openRequest))).toEqual(openRequest);
+    for (const patch of [{ projectPath: undefined }, { projectPath: "   " }, { projectPath: "/p\0" },
+      { projectPath: "p".repeat(4097) }, { filePath: undefined }, { filePath: "" },
+      { filePath: "x\0y" }, { filePath: "f".repeat(4097) }, { requestId: undefined },
+      { requestId: "   " }, { requestId: "r".repeat(4097) }, { requestId: "r\0" },
+      { proofPort: 1023 }, { proofPort: 65536 }, { proofPort: 1234.5 }, { proofPort: "12345" },
+      { proofToken: undefined }, { proofToken: "bad" }, { proofToken: "b".repeat(65) },
+      { proofHost: "127.0.0.1" }, { extra: 1 }]) {
+      expect(parseClientMessage(JSON.stringify({ ...openRequest, ...patch }))).toBeNull();
     }
   });
   it("validates Finder reveal requests and their locality proof", () => {
@@ -463,6 +500,51 @@ describe("parseClientMessage", () => {
   it("parses input message", () => {
     const msg = parseClientMessage('{"type":"input","text":"hello"}');
     expect(msg).toEqual({ type: "input", text: "hello" });
+  });
+
+  it("parses and validates input.attachments", () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "input",
+          text: "check this",
+          attachments: [
+            { base64: "JVBERi0=", mimeType: "application/pdf", name: "a.pdf" },
+            { base64: "UklGRg==", mimeType: "audio/wav" },
+          ],
+        }),
+      ),
+    ).toEqual({
+      type: "input",
+      text: "check this",
+      attachments: [
+        { base64: "JVBERi0=", mimeType: "application/pdf", name: "a.pdf" },
+        { base64: "UklGRg==", mimeType: "audio/wav" },
+      ],
+    });
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: "input", text: "x", attachments: "not-array" }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "input",
+          text: "x",
+          attachments: [{ base64: "AA==", mimeType: "application/pdf", name: 123 }],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: "input",
+          text: "x",
+          attachments: [{ mimeType: "audio/wav" }],
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("accepts input carrying local outbox Bridge identity metadata", () => {
@@ -959,6 +1041,17 @@ describe("parseClientMessage", () => {
     }
   });
 
+  it("validates origin filters and only accepts a bot id for workers", () => {
+    const parse = (sessionOrigin?: unknown, originBotId?: unknown) =>
+      parseClientMessage(JSON.stringify({ type: "list_recent_sessions", sessionOrigin, originBotId }));
+    expect(parse("manual")).toMatchObject({ sessionOrigin: "manual" });
+    expect(parse("worker", "abc")).toMatchObject({ sessionOrigin: "worker", originBotId: "abc" });
+    for (const args of [["other"], [null], [undefined, "id"], ["manual", "id"], ["worker", 4],
+      ["worker", ""], ["worker", " ".repeat(4)], ["worker", "a".repeat(129)]]) {
+      expect(parse(...args)).toBeNull();
+    }
+  });
+
   it("parses list_recent_sessions filter fields", () => {
     const fields = {
       projectFilters: [
@@ -1326,6 +1419,45 @@ describe("parseClientMessage", () => {
     expect(parseClientMessage('{"type":"list_files"}')).toBeNull();
   });
 
+  it("parses sync_file_index without optional metadata", () => {
+    expect(
+      parseClientMessage('{"type":"sync_file_index","projectPath":"/p"}'),
+    ).toEqual({ type: "sync_file_index", projectPath: "/p" });
+  });
+
+  it("parses sync_file_index with requestId and knownRevision", () => {
+    expect(
+      parseClientMessage(
+        '{"type":"sync_file_index","projectPath":"/p","requestId":"idx-1","knownRevision":"0123456789abcdef01234567"}',
+      ),
+    ).toEqual({
+      type: "sync_file_index",
+      projectPath: "/p",
+      requestId: "idx-1",
+      knownRevision: "0123456789abcdef01234567",
+    });
+  });
+
+  it("rejects invalid sync_file_index messages", () => {
+    const invalidMessages = [
+      '{"type":"sync_file_index"}',
+      '{"type":"sync_file_index","projectPath":""}',
+      '{"type":"sync_file_index","projectPath":"   "}',
+      '{"type":"sync_file_index","projectPath":"/p","requestId":"   "}',
+      '{"type":"sync_file_index","projectPath":"/p","knownRevision":""}',
+      '{"type":"sync_file_index","projectPath":"/p","knownRevision":"   "}',
+      JSON.stringify({
+        type: "sync_file_index",
+        projectPath: "/p",
+        knownRevision: "a".repeat(129),
+      }),
+      '{"type":"sync_file_index","projectPath":"/p","extra":true}',
+    ];
+    for (const raw of invalidMessages) {
+      expect(parseClientMessage(raw), raw).toBeNull();
+    }
+  });
+
   it("parses list_directory message", () => {
     const msg = parseClientMessage(
       '{"type":"list_directory","path":"/workspace","requestId":"dir-1","includeHidden":true}',
@@ -1377,6 +1509,17 @@ describe("parseClientMessage", () => {
     expect(msg).toEqual({ type: "interrupt" });
   });
 
+  it("parses an interrupt target and rejects unknown ones", () => {
+    expect(
+      parseClientMessage('{"type":"interrupt","target":"background_tasks"}'),
+    ).toEqual({ type: "interrupt", target: "background_tasks" });
+    expect(parseClientMessage('{"type":"interrupt","target":"turn"}')).toEqual({
+      type: "interrupt",
+      target: "turn",
+    });
+    expect(parseClientMessage('{"type":"interrupt","target":"all"}')).toBeNull();
+  });
+
   it("parses steer_queued_input message", () => {
     const msg = parseClientMessage(
       '{"type":"steer_queued_input","sessionId":"s1","itemId":"q1"}',
@@ -1386,6 +1529,26 @@ describe("parseClientMessage", () => {
       sessionId: "s1",
       itemId: "q1",
     });
+  });
+
+  it("parses steer_session_messages message with and without itemId", () => {
+    expect(
+      parseClientMessage('{"type":"steer_session_messages","sessionId":"s1"}'),
+    ).toEqual({ type: "steer_session_messages", sessionId: "s1" });
+    expect(
+      parseClientMessage(
+        '{"type":"steer_session_messages","sessionId":"s1","itemId":"m1"}',
+      ),
+    ).toEqual({
+      type: "steer_session_messages",
+      sessionId: "s1",
+      itemId: "m1",
+    });
+    expect(
+      parseClientMessage(
+        '{"type":"steer_session_messages","sessionId":"s1","itemId":123}',
+      ),
+    ).toBeNull();
   });
 
   it("returns null for unknown type", () => {
@@ -2498,8 +2661,49 @@ describe("parseClientMessage field contracts", () => {
     "get_prompt_history_backup_info",
     "list_projects",
     "get_antigravity_catalog",
+    "get_antigravity_permissions",
   ])("%s needs no fields", (type) => {
     expectContract({ type }, { accept: [{ requestId: "r1" }] });
+  });
+
+  it("validates Antigravity permission management messages", () => {
+    expectContract(
+      {
+        type: "update_antigravity_permission",
+        action: "add",
+        list: "allow",
+        rule: "command(git push)",
+      },
+      {
+        accept: [
+          { action: "remove", list: "deny", requestId: "r1", sessionId: "s1" },
+          { list: "ask" },
+        ],
+        reject: [
+          { action: "edit" },
+          { list: "other" },
+          { rule: "" },
+          { rule: "   " },
+          { requestId: 42 },
+          { sessionId: 99 },
+        ],
+      },
+    );
+    expectContract(
+      {
+        type: "dismiss_antigravity_approval_history",
+        id: "command:command(git push)",
+      },
+      {
+        accept: [{ id: undefined, clearAll: true, requestId: "r2", sessionId: "s1" }],
+        reject: [
+          { id: undefined, clearAll: false },
+          { id: "" },
+          { clearAll: "yes" },
+          { requestId: 123 },
+        ],
+      },
+    );
   });
 
   it("get_history_delta", () => {
@@ -2621,6 +2825,81 @@ describe("parseClientMessage field contracts", () => {
     );
   });
 
+  it("check_local_bridge request, port and token limits", () => {
+    expectContract(
+      {
+        type: "check_local_bridge",
+        requestId: "c1",
+        proofPort: 54321,
+        proofToken: "a".repeat(64),
+      },
+      {
+        accept: [
+          { proofPort: 1024 },
+          { proofPort: 65535 },
+          { requestId: "r".repeat(128) },
+          { proofToken: "0123456789abcdef".repeat(4) },
+        ],
+        reject: [
+          { proofPort: 1023 },
+          { proofPort: 65536 },
+          { proofPort: 1024.5 },
+          { requestId: undefined },
+          { requestId: "   " },
+          { requestId: "r\0" },
+          { requestId: "r".repeat(129) },
+          { requestId: "r".repeat(4097) },
+          { proofToken: undefined },
+          { proofToken: "a".repeat(63) },
+          { proofToken: "a".repeat(65) },
+          { proofToken: "A".repeat(64) },
+          { filePath: "index.html" },
+        ],
+      },
+    );
+  });
+
+  it("open_file_local path, port and token limits", () => {
+    expectContract(
+      {
+        type: "open_file_local",
+        projectPath: "/p",
+        filePath: "index.html",
+        requestId: "o1",
+        proofPort: 54321,
+        proofToken: "a".repeat(64),
+      },
+      {
+        accept: [
+          { proofPort: 1024 },
+          { proofPort: 65535 },
+          { filePath: "f".repeat(4096) },
+          { proofToken: "0123456789abcdef".repeat(4) },
+        ],
+        reject: [
+          { proofPort: 1023 },
+          { proofPort: 65536 },
+          { projectPath: undefined },
+          { projectPath: 5 },
+          { projectPath: "   " },
+          { projectPath: "/p\0" },
+          { projectPath: "p".repeat(4097) },
+          { filePath: undefined },
+          { filePath: "f".repeat(4097) },
+          { requestId: undefined },
+          { requestId: "r\0" },
+          { proofToken: undefined },
+          { proofToken: "a".repeat(63) },
+          { proofToken: "a".repeat(65) },
+          { proofToken: `x${"a".repeat(64)}` },
+          { proofToken: `${"a".repeat(64)}x` },
+          { proofToken: "A".repeat(64) },
+          { command: "open" },
+        ],
+      },
+    );
+  });
+
   it("reveal_file_local path, port and token limits", () => {
     expectContract(
       {
@@ -2711,6 +2990,13 @@ describe("parseClientMessage field contracts", () => {
       );
     },
   );
+
+  it("read_file accepts a boolean largeImageUrl", () => {
+    expectContract(
+      { type: "read_file", projectPath: "/p", filePath: "a.jpg", largeImageUrl: true },
+      { reject: [{ largeImageUrl: "yes" }, { largeImageUrl: 1 }] },
+    );
+  });
 
   it("prepare_file_download", () => {
     expectContract(

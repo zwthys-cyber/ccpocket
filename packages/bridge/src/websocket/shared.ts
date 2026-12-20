@@ -159,13 +159,30 @@ export const BRIDGE_PROTOCOL_CAPABILITIES = [
   "claude_fork_v1",
   "message_edit_v1",
   "recent_sessions_filters_v1",
+  "recent_session_origin_v1",
   "context_compaction_v1",
   "shared_state_v1",
   "session_handoff_v1",
   "terminal_v1",
+  // `interrupt` accepts `target: "turn" | "background_tasks"`.
+  "interrupt_target_v1",
+  // Revisioned, delta-synced full file index (`sync_file_index` / `file_index_sync`).
+  "file_index_sync_v1",
 ];
+/**
+ * `list_recent_sessions.excludeHiddenProjects` leaves out the projects in the
+ * shared `hidden_projects` value (docs/hidden-projects.md).
+ */
+export const HIDDEN_PROJECTS_CAPABILITY = "hidden_projects_v1";
 /** Advertised only while session messaging is turned on. */
 export const SESSION_MESSAGING_CAPABILITY = "session_messaging_v1";
+/**
+ * Advertised with it: a session of another project can be messaged once the
+ * user mentions it (`@name`) in the session. Clients offer the other
+ * projects' sessions as mentions only when they see this.
+ */
+export const SESSION_MESSAGING_ANY_PROJECT_CAPABILITY =
+  "session_messaging_any_project_v1";
 /** Advertised only while the Antigravity CLI is installed on this machine. */
 export const ANTIGRAVITY_PROTOCOL_CAPABILITIES = [
   "antigravity_v1",
@@ -176,6 +193,11 @@ export const ANTIGRAVITY_PROTOCOL_CAPABILITIES = [
   "antigravity_usage_v1",
   // `fork` branches an idle Antigravity session from its current tail (`session/fork`).
   "antigravity_fork_v1",
+  // `input.attachments` sends PDF, audio, and video blocks (`agy` 1.5.27+).
+  "antigravity_media_v1",
+  // `get_antigravity_permissions` / `update_antigravity_permission` manage shared
+  // `~/.gemini/config/config.json` rules and Bridge approval history.
+  "antigravity_permissions_v1",
 ];
 /**
  * How long a catalog read is reused. Every read opens an empty conversation
@@ -189,6 +211,8 @@ export const TRANSCRIPT_PAGE_DEFAULT = 200;
 export const TRANSCRIPT_PAGE_MAX = 1000;
 
 export const OPT_IN_SERVER_MESSAGE_TYPES = [
+  "bot_response",
+  "bot_update",
   "agent_activity",
   "background_tasks",
   "context_compaction",
@@ -224,9 +248,14 @@ export function parseCodexUserTurnOrdinal(uuid: string | undefined): number | nu
   return Number.isInteger(ordinal) && ordinal > 0 ? ordinal : null;
 }
 
-export function countCodexUserTurnsInSession(session: SessionInfo): number {
+export function countCodexUserTurnsInSession(
+  session: SessionInfo,
+  { includeQueued = false } = {},
+): number {
   let count = 0;
-  let maxOrdinal = 0;
+  // A long tool run can push every user row out of the live window. The
+  // latest input can also exist in pastMessages, so only use its ordinal.
+  let maxOrdinal = parseCodexUserTurnOrdinal(session.codexLatestUserInput?.userMessageUuid) ?? 0;
 
   const observe = (uuid?: string): void => {
     count += 1;
@@ -251,12 +280,18 @@ export function countCodexUserTurnsInSession(session: SessionInfo): number {
       observe(message.userMessageUuid);
     }
   }
+  if (includeQueued && session.queuedInput) {
+    observe(session.queuedInput.userMessageUuid);
+  }
 
   return Math.max(count, maxOrdinal);
 }
 
-export function nextCodexUserTurnUuid(session: SessionInfo): string {
-  return codexUserTurnUuid(countCodexUserTurnsInSession(session) + 1);
+export function nextCodexUserTurnUuid(
+  session: SessionInfo,
+  options?: { includeQueued?: boolean },
+): string {
+  return codexUserTurnUuid(countCodexUserTurnsInSession(session, options) + 1);
 }
 
 export function normalizeHistoryContent(
@@ -656,6 +691,10 @@ export const DEFAULT_FILE_LIST_MAX_ENTRIES = 5000;
 
 export const DEFAULT_FILE_LIST_MAX_BYTES = 512 * 1024;
 
+export const DEFAULT_FILE_INDEX_MAX_ENTRIES = 100_000;
+
+export const DEFAULT_FILE_INDEX_MAX_BYTES = 16 * 1024 * 1024;
+
 export const DEFAULT_FILE_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024;
 
 export const DEFAULT_FILE_UPLOAD_MAX_BYTES = 512 * 1024 * 1024;
@@ -701,6 +740,12 @@ export const MAX_IMAGE_SIZE = (() => {
   const mb = parseInt(process.env.DIFF_IMAGE_MAX_SIZE_MB ?? "", 10);
   return Number.isFinite(mb) && mb > 0 ? mb * 1024 * 1024 : 5 * 1024 * 1024; // default 5 MB
 })();
+
+/**
+ * Largest image File Peek serves over HTTP (`mediaUrl`) when the app asks for
+ * it with `largeImageUrl`. 360° panoramas are commonly 10-30 MB.
+ */
+export const MAX_IMAGE_URL_SIZE = 64 * 1024 * 1024;
 
 export function mimeTypeForExt(ext: string): string {
   const map: Record<string, string> = {

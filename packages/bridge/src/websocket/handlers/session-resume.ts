@@ -150,19 +150,30 @@ export async function handleResumeSession(
     });
     return;
   }
+  let resumeWorkspaceAssignmentPromise: Promise<void> | undefined;
   if (
     resolvedResumeWorkspace &&
     !storedAssignment &&
     server.workspaceStore
   ) {
-    void server.workspaceStore.assignSession(
-      provider,
-      msg.sessionId,
-      resolvedResumeWorkspace,
-    ).catch((error) => {
-      console.error("[workspace] Failed to persist resume assignment:", error);
-    });
+    resumeWorkspaceAssignmentPromise = server.workspaceStore
+      .assignSession(provider, msg.sessionId, resolvedResumeWorkspace)
+      .catch((error) => {
+        console.error("[workspace] Failed to persist resume assignment:", error);
+      });
   }
+  const attachPendingResumeWorkspace = (sessionId: string): void => {
+    if (!resolvedResumeWorkspace || storedAssignment) return;
+    server.pendingSessionWorkspaces.set(sessionId, resolvedResumeWorkspace);
+    void resumeWorkspaceAssignmentPromise?.finally(() => {
+      if (
+        server.pendingSessionWorkspaces.get(sessionId) ===
+        resolvedResumeWorkspace
+      ) {
+        server.pendingSessionWorkspaces.delete(sessionId);
+      }
+    });
+  };
   if (provider === "antigravity") {
     const live = server.sessionManager
       .list()
@@ -267,6 +278,7 @@ export async function handleResumeSession(
       ws,
       server.buildSessionCreatedMessage({
         sessionId,
+        claudeSessionId: msg.sessionId,
         provider,
         projectPath: resumeProjectPath,
         session: resumed,
@@ -279,6 +291,12 @@ export async function handleResumeSession(
     server.broadcastSessionList();
     return;
   }
+  // An unindexed thread (e.g. a compressed rollout) has no permission
+  // metadata. Let thread/resume restore the saved pair atomically.
+  const inheritPermissions = provider === "codex" &&
+    !msg.codexPermissionsMode && !msg.profile && !msg.approvalPolicy &&
+    !msg.executionMode && !msg.permissionMode && !msg.sandboxMode &&
+    !msg.approvalsReviewer && msg.networkAccessEnabled == null;
   const normalizedCodexPermissionsMode =
     provider === "codex"
       ? normalizeCodexPermissionsMode(msg.codexPermissionsMode)
@@ -435,16 +453,19 @@ export async function handleResumeSession(
       historyLoaded = true;
       historyMetrics = summarizeResumeHistory(pastMessages);
       const createStartedAt = Date.now();
+      const preparedWorktree = worktreeOpts?.useWorktree && !worktreeOpts.existingWorktreePath
+        ? await server.sessionManager.prepareWorktree(effectiveProjectPath, worktreeOpts)
+        : worktreeOpts;
       const sessionId = server.sessionManager.create(
         effectiveProjectPath,
         undefined,
         pastMessages,
-        worktreeOpts,
+        preparedWorktree,
         "codex",
         withCodexAutoReviewPolicy(server, {
           threadId: sessionRefId,
           profile: effectiveProfile,
-          approvalPolicy: codexPermissionSettings
+          approvalPolicy: inheritPermissions ? undefined : codexPermissionSettings
             ? codexPermissionSettings.approvalPolicy
             : (codexApprovalPolicy ??
               normalizeCodexApprovalPolicy(
@@ -455,7 +476,7 @@ export async function handleResumeSession(
             msg.approvalsReviewer,
           codexPermissionsMode:
             codexPermissionSettings?.codexPermissionsMode,
-          sandboxMode: codexPermissionSettings
+          sandboxMode: inheritPermissions ? undefined : codexPermissionSettings
             ? codexPermissionSettings.sandboxMode
             : sandboxModeToInternal(msg.sandboxMode),
           model: msg.model,
@@ -486,6 +507,7 @@ export async function handleResumeSession(
       }
       sessionCreateMs = Date.now() - createStartedAt;
       const createdSession = server.sessionManager.get(sessionId);
+      attachPendingResumeWorkspace(sessionId);
       const waitUntilReady = (
         createdSession?.process as
           | { waitUntilReady?: () => Promise<void> }
@@ -515,6 +537,7 @@ export async function handleResumeSession(
       nameLoadMs = Date.now() - nameStartedAt;
       const createdMessage = server.buildSessionCreatedMessage({
         sessionId,
+        claudeSessionId: sessionRefId,
         provider: "codex",
         projectPath: effectiveProjectPath,
         session: createdSession,
@@ -525,8 +548,8 @@ export async function handleResumeSession(
           createdSession?.codexSettings?.approvalsReviewer,
         codexPermissionsMode:
           createdSession?.codexSettings?.codexPermissionsMode,
-        permissionMode: legacyPermissionMode,
-        executionMode,
+        permissionMode: inheritPermissions ? undefined : legacyPermissionMode,
+        executionMode: inheritPermissions ? undefined : executionMode,
         planMode,
         resumeRequestId: msg.resumeRequestId,
         ...(cached
@@ -677,11 +700,14 @@ export async function handleResumeSession(
   let historyLoaded = false;
   let sessionCreateMs = 0;
   getSessionHistory(claudeSessionId)
-    .then((pastMessages) => {
+    .then(async (pastMessages) => {
       historyLoadMs = Date.now() - historyStartedAt;
       historyLoaded = true;
       historyMetrics = summarizeResumeHistory(pastMessages);
       const createStartedAt = Date.now();
+      const preparedWorktree = worktreeOpts?.useWorktree && !worktreeOpts.existingWorktreePath
+        ? await server.sessionManager.prepareWorktree(resumeProjectPath, worktreeOpts)
+        : worktreeOpts;
       const {
         sessionId,
         permissionMode: effectivePermissionMode,
@@ -708,47 +734,46 @@ export async function handleResumeSession(
           additionalDirectories: additionalDirectories.roots,
         },
         pastMessages,
-        worktreeOptions: worktreeOpts,
+        worktreeOptions: preparedWorktree,
       });
       sessionCreateMs = Date.now() - createStartedAt;
       const createdSession = server.sessionManager.get(sessionId);
+      attachPendingResumeWorkspace(sessionId);
       const cached = server.sessionManager.getCachedCommands(
         "claude",
         createdSession?.worktreePath ?? resumeProjectPath,
       );
       const nameStartedAt = Date.now();
       const finishResume = () => {
-        const createdMessage = {
-          ...server.buildSessionCreatedMessage({
-            sessionId,
-            provider: "claude",
-            projectPath: resumeProjectPath,
-            session: createdSession,
-            permissionMode: effectivePermissionMode,
-            executionMode: effectiveExecutionMode,
-            planMode: effectivePlanMode,
-            sandboxMode: msg.sandboxMode,
-            resumeRequestId: msg.resumeRequestId,
-            ...(cached
-              ? {
-                  slashCommands: cached.slashCommands,
-                  skills: cached.skills,
-                  ...(cached.skillMetadata
-                    ? { skillMetadata: cached.skillMetadata }
-                    : {}),
-                  apps: cached.apps,
-                  ...(cached.appMetadata
-                    ? { appMetadata: cached.appMetadata }
-                    : {}),
-                  plugins: cached.plugins,
-                  ...(cached.pluginMetadata
-                    ? { pluginMetadata: cached.pluginMetadata }
-                    : {}),
-                }
-              : {}),
-          }),
+        const createdMessage = server.buildSessionCreatedMessage({
+          sessionId,
           claudeSessionId,
-        } as SystemServerMessage;
+          provider: "claude",
+          projectPath: resumeProjectPath,
+          session: createdSession,
+          permissionMode: effectivePermissionMode,
+          executionMode: effectiveExecutionMode,
+          planMode: effectivePlanMode,
+          sandboxMode: msg.sandboxMode,
+          resumeRequestId: msg.resumeRequestId,
+          ...(cached
+            ? {
+                slashCommands: cached.slashCommands,
+                skills: cached.skills,
+                ...(cached.skillMetadata
+                  ? { skillMetadata: cached.skillMetadata }
+                  : {}),
+                apps: cached.apps,
+                ...(cached.appMetadata
+                  ? { appMetadata: cached.appMetadata }
+                  : {}),
+                plugins: cached.plugins,
+                ...(cached.pluginMetadata
+                  ? { pluginMetadata: cached.pluginMetadata }
+                  : {}),
+              }
+            : {}),
+        });
         if (
           !server.completeResumeOperation(
             resumeOperation.key,

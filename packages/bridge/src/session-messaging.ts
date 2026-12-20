@@ -32,8 +32,11 @@ export interface SessionToolHost {
   call(name: string, args: Record<string, unknown>): Promise<SessionToolResult>;
 }
 
-/** MCP server name; Claude sees the tools as `mcp__ccpocket__<name>`. */
-export const SESSION_TOOL_SERVER_NAME = "ccpocket";
+/** MCP server name; Claude sees the tools as `mcp__sozoro__<name>`. */
+export const SESSION_TOOL_SERVER_NAME = "sozoro";
+
+/** Current and legacy MCP server names accepted when reading transcripts and filtering tools. */
+export const SESSION_TOOL_SERVER_NAMES = ["sozoro", "ccpocket"] as const;
 
 /**
  * Names, parameters and descriptions are frozen: Codex stores them in the
@@ -45,7 +48,7 @@ export const SESSION_TOOL_DEFINITIONS: readonly SessionToolDefinition[] = [
   {
     name: "list_sessions",
     description:
-      "List the other agent sessions running in this project under ccpocket, with their id, name, agent and status. Use it to find who you can message.",
+      "List the other agent sessions running in this project under Sozoro, with their id, name, agent and status. Use it to find who you can message.",
     params: {},
     readOnly: true,
   },
@@ -96,7 +99,7 @@ export const SESSION_TOOL_DEFINITIONS: readonly SessionToolDefinition[] = [
 
 /**
  * The name a session tool call is shown under, the same for every agent:
- * `mcp__ccpocket__<tool>`, which is what Claude calls it. Clients show these
+ * `mcp__sozoro__<tool>`, which is what Claude calls it. Clients show these
  * calls as their own cards and count them as agent conversation, like
  * subagent calls. Undefined for other tools.
  */
@@ -107,13 +110,23 @@ export function sessionToolDisplayName(tool: string): string | undefined {
 }
 
 const SESSION_TOOL_DISPLAY_NAMES: ReadonlySet<string> = new Set(
-  SESSION_TOOL_DEFINITIONS.map(
-    (definition) => `mcp__${SESSION_TOOL_SERVER_NAME}__${definition.name}`,
+  SESSION_TOOL_SERVER_NAMES.flatMap((server) =>
+    SESSION_TOOL_DEFINITIONS.map(
+      (definition) => `mcp__${server}__${definition.name}`,
+    ),
   ),
 );
 
 export function isSessionToolDisplayName(name: string): boolean {
   return SESSION_TOOL_DISPLAY_NAMES.has(name);
+}
+
+const ASYNC_QUESTION_DISPLAY_NAMES: ReadonlySet<string> = new Set(
+  SESSION_TOOL_SERVER_NAMES.map((server) => `mcp__${server}__ask_user_async`),
+);
+
+export function isAsyncQuestionToolDisplayName(name: unknown): boolean {
+  return typeof name === "string" && ASYNC_QUESTION_DISPLAY_NAMES.has(name);
 }
 
 export function sessionToolInputSchema(
@@ -149,16 +162,16 @@ export interface SessionPeer {
  * format in `session_message.dart`; change both together.
  */
 export const SESSION_MESSAGE_HEADER =
-  /^\[ccpocket (message|notice|reply|failure) from "([^"\]\n]*)" \(([a-z]+), session ([A-Za-z0-9-]+)\)\]$/;
+  /^\[(?:sozoro|ccpocket) (message|notice|reply|failure) from "([^"\]\n]*)" \(([a-z]+), session ([A-Za-z0-9-]+)\)\]$/;
 
 const FOOTERS: Record<SessionMessageKind, string> = {
   message:
-    "[ccpocket: sent by another agent session, not by the user. Your final message of this turn goes back to it as the reply, so answer there instead of calling send_message. If the answer has to wait for work that takes more turns and you have the reply_later tool, call it and send the answer when you have it.]",
+    "[sozoro: sent by another agent session, not by the user. Your final message of this turn goes back to it as the reply, so answer there instead of calling send_message. If the answer has to wait for work that takes more turns and you have the reply_later tool, call it and send the answer when you have it.]",
   notice:
-    "[ccpocket: sent by another agent session, not by the user. No reply is expected.]",
+    "[sozoro: sent by another agent session, not by the user. No reply is expected.]",
   reply:
-    "[ccpocket: the reply from another agent session to a message you sent. It is not from the user.]",
-  failure: "[ccpocket: a delivery report from ccpocket, not from the user.]",
+    "[sozoro: the reply from another agent session to a message you sent. It is not from the user.]",
+  failure: "[sozoro: a delivery report from Sozoro, not from the user.]",
 };
 
 const NAME_MAX_LENGTH = 60;
@@ -177,18 +190,54 @@ export function formatSessionMessage(
   kind: SessionMessageKind,
   from: SessionPeer,
   body: string,
+  options?: { steered?: boolean; botOperationId?: string; allowCompletion?: boolean },
 ): string {
   // A quoted block must not read as one of its own: the app splits on these.
-  const trimmed = body.trim().replace(/^\[ccpocket/gm, "[ ccpocket");
+  const trimmed = body.trim().replace(/^\[(sozoro|ccpocket)/gm, "[ $1");
   const text =
     trimmed.length > SESSION_MESSAGE_MAX_LENGTH
-      ? `${trimmed.slice(0, SESSION_MESSAGE_MAX_LENGTH)}\n… (cut by ccpocket: the message was longer than ${SESSION_MESSAGE_MAX_LENGTH} characters)`
+      ? `${trimmed.slice(0, SESSION_MESSAGE_MAX_LENGTH)}\n… (cut by Sozoro: the message was longer than ${SESSION_MESSAGE_MAX_LENGTH} characters)`
       : trimmed;
-  const header = `[ccpocket ${kind} from "${sessionMessageName(from.name)}" (${from.provider}, session ${from.sessionId})]`;
-  return `${header}\n${text}\n${FOOTERS[kind]}`;
+  const header = `[sozoro ${kind} from "${sessionMessageName(from.name)}" (${from.provider}, session ${from.sessionId})]`;
+  const footer =
+    kind === "message" && options?.steered
+      ? `[sozoro: sent by another agent session, not by the user, into your running turn. Your final message of this turn will not be sent back automatically; if a reply is needed, call send_message with "${from.sessionId}" as "to".]`
+      : FOOTERS[kind];
+  // An optional navigation hint in the existing footer survives provider
+  // history reloads. It cannot change the sender, routing or reply rules.
+  const operation = options?.botOperationId;
+  const completion = options?.allowCompletion
+    ? " If available, call mark_worker_complete with this bot-operation id immediately before your final report only when the whole assignment is complete. Never mark ongoing consultation, questions, pending replies, blocked or unfinished work complete."
+    : "";
+  const note = operation && /^[A-Za-z0-9_-]{1,128}$/.test(operation)
+    ? `${footer.slice(0, -1)}${completion} bot-operation=${operation}]` : footer;
+  return `${header}\n${text}\n${note}`;
 }
 
 // ---- Mailboxes ----
+
+const OTHER_PROJECTS_HINT =
+  "A session of another project can be addressed after the user names it with @name in this conversation.";
+
+function sharesProject(a: SessionRef | undefined, b: SessionRef): boolean {
+  const roots = a?.projectRoots ?? [];
+  return (b.projectRoots ?? []).some((root) => roots.includes(root));
+}
+
+/** Keeps the order within each group. */
+function sameProjectFirst(
+  self: SessionRef | undefined,
+  peers: SessionRef[],
+): SessionRef[] {
+  return [
+    ...peers.filter((peer) => sharesProject(self, peer)),
+    ...peers.filter((peer) => !sharesProject(self, peer)),
+  ];
+}
+
+function projectLabel(ref: SessionRef): string {
+  return (ref.projectRoots ?? []).join(", ");
+}
 
 export type SessionRefStatus =
   | "starting"
@@ -199,6 +248,13 @@ export type SessionRefStatus =
 
 export interface SessionRef extends SessionPeer {
   status: SessionRefStatus;
+  waitingForBackground?: boolean;
+  /**
+   * Workspace roots of the session. Sessions that share one are in the same
+   * project and can always address each other. A session of another project
+   * can be addressed once the user has mentioned it.
+   */
+  projectRoots?: string[];
   model?: string;
   lastMessage?: string;
 }
@@ -220,7 +276,7 @@ export type SessionReplyOutcome =
 /** The Bridge side the mailboxes act on. */
 export interface SessionMessengerHost {
   get(sessionId: string): SessionRef | undefined;
-  /** The other running sessions of the same project. */
+  /** The other running sessions, of any project. */
   peers(sessionId: string): SessionRef[];
   /** Whether a prompt sent right now would start a turn of its own. */
   canDeliver(sessionId: string): boolean;
@@ -235,6 +291,14 @@ export interface SessionMessengerHost {
    * refuse it afterwards (its turn just ended): `onRejected` is called then.
    */
   steer(sessionId: string, text: string, onRejected: () => void): boolean;
+  /**
+   * User-initiated steer of waiting session messages into the running turn.
+   * Awaits provider acceptance so errors can be reported to the user.
+   */
+  steerNow?: (
+    sessionId: string,
+    text: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   replySince(sessionId: string, seq: number): SessionReplyOutcome;
   /** The latest `limit` messages with text, oldest first. */
   recent(sessionId: string, limit: number): SessionTranscriptEntry[];
@@ -248,17 +312,28 @@ interface Envelope {
   createdAt: string;
 }
 
+interface OwedReply {
+  envelope: Envelope;
+  /**
+   * True for explicit `reply_later` promises (reported in list_sessions and
+   * failed if the session stops). False for steered `message` deliveries where
+   * a reply is optional: if the session does answer with `send_message`, it is
+   * still tagged as `reply` so it does not start a loop.
+   */
+  notifyOnStop: boolean;
+}
+
 interface Mailbox {
   inbox: Envelope[];
   /** The message whose reply the running turn owes. */
   active?: { envelope: Envelope; deliveredSeq: number; interrupted?: boolean };
   /**
-   * Messages whose reply this session postponed with `reply_later`. Its next
-   * message to the sender is the reply.
+   * Messages whose reply may come from a later `send_message` (explicitly
+   * postponed with `reply_later`, or steered into a running turn).
    */
-  owed: Envelope[];
+  owed: OwedReply[];
   /**
-   * Turns started by other sessions, and notices put into running turns,
+   * Turns started by other sessions, and messages steered into running turns,
    * since the user last wrote here.
    */
   agentTurns: number;
@@ -290,8 +365,8 @@ export interface SessionMessengerOptions {
   onInboxChanged?: (sessionId: string) => void;
 }
 
-export const DEFAULT_MAX_AGENT_TURNS = 8;
-export const DEFAULT_MAX_INBOX = 20;
+export const DEFAULT_MAX_AGENT_TURNS = 24;
+export const DEFAULT_MAX_INBOX = 50;
 /** What `read_session` returns: the latest messages, each one cut. */
 export const READ_SESSION_MAX_ENTRIES = 12;
 export const READ_SESSION_ENTRY_MAX_LENGTH = 1_500;
@@ -299,6 +374,11 @@ export const READ_SESSION_MAX_LENGTH = 8_000;
 
 export class SessionMessenger {
   private readonly mailboxes = new Map<string, Mailbox>();
+  /**
+   * Sessions of different projects that may address each other, both ways:
+   * the user named one of them with `@name` in the other.
+   */
+  private readonly links = new Map<string, Set<string>>();
   private readonly maxAgentTurns: number;
   private readonly maxInbox: number;
   private readonly onInboxChanged?: (sessionId: string) => void;
@@ -353,7 +433,7 @@ export class SessionMessenger {
     const box = this.mailboxes.get(sessionId);
     const active = box?.active;
     if (!box || !active) {
-      const waiting = box?.owed[0];
+      const waiting = box?.owed.find((item) => item.notifyOnStop)?.envelope;
       return waiting
         ? {
             text: `Your reply to "${sessionMessageName(waiting.from.name)}" is already postponed. Send it with send_message, with "${waiting.from.sessionId}" as "to".`,
@@ -364,7 +444,7 @@ export class SessionMessenger {
           };
     }
     box.active = undefined;
-    box.owed.push(active.envelope);
+    box.owed.push({ envelope: active.envelope, notifyOnStop: true });
     const sender = active.envelope.from;
     return {
       text: `Your reply to "${sessionMessageName(sender.name)}" is postponed: nothing goes back to it when this turn ends. When you have the answer, call send_message with "${sender.sessionId}" as "to"; that message is delivered as your reply. It is told if this session stops first.`,
@@ -377,7 +457,7 @@ export class SessionMessenger {
     const resolved = this.resolveTargets(fromId, target, "session");
     if ("error" in resolved) return { text: resolved.error, isError: true };
     const peer = resolved.targets[0];
-    const label = `"${sessionMessageName(peer.name)}" (id ${peer.sessionId}; ${peer.provider}, ${peerStatus(peer.status)})`;
+    const label = `"${sessionMessageName(peer.name)}" (id ${peer.sessionId}; ${peer.provider}, ${peerStatus(peer)})`;
     const entries = this.host.recent(peer.sessionId, READ_SESSION_MAX_ENTRIES);
     if (entries.length === 0) {
       return { text: `${label} has no messages yet.` };
@@ -391,7 +471,7 @@ export class SessionMessenger {
       // its receiver, not to the session that reads it here.
       const text = (
         entry.role === "session"
-          ? entry.text.replace(/\n\[ccpocket: [^\n]*\]\s*$/, "")
+          ? entry.text.replace(/\n\[(?:sozoro|ccpocket): [^\n]*\]\s*$/, "")
           : entry.text
       ).trim();
       // The end is kept: that is where an agent says what came of its work.
@@ -413,10 +493,11 @@ export class SessionMessenger {
 
   listSessions(sessionId: string): SessionToolResult {
     if (!this.host.get(sessionId)) return notRunning();
-    const peers = this.host.peers(sessionId);
+    const self = this.host.get(sessionId);
+    const peers = sameProjectFirst(self, this.visiblePeers(sessionId));
     if (peers.length === 0) {
       return {
-        text: "No other agent session is running in this project.",
+        text: `No other agent session is running in this project. ${OTHER_PROJECTS_HINT}`,
       };
     }
     const lines = peers.map((peer) => {
@@ -424,20 +505,25 @@ export class SessionMessenger {
       const details = [
         peer.provider,
         ...(peer.model ? [peer.model] : []),
-        peerStatus(peer.status),
+        peerStatus(peer),
         ...(waiting > 0 ? [`${waiting} message(s) waiting`] : []),
-        ...(this.owes(peer.sessionId, sessionId)
+        ...(this.hasPostponedReply(peer.sessionId, sessionId)
           ? ["postponed its reply to you"]
           : []),
-        ...(this.owes(sessionId, peer.sessionId)
+        ...(this.hasPostponedReply(sessionId, peer.sessionId)
           ? ["waits for the reply you postponed"]
           : []),
       ].join(", ");
       const last = peer.lastMessage?.trim();
-      return `- "${sessionMessageName(peer.name)}" (id ${peer.sessionId}; ${details})${last ? `\n  last: ${last}` : ""}`;
+      const project = projectLabel(peer);
+      return `- "${sessionMessageName(peer.name)}" (id ${peer.sessionId}; ${details})${
+        project
+          ? `\n  project: ${project}${sharesProject(self, peer) ? " (the same as this session)" : ""}`
+          : ""
+      }${last ? `\n  last: ${last}` : ""}`;
     });
     return {
-      text: `${peers.length} other session(s) in this project:\n${lines.join("\n")}\n\nSend with send_message, using the id or the name as "to".`,
+      text: `${peers.length} other session(s):\n${lines.join("\n")}\n\nSend with send_message, using the id or the name as "to". ${OTHER_PROJECTS_HINT}`,
     };
   }
 
@@ -461,77 +547,61 @@ export class SessionMessenger {
     for (const target of resolved.targets) {
       const box = this.mailbox(target.sessionId);
       const label = `"${sessionMessageName(target.name)}"`;
-      // A postponed reply is what the sender's next message to it is.
-      const postponed = this.owes(fromId, target.sessionId);
-      const kind: SessionMessageKind = postponed
+      // A postponed reply (or a reply to a steered message) is what the
+      // sender's next message to it is.
+      const owed = this.owes(fromId, target.sessionId);
+      const postponed = this.hasPostponedReply(fromId, target.sessionId);
+      const kind: SessionMessageKind = owed
         ? "reply"
         : expectReply
           ? "message"
           : "notice";
-      // One open question per pair: a second one before the answer would
-      // let a runaway sender start turn after turn over there.
-      if (
-        kind === "message" &&
-        (box.active?.envelope.from.sessionId === fromId ||
-          box.inbox.some(
-            (item) => item.kind === "message" && item.from.sessionId === fromId,
-          ))
-      ) {
-        lines.push(
-          `Not sent to ${label}: it has not answered your earlier message yet. Its reply arrives here when it has; do not send again meanwhile.`,
-        );
-        continue;
-      }
       // The reply was owed, so it has its place like any other reply.
-      if (!postponed && box.inbox.length >= this.maxInbox) {
+      if (!owed && box.inbox.length >= this.maxInbox) {
         lines.push(
           `Not sent to ${label}: it already has ${box.inbox.length} messages waiting.`,
         );
         continue;
       }
       accepted += 1;
-      if (kind === "message") awaited += 1;
-      if (postponed) {
+      if (owed) {
         const own = this.mailbox(fromId);
         own.owed = own.owed.filter(
-          (item) => item.from.sessionId !== target.sessionId,
+          (item) => item.envelope.from.sessionId !== target.sessionId,
         );
       }
       const as = postponed ? " as the reply you postponed" : "";
       const envelope = this.envelope(kind, peerOf(from), body);
-      // A notice asks for nothing back, so it may join the turn the session
-      // is in. Anything that is owed a reply needs a turn of its own.
-      // Not past what the same sender still has waiting there: its messages
-      // are read in the order it sent them.
-      if (
-        kind === "notice" &&
-        box.agentTurns < this.maxAgentTurns &&
-        !box.inbox.some((item) => item.from.sessionId === fromId) &&
-        this.host.steer(
-          target.sessionId,
-          formatSessionMessage(kind, envelope.from, envelope.body),
-          () => this.onSteerRejected(target.sessionId, envelope),
-        )
-      ) {
-        box.agentTurns += 1;
-        lines.push(
-          `Delivered to ${label}, which is working: it reads it without waiting for its turn to end.`,
-        );
-        continue;
-      }
       box.inbox.push(envelope);
-      this.onInboxChanged?.(target.sessionId);
-      this.tryDeliver(target.sessionId);
+      const delivery = this.tryDeliver(target.sessionId);
+      if (delivery === "none") {
+        this.onInboxChanged?.(target.sessionId);
+      }
       if (!box.inbox.includes(envelope)) {
-        lines.push(`Delivered to ${label}${as}; it is reading it now.`);
+        if (delivery === "steered") {
+          lines.push(
+            kind === "message"
+              ? `Delivered to ${label}${as}, which is working: it reads it in its current turn without waiting. Because it was already working, its final message will not be returned automatically; it can reply with send_message if needed.`
+              : `Delivered to ${label}${as}, which is working: it reads it without waiting for its turn to end.`,
+          );
+        } else {
+          if (kind === "message") awaited += 1;
+          lines.push(`Delivered to ${label}${as}; it is reading it now.`);
+        }
       } else if (box.agentTurns >= this.maxAgentTurns) {
         lines.push(
-          `Held for ${label}${as}: other sessions have started ${box.agentTurns} turns there, which is the limit. It is delivered after its user writes in that session.`,
+          `Held for ${label}${as}: other sessions have started ${box.agentTurns} turns there, which is the limit. It is delivered after its user writes in that session or sends it from the inbox.`,
         );
       } else {
         const state = this.host.get(target.sessionId);
+        // Whether a reply comes back by itself is open until it is delivered:
+        // a message that joins a running turn gets none.
         lines.push(
-          `Queued for ${label}${as} (${state ? peerStatus(state.status) : "busy"}); it is delivered when that session is free.`,
+          `Queued for ${label}${as} (${state ? peerStatus(state) : "busy"}); it is delivered when that session is free.${
+            kind === "message"
+              ? " Its reply arrives here as a new message, unless the message joins a turn that session is already running: then it replies with send_message only if it sees the need. Do not wait or poll for it: carry on with other work or end your turn."
+              : ""
+          }`,
         );
       }
     }
@@ -571,10 +641,22 @@ export class SessionMessenger {
     if (active) active.interrupted = true;
   }
 
-  /** The user wrote in the session: agent-started turns are counted afresh. */
-  onUserInput(sessionId: string): void {
+  /**
+   * The user wrote in the session: agent-started turns are counted afresh,
+   * and the sessions of other projects named in `text` with `@name` (or
+   * `@name (id)`) can be addressed from now on. Only the user's own input
+   * comes here, so a message from another session cannot open a project.
+   */
+  onUserInput(sessionId: string, text?: string): void {
     const box = this.mailboxes.get(sessionId);
     if (box) box.agentTurns = 0;
+    if (!text?.includes("@")) return;
+    // Prompts the Bridge writes (a handoff quotes the earlier conversation,
+    // agent text included) are not the user naming a session.
+    if (/^\[(?:sozoro|ccpocket)/.test(text.trimStart())) return;
+    for (const peer of this.mentionedPeers(sessionId, text)) {
+      this.link(sessionId, peer.sessionId);
+    }
   }
 
   /** The session can take input again for another reason (limit reset, …). */
@@ -587,19 +669,29 @@ export class SessionMessenger {
     // Nobody is left to read the replies that were postponed for it.
     for (const other of this.mailboxes.values()) {
       other.owed = other.owed.filter(
-        (item) => item.from.sessionId !== peer.sessionId,
+        (item) => item.envelope.from.sessionId !== peer.sessionId,
       );
     }
+    for (const other of this.links.get(peer.sessionId) ?? []) {
+      this.links.get(other)?.delete(peer.sessionId);
+    }
+    this.links.delete(peer.sessionId);
     const box = this.mailboxes.get(peer.sessionId);
     if (!box) return;
     this.mailboxes.delete(peer.sessionId);
     const owed = [
-      ...box.owed,
+      ...box.owed
+        .filter((item) => item.notifyOnStop)
+        .map((item) => item.envelope),
       ...(box.active ? [box.active.envelope] : []),
       ...box.inbox.filter((item) => item.kind === "message"),
     ];
-    // One report per sender, however many of its messages were open.
-    for (const senderId of new Set(owed.map((item) => item.from.sessionId))) {
+    this.reportStopped(peer, owed);
+  }
+
+  /** One report per sender, however many of its messages were open. */
+  private reportStopped(peer: SessionPeer, open: Envelope[]): void {
+    for (const senderId of new Set(open.map((item) => item.from.sessionId))) {
       this.enqueueSystem(
         senderId,
         peer,
@@ -607,6 +699,17 @@ export class SessionMessenger {
         "No reply: the session stopped before it answered your message.",
       );
     }
+  }
+
+  /** Includes replies owed in either direction, even while both peers are idle. */
+  hasPendingExchange(sessionId: string): boolean {
+    for (const [id, box] of this.mailboxes) {
+      if (id === sessionId && (box.active || box.inbox.length || box.owed.length)) return true;
+      if (box.active?.envelope.from.sessionId === sessionId ||
+        box.owed.some(item => item.envelope.from.sessionId === sessionId) ||
+        box.inbox.some(item => item.from.sessionId === sessionId)) return true;
+    }
+    return false;
   }
 
   inbox(sessionId: string): SessionInboxItem[] {
@@ -652,22 +755,145 @@ export class SessionMessenger {
     return dropped.length;
   }
 
-  /** The agent did not take a steered notice: it waits like any other. */
-  private onSteerRejected(sessionId: string, envelope: Envelope): void {
+  /**
+   * User-initiated immediate delivery of waiting messages (one or all).
+   * Resets the agent-turn limit, steers into a running turn when busy, or
+   * starts a turn right away when idle.
+   */
+  async deliverNow(
+    sessionId: string,
+    itemId?: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const self = this.host.get(sessionId);
+    if (!self) {
+      return { ok: false, error: "No active session." };
+    }
+    const box = this.mailboxes.get(sessionId);
+    if (!box || box.inbox.length === 0) {
+      return { ok: false, error: "Waiting message not found." };
+    }
+    const selected = itemId
+      ? box.inbox.filter((item) => item.id === itemId)
+      : [...box.inbox];
+    if (selected.length === 0) {
+      return { ok: false, error: "Waiting message not found." };
+    }
+
+    // Explicit user action resets the unattended-turn counter.
+    box.agentTurns = 0;
+
+    if (!box.active && this.host.canDeliver(sessionId)) {
+      if (this.deliverBatchAsNewTurn(sessionId, box, selected, itemId !== undefined)) {
+        return { ok: true };
+      }
+    }
+
+    // Remove selected items synchronously before awaiting so duplicate taps
+    // or a concurrent turn-end cannot deliver them twice.
+    const selectedSet = new Set(selected);
+    box.inbox = box.inbox.filter((item) => !selectedSet.has(item));
+    const text = selected
+      .map((item) =>
+        formatSessionMessage(item.kind, item.from, item.body, {
+          steered: item.kind === "message",
+        }),
+      )
+      .join("\n\n");
+    const softOwed: OwedReply[] = selected
+      .filter((item) => item.kind === "message")
+      .map((envelope) => ({ envelope, notifyOnStop: false }));
+
+    let steerResult: { ok: true } | { ok: false; error: string };
+    if (this.host.steerNow) {
+      steerResult = await this.host.steerNow(sessionId, text);
+    } else {
+      const accepted = this.host.steer(sessionId, text, () =>
+        this.onSteerRejected(sessionId, selected, softOwed),
+      );
+      steerResult = accepted
+        ? { ok: true }
+        : { ok: false, error: "Session cannot take steered input right now." };
+    }
+
+    if (this.mailboxes.get(sessionId) !== box || !this.host.get(sessionId)) {
+      // The session stopped meanwhile. Messages it did not take were still
+      // waiting, and `onSessionGone` could not see them: they were out of
+      // the inbox. Their senders are told like those of the inbox.
+      if (!steerResult.ok) {
+        this.reportStopped(
+          peerOf(self),
+          selected.filter((item) => item.kind === "message"),
+        );
+      }
+      return steerResult;
+    }
+
+    if (steerResult.ok) {
+      box.owed.push(...softOwed);
+      this.onInboxChanged?.(sessionId);
+      return { ok: true };
+    }
+
+    // Steer failed (for example, the turn ended while steering): restore the
+    // messages and deliver immediately if the session became idle meanwhile.
+    box.inbox.unshift(...selected);
+    if (!box.active && this.host.canDeliver(sessionId)) {
+      // Still the user's action: turns that other sessions started while the
+      // steer was pending do not count against it.
+      box.agentTurns = 0;
+      if (this.deliverBatchAsNewTurn(sessionId, box, selected, itemId !== undefined)) {
+        return { ok: true };
+      }
+    }
+    this.onInboxChanged?.(sessionId);
+    return steerResult;
+  }
+
+  /** The agent did not take steered messages: they wait like any other. */
+  private onSteerRejected(
+    sessionId: string,
+    batch: Envelope[],
+    softOwed: OwedReply[],
+  ): void {
     if (!this.host.get(sessionId)) return;
     const box = this.mailbox(sessionId);
     box.agentTurns = Math.max(0, box.agentTurns - 1);
-    box.inbox.push(envelope);
-    this.onInboxChanged?.(sessionId);
-    this.tryDeliver(sessionId);
+    if (softOwed.length > 0) {
+      const rejected = new Set(softOwed);
+      box.owed = box.owed.filter((item) => !rejected.has(item));
+    }
+    box.inbox.unshift(...batch);
+    // Only fall back to starting a new turn if the session is now idle; do not
+    // immediately retry steering into a turn that just refused it.
+    const delivered =
+      box.agentTurns < this.maxAgentTurns &&
+      !box.active &&
+      this.host.canDeliver(sessionId) &&
+      this.deliverBatchAsNewTurn(sessionId, box, box.inbox, false);
+    if (!delivered) {
+      this.onInboxChanged?.(sessionId);
+    }
   }
 
-  /** Whether `debtorId` postponed its reply to a message from `senderId`. */
+  /** Whether `debtorId` has an open reply (postponed or steered) to `senderId`. */
   private owes(debtorId: string, senderId: string): boolean {
     return (
       this.mailboxes
         .get(debtorId)
-        ?.owed.some((item) => item.from.sessionId === senderId) ?? false
+        ?.owed.some((item) => item.envelope.from.sessionId === senderId) ??
+      false
+    );
+  }
+
+  /** Whether `debtorId` explicitly postponed its reply to `senderId` with `reply_later`. */
+  private hasPostponedReply(debtorId: string, senderId: string): boolean {
+    return (
+      this.mailboxes
+        .get(debtorId)
+        ?.owed.some(
+          (item) =>
+            item.notifyOnStop && item.envelope.from.sessionId === senderId,
+        ) ?? false
     );
   }
 
@@ -698,41 +924,160 @@ export class SessionMessenger {
   ): void {
     // Nobody to tell once the waiting session has stopped too.
     if (!this.host.get(toSessionId)) return;
-    this.mailbox(toSessionId).inbox.push(this.envelope(kind, from, body));
-    this.onInboxChanged?.(toSessionId);
-    this.tryDeliver(toSessionId);
+    const box = this.mailbox(toSessionId);
+    box.inbox.push(this.envelope(kind, from, body));
+    const delivery = this.tryDeliver(toSessionId);
+    if (delivery === "none") {
+      this.onInboxChanged?.(toSessionId);
+    }
   }
 
-  private tryDeliver(sessionId: string): void {
-    const box = this.mailboxes.get(sessionId);
-    if (!box || box.inbox.length === 0 || box.active) return;
-    if (box.agentTurns >= this.maxAgentTurns) return;
-    if (!this.host.canDeliver(sessionId)) return;
-
-    // One message that wants a reply per turn: the turn's final text is its
-    // reply, so two senders cannot share a turn. Others are read together.
-    const first = box.inbox[0];
-    let count = 1;
-    if (first.kind !== "message") {
-      while (
-        count < box.inbox.length &&
-        box.inbox[count].kind !== "message"
-      ) {
-        count += 1;
+  private deliverBatchAsNewTurn(
+    sessionId: string,
+    box: Mailbox,
+    selected: Envelope[],
+    singleItem: boolean,
+  ): boolean {
+    let batch: Envelope[];
+    if (singleItem) {
+      batch = [selected[0]];
+    } else {
+      const first = selected[0];
+      let count = 1;
+      if (first.kind !== "message") {
+        while (count < selected.length && selected[count].kind !== "message") {
+          count += 1;
+        }
       }
+      batch = selected.slice(0, count);
     }
-    const batch = box.inbox.slice(0, count);
     const text = batch
       .map((item) => formatSessionMessage(item.kind, item.from, item.body))
       .join("\n\n");
     const seq = this.host.deliver(sessionId, text);
-    if (seq === undefined) return;
-    box.inbox = box.inbox.slice(count);
+    if (seq === undefined) return false;
+    const deliveredSet = new Set(batch);
+    box.inbox = box.inbox.filter((item) => !deliveredSet.has(item));
     box.agentTurns += 1;
-    if (first.kind === "message") {
-      box.active = { envelope: first, deliveredSeq: seq };
+    if (batch[0].kind === "message") {
+      box.active = { envelope: batch[0], deliveredSeq: seq };
     }
     this.onInboxChanged?.(sessionId);
+    return true;
+  }
+
+  private tryDeliver(sessionId: string): "delivered" | "steered" | "none" {
+    const box = this.mailboxes.get(sessionId);
+    if (!box || box.inbox.length === 0) return "none";
+    if (box.agentTurns >= this.maxAgentTurns) return "none";
+
+    if (!box.active && this.host.canDeliver(sessionId)) {
+      if (this.deliverBatchAsNewTurn(sessionId, box, box.inbox, false)) {
+        return "delivered";
+      }
+    }
+
+    // By default, steer waiting messages into a running turn rather than
+    // making them wait in the inbox until the turn ends.
+    const batch = [...box.inbox];
+    const text = batch
+      .map((item) =>
+        formatSessionMessage(item.kind, item.from, item.body, {
+          steered: item.kind === "message",
+        }),
+      )
+      .join("\n\n");
+    const softOwed: OwedReply[] = batch
+      .filter((item) => item.kind === "message")
+      .map((envelope) => ({ envelope, notifyOnStop: false }));
+    if (
+      this.host.steer(sessionId, text, () =>
+        this.onSteerRejected(sessionId, batch, softOwed),
+      )
+    ) {
+      box.inbox = [];
+      box.agentTurns += 1;
+      box.owed.push(...softOwed);
+      this.onInboxChanged?.(sessionId);
+      return "steered";
+    }
+    return "none";
+  }
+
+  /** The sessions of the same project, and those the user opened to it. */
+  private visiblePeers(sessionId: string): SessionRef[] {
+    const self = this.host.get(sessionId);
+    const linked = this.links.get(sessionId);
+    return this.host
+      .peers(sessionId)
+      .filter(
+        (peer) => sharesProject(self, peer) || linked?.has(peer.sessionId),
+      );
+  }
+
+  private link(a: string, b: string): void {
+    for (const [from, to] of [
+      [a, b],
+      [b, a],
+    ]) {
+      let set = this.links.get(from);
+      if (!set) this.links.set(from, (set = new Set()));
+      set.add(to);
+    }
+  }
+
+  /**
+   * The running sessions the text names after an `@`. A longer name is
+   * matched before a shorter one it starts with, and `@name (id)` names
+   * that session only.
+   */
+  private mentionedPeers(sessionId: string, text: string): SessionRef[] {
+    const lower = text.toLowerCase();
+    const names = new Map<string, SessionRef[]>();
+    for (const peer of this.host.peers(sessionId)) {
+      for (const name of new Set([
+        peer.name.toLowerCase(),
+        sessionMessageName(peer.name).toLowerCase(),
+      ])) {
+        if (name) names.set(name, [...(names.get(name) ?? []), peer]);
+      }
+    }
+    const visible = new Set(
+      this.visiblePeers(sessionId).map((peer) => peer.sessionId),
+    );
+    const found = new Map<string, SessionRef>();
+    const taken: Array<[number, number]> = [];
+    const byLength = [...names.keys()].sort((x, y) => y.length - x.length);
+    for (const name of byLength) {
+      const needle = `@${name}`;
+      for (
+        let at = lower.indexOf(needle);
+        at !== -1;
+        at = lower.indexOf(needle, at + 1)
+      ) {
+        const end = at + needle.length;
+        if (taken.some(([from, to]) => at < to && end > from)) continue;
+        // "@Render" is not a mention of "Render" inside "@Renderer". Other
+        // scripts run on without a space ("@ネタに聞いて"), so only these count.
+        if (/[a-z0-9_]/.test(lower.charAt(end))) continue;
+        taken.push([at, end]);
+        const id = text.slice(end).match(/^\s*\(([A-Za-z0-9-]+)\)/)?.[1];
+        const peers = names.get(name) ?? [];
+        const exact = peers.filter((peer) => peer.sessionId === id);
+        // A bare name that a session it can already address has means that
+        // session, not one of another project with the same name.
+        if (
+          exact.length === 0 &&
+          peers.some((peer) => visible.has(peer.sessionId))
+        ) {
+          continue;
+        }
+        for (const peer of exact.length > 0 ? exact : peers) {
+          found.set(peer.sessionId, peer);
+        }
+      }
+    }
+    return [...found.values()];
   }
 
   private resolveTargets(
@@ -740,13 +1085,15 @@ export class SessionMessenger {
     to: string,
     param = "to",
   ): { targets: SessionRef[] } | { error: string } {
-    const peers = this.host.peers(fromId);
+    const peers = this.visiblePeers(fromId);
     const wanted = to.trim().replace(/^@/, "");
     if (!wanted) {
       return { error: `Give the session id or name as "${param}".` };
     }
     if (peers.length === 0) {
-      return { error: "No other agent session is running in this project." };
+      return {
+        error: `No other agent session is running in this project. ${OTHER_PROJECTS_HINT}`,
+      };
     }
     if (wanted === fromId) {
       return { error: "That is this session. Pick another one." };
@@ -764,17 +1111,18 @@ export class SessionMessenger {
         sessionMessageName(peer.name).toLowerCase() === lower,
     );
     if (byName.length === 1) return { targets: byName };
-    const candidates = (byName.length > 1 ? byName : peers)
-      .map(
-        (peer) =>
-          `"${sessionMessageName(peer.name)}" (id ${peer.sessionId}, ${peer.provider})`,
-      )
+    const self = this.host.get(fromId);
+    const candidates = sameProjectFirst(self, byName.length > 1 ? byName : peers)
+      .map((peer) => {
+        const project = projectLabel(peer);
+        return `"${sessionMessageName(peer.name)}" (id ${peer.sessionId}, ${peer.provider}${project ? `, project ${project}` : ""})`;
+      })
       .join(", ");
     return {
       error:
         byName.length > 1
           ? `Several sessions are named "${wanted}". Use the id: ${candidates}`
-          : `No session "${wanted}" in this project. Available: ${candidates}`,
+          : `No session "${wanted}" that you can address. Available: ${candidates}. ${OTHER_PROJECTS_HINT}`,
     };
   }
 
@@ -812,7 +1160,8 @@ function peerOf(ref: SessionRef): SessionPeer {
   return { sessionId: ref.sessionId, name: ref.name, provider: ref.provider };
 }
 
-function peerStatus(status: SessionRefStatus): string {
+function peerStatus({ status, waitingForBackground }: SessionRef): string {
+  if (status === "running" && waitingForBackground) return "waiting for background tasks";
   switch (status) {
     case "idle":
       return "idle";

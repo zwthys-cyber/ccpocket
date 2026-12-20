@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { resolvePlatformPath } from "./path-utils.js";
+import { resolveBridgeCommand } from "./session-shell-env.js";
 import {
   readCodexAppServerMode,
   resolveCodexSharedAppServerUrl,
@@ -16,7 +17,8 @@ export interface CodexTransportEvents {
 }
 
 export abstract class CodexTransport extends EventEmitter<CodexTransportEvents> {
-  abstract start(projectPath: string): void;
+  /** [env]: the session environment; omitted, the child inherits the Bridge's. */
+  abstract start(projectPath: string, env?: NodeJS.ProcessEnv): void;
   abstract write(envelope: Record<string, unknown>): void;
   abstract stop(): void;
   async stopAndWait(): Promise<void> { this.stop(); }
@@ -34,6 +36,7 @@ export abstract class CodexTransport extends EventEmitter<CodexTransportEvents> 
 export function buildCodexSpawnSpec(
   projectPath: string,
   platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
 ): {
   command: string;
   args: string[];
@@ -60,17 +63,19 @@ export function buildCodexSpawnSpec(
   }
 
   return {
-    command: "codex",
+    // With a session environment the lookup of `codex` would follow that
+    // environment's PATH; the CLI stays the one on the Bridge's PATH.
+    command: env === process.env ? "codex" : resolveBridgeCommand("codex"),
     args: ["app-server", "--listen", "stdio://"],
     options: {
       cwd,
       stdio: "pipe",
-      env: process.env,
+      env,
     },
   };
 }
 
-class StdioCodexTransport extends CodexTransport {
+export class StdioCodexTransport extends CodexTransport {
   private child: ChildProcessWithoutNullStreams | null = null;
   private exited: Promise<void> = Promise.resolve();
 
@@ -82,8 +87,8 @@ class StdioCodexTransport extends CodexTransport {
     return this.child !== null && !this.child.killed;
   }
 
-  start(projectPath: string): void {
-    const spawnSpec = buildCodexSpawnSpec(projectPath, this.platform);
+  start(projectPath: string, env?: NodeJS.ProcessEnv): void {
+    const spawnSpec = buildCodexSpawnSpec(projectPath, this.platform, env);
     const child = spawn(spawnSpec.command, spawnSpec.args, spawnSpec.options);
     this.child = child;
     this.exited = new Promise((resolve) => {

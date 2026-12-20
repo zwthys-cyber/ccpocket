@@ -4,8 +4,11 @@ import {
   type HistoryEntry,
   type SessionInfo,
 } from "../session.js";
-import { CodexProcess } from "../codex-process.js";
+import { CodexProcess, codexStubbedItemIds } from "../codex-process.js";
+import { AntigravityProcess } from "../antigravity-process.js";
+import { generatedImageResultPaths } from "../antigravity-images.js";
 import { readAntigravityTranscriptFile } from "../antigravity-sessions.js";
+import { restoreAntigravityTranscript } from "../antigravity-transcript.js";
 import type { AssistantContent, ServerMessage } from "../parser.js";
 import {
   getCodexSessionHistory,
@@ -57,16 +60,100 @@ export async function sessionTranscriptMessages(
     );
   }
   if (session.provider === "antigravity") {
-    if (session.antigravityTranscript && session.antigravityTranscript.length > 0) {
-      return session.antigravityTranscript;
-    }
-    if (!session.claudeSessionId) return [];
-    return readAntigravityTranscriptFile(session.claudeSessionId, {
+    const live = session.antigravityTranscript ?? [];
+    const digest = session.antigravityEvictedDigest;
+    if (!session.claudeSessionId || (live.length && digest === undefined)) return live;
+    // The process can append or trim rows while the log is being read.
+    const retained = live.slice();
+    const stored = await readAntigravityTranscriptFile(session.claudeSessionId, {
       cwd: session.projectPath,
     });
+    return digest === undefined
+      ? stored
+      : restoreAntigravityTranscript(stored, retained, digest);
   }
   if (!session.claudeSessionId) return [];
   return getSessionHistory(session.claudeSessionId);
+}
+
+/**
+ * Read one transcript page. Codex history keeps only a prefix of tool output
+ * before the latest compaction, so the page's tool items are read again in
+ * full. Row indexes do not depend on output length, so the page's rows must
+ * match in both reads; otherwise the thread changed in between.
+ */
+export async function sessionTranscriptPage(
+  server: BridgeWebSocketServer,
+  session: SessionInfo,
+  range: (roles: SessionHistoryMessage["role"][]) => { start: number; end: number },
+): Promise<{
+  messages: SessionHistoryMessage[];
+  start: number;
+  end: number;
+  total: number;
+}> {
+  const threadId = session.provider === "codex"
+    ? codexThreadIdForSession(session)
+    : undefined;
+  let transcript: SessionHistoryMessage[];
+  let stubbed: ReadonlySet<string> | undefined;
+  if (threadId && !session.codexInitialHistoryPending) {
+    ({ messages: transcript, stubbedItemIds: stubbed } =
+      await readCodexThreadHistoryFromRpc(
+        server,
+        threadId,
+        session.projectPath,
+        session.process instanceof CodexProcess ? session.process : undefined,
+      ));
+  } else {
+    transcript = await sessionTranscriptMessages(server, session);
+  }
+  const { start, end } = range(transcript.map((message) => message.role));
+  let messages = transcript.slice(start, end);
+  const fullItemIds = threadId
+    ? codexToolItemIds(messages, stubbed)
+    : new Set<string>();
+  if (threadId && fullItemIds.size > 0) {
+    const full = await readCodexThreadHistoryFromRpc(
+      server,
+      threadId,
+      session.projectPath,
+      session.process instanceof CodexProcess ? session.process : undefined,
+      fullItemIds,
+    );
+    // A running turn may append rows between the reads; only the page itself
+    // has to line up.
+    const fullPage = full.messages.slice(start, end);
+    const key = (message: SessionHistoryMessage) =>
+      `${message.role}\u0000${message.uuid ?? ""}\u0000${message.toolUseId ?? ""}`;
+    if (
+      fullPage.length !== messages.length ||
+      fullPage.some((message, index) => key(message) !== key(messages[index]))
+    ) {
+      throw new Error("Codex history changed while reading; retry");
+    }
+    messages = fullPage;
+  }
+  return { messages, start, end, total: transcript.length };
+}
+
+function codexToolItemIds(
+  messages: SessionHistoryMessage[],
+  stubbed: ReadonlySet<string> | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  const add = (id: unknown) => {
+    if (typeof id === "string" && (!stubbed || stubbed.has(id))) ids.add(id);
+  };
+  for (const message of messages) {
+    add(message.toolUseId);
+    if (Array.isArray(message.content)) {
+      for (const item of message.content) {
+        if (item.type === "tool_use") add(item.id);
+      }
+    }
+  }
+  return ids;
 }
 
 export function codexThreadIdForSession(session: SessionInfo): string | undefined {
@@ -85,8 +172,9 @@ export function applyCodexCanonicalHistoryBaseline(
   canonicalEntries: HistoryEntry[],
 ): void {
   const orderedRevision = session.codexOrderedHistoryRevision ?? 0;
+  const orderedEntries = session.codexOrderedHistoryEntries ?? [];
   const liveEntries: HistoryEntry[] = [
-    ...(session.codexOrderedHistoryEntries ?? []),
+    ...orderedEntries,
     ...session.historyEntries.filter((entry) => entry.seq > orderedRevision),
   ].map((entry) => ({
     seq: entry.seq,
@@ -109,22 +197,48 @@ export function applyCodexCanonicalHistoryBaseline(
   ) {
     const historySeq = (latestUserInput as Record<string, unknown>)
       .historySeq;
-    liveEntries.unshift({
-      seq: typeof historySeq === "number" ? historySeq : 0,
+    const latestSeq = typeof historySeq === "number" ? historySeq : 0;
+    const latestEntry: HistoryEntry = {
+      seq: latestSeq,
       message: latestUserInput,
-    });
+    };
+    // Insert chronologically (or right after the previous ordered window) so
+    // the latest user input does not jump canonicalCursor past earlier turns
+    // still sitting in codexOrderedHistoryEntries.
+    const insertAt =
+      latestSeq > 0
+        ? liveEntries.findIndex((entry) => entry.seq > latestSeq)
+        : orderedEntries.length;
+    if (insertAt === -1) {
+      liveEntries.push(latestEntry);
+    } else {
+      liveEntries.splice(insertAt, 0, latestEntry);
+    }
+  }
+  // Codex does not preserve the app's send id. Carry it across a verified
+  // match even if the canonical order places a steer before its live tools.
+  const localInputs = new Map<string, Extract<ServerMessage, { type: "user_input" }>>();
+  for (const { message } of liveEntries) {
+    if (message.type === "user_input" && message.userMessageUuid && message.clientMessageId) {
+      localInputs.set(message.userMessageUuid, message);
+    }
   }
   const canonicalUserUuids = new Set<string>();
   for (const entry of canonicalEntries) {
     const message = entry.message;
     if (message.type === "user_input" && message.userMessageUuid) {
       canonicalUserUuids.add(message.userMessageUuid);
+      const local = localInputs.get(message.userMessageUuid);
+      if (!message.clientMessageId && local && local.text === message.text) {
+        entry.message = { ...message, clientMessageId: local.clientMessageId };
+      }
     }
   }
 
   seedCodexCanonicalUserTurnUuidMap(session, history);
 
   const merged: Array<{ message: ServerMessage; retained: boolean }> = [];
+  const seenCanonicalIdKeys = new Set<string>();
   let canonicalCursor = 0;
   let hasCanonicalAnchor = false;
   let canMatchAssistantContent = false;
@@ -132,6 +246,11 @@ export function applyCodexCanonicalHistoryBaseline(
     while (canonicalCursor < endExclusive) {
       const message = canonicalEntries[canonicalCursor].message;
       merged.push({ message, retained: false });
+      for (const key of server.codexHistoryMessageIdentityKeys(message)) {
+        if (isCanonicalIdIdentityKey(key)) {
+          seenCanonicalIdKeys.add(key);
+        }
+      }
       canonicalCursor += 1;
       hasCanonicalAnchor = true;
       if (message.type === "user_input") {
@@ -150,22 +269,17 @@ export function applyCodexCanonicalHistoryBaseline(
       canMatchAssistantContent,
     );
     if (matchIndex === -1) {
-      // Codex lists input steered into a turn ahead of the tool call that
-      // was running when it arrived, so its canonical copy may already be
-      // behind the cursor. It is the same message, not one to keep twice.
-      if (liveEntry.message.type === "user_input") {
-        const liveKeys = server.codexHistoryMessageIdentityKeys(
-          liveEntry.message,
-        );
-        const alreadyListed = canonicalEntries
-          .slice(0, canonicalCursor)
-          .some((entry) =>
-            server
-              .codexHistoryMessageIdentityKeys(entry.message)
-              .some((key) => liveKeys.includes(key)),
-          );
-        if (alreadyListed) continue;
-      }
+      // A canonical copy may already sit behind the cursor (e.g. input steered
+      // into a running turn ahead of a tool call, or entries retained from an
+      // earlier snapshot window). Never re-insert an entity with an explicit
+      // ID that canonical history already emitted.
+      const liveKeys = server.codexHistoryMessageIdentityKeys(
+        liveEntry.message,
+      );
+      const alreadyListed = liveKeys.some(
+        (key) => isCanonicalIdIdentityKey(key) && seenCanonicalIdKeys.has(key),
+      );
+      if (alreadyListed) continue;
       let nextMatchIndex = -1;
       for (
         let nextLiveIndex = liveIndex + 1;
@@ -331,6 +445,13 @@ export function shouldRetainCodexLiveHistoryMessage(message: ServerMessage): boo
   );
 }
 
+function isCanonicalIdIdentityKey(key: string): boolean {
+  return (
+    !key.startsWith("assistant-content:") &&
+    !key.startsWith("tool-result-content:")
+  );
+}
+
 export function historyValueKey(value: unknown): string {
   try {
     return JSON.stringify(value);
@@ -469,7 +590,7 @@ export function sessionHistoryAssistantContent(
   const items: AssistantContent[] = [];
   for (const item of content) {
     if (item.type === "text" && typeof item.text === "string") {
-      items.push({ type: "text", text: item.text });
+      items.push({ type: "text", text: item.text, ...(item.asyncInput ? { asyncInput: item.asyncInput } : {}) });
     } else if (
       item.type === "thinking" &&
       typeof item.thinking === "string"
@@ -506,11 +627,10 @@ export async function registerPastUserMessageImages(
   session: SessionInfo,
   msg: Record<string, unknown>,
 ): Promise<ImageRef[]> {
-  if (!server.imageStore) return [];
-
   const existingImages = Array.isArray(msg.images)
     ? (msg.images as ImageRef[])
     : [];
+  if (!server.imageStore) return [...existingImages];
   const refs: ImageRef[] = [...existingImages];
 
   if (Array.isArray(msg.imagePaths)) {
@@ -544,7 +664,8 @@ export async function registerPastUserMessageImages(
   const messageUuid = typeof msg.uuid === "string" ? msg.uuid : undefined;
   const providerSessionId = session.claudeSessionId;
   if (
-    refs.length === existingImages.length &&
+    session.provider !== "antigravity" &&
+    refs.length === 0 &&
     messageUuid &&
     providerSessionId
   ) {
@@ -569,7 +690,11 @@ export async function registerPastUserMessageImages(
     }
   }
 
-  return refs;
+  return uniqueImageRefs(refs);
+}
+
+function uniqueImageRefs(refs: ImageRef[]): ImageRef[] {
+  return [...new Map(refs.map((ref) => [ref.id, ref])).values()];
 }
 
 /** Re-registers markdown-embedded images when history is restored. */
@@ -599,13 +724,21 @@ export async function registerPastToolResultImages(
     for (const path of msg.imagePaths) {
       if (typeof path === "string" && path.length > 0) paths.add(path);
     }
+    if (session.provider === "antigravity") {
+      const dir = session.process instanceof AntigravityProcess
+        ? session.process.artifactDirectory
+        : undefined;
+      const refs = await server.imageStore.registerArtifactImages([...paths], dir);
+      return refs.length ? refs : existingImages;
+    }
   }
 
   const content = typeof msg.content === "string" ? msg.content : "";
   if (content) {
-    for (const path of server.imageStore.extractImagePaths(content)) {
-      paths.add(path);
-    }
+    const outputs = session.provider === "antigravity" && msg.toolName === "ImageGeneration"
+      ? generatedImageResultPaths(content)
+      : server.imageStore.extractImagePaths(content);
+    for (const path of outputs) paths.add(path);
   }
 
   const refs: ImageRef[] = [...existingImages];
@@ -632,7 +765,7 @@ export async function registerPastToolResultImages(
     }
   }
 
-  return refs;
+  return uniqueImageRefs(refs);
 }
 
 export async function getCodexThreadHistoryFromRpc(
@@ -641,15 +774,38 @@ export async function getCodexThreadHistoryFromRpc(
   projectPath?: string,
   preferredProcess?: CodexProcess,
 ): Promise<SessionHistoryMessage[]> {
+  return (await readCodexThreadHistoryFromRpc(
+    server,
+    threadId,
+    projectPath,
+    preferredProcess,
+  )).messages;
+}
+
+async function readCodexThreadHistoryFromRpc(
+  server: BridgeWebSocketServer,
+  threadId: string,
+  projectPath?: string,
+  preferredProcess?: CodexProcess,
+  fullItemIds?: ReadonlySet<string>,
+): Promise<{
+  messages: SessionHistoryMessage[];
+  stubbedItemIds?: ReadonlySet<string>;
+}> {
   const activeProcess = preferredProcess ?? server.getActiveCodexProcess();
   const process =
     activeProcess ?? (await server.createStandaloneCodexProcess(projectPath));
   const isStandalone = process !== activeProcess;
   try {
-    const thread = await process.readThread(threadId, true);
-    return codexThreadToSessionHistory(thread);
+    const thread = fullItemIds
+      ? await process.readThread(threadId, true, { fullItemIds })
+      : await process.readThread(threadId, true);
+    return {
+      messages: codexThreadToSessionHistory(thread),
+      stubbedItemIds: codexStubbedItemIds(thread),
+    };
   } catch (err) {
-    if (isCodexThreadNotMaterializedError(err)) return [];
+    if (isCodexThreadNotMaterializedError(err)) return { messages: [] };
     throw err;
   } finally {
     if (isStandalone) {

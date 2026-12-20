@@ -1,7 +1,25 @@
-import { execFileSync, execSync } from "node:child_process";
-import { existsSync, readFileSync, mkdirSync, cpSync, readdirSync, statSync, realpathSync } from "node:fs";
-import { join, dirname, basename, relative, resolve } from "node:path";
+import { exec, execFileSync, execSync, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  constants as fsConstants,
+  copyFileSync,
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  mkdirSync,
+  cpSync,
+  readdirSync,
+  statSync,
+  realpathSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname, basename, relative, resolve, sep } from "node:path";
 import { isPathWithinAllowedDirectory } from "./path-utils.js";
+import { closeStdin, fillWorktreeByCloning, git, worktreeCloneEnabled } from "./worktree-clone.js";
+
+const execAsync = promisify(exec);
 
 // ---- Types ----
 
@@ -10,6 +28,12 @@ export interface WorktreeInfo {
   branch: string;
   projectPath: string;
   head?: string;
+  /**
+   * Setup steps that failed after `git worktree add` succeeded (file copy,
+   * postCreate hooks). The worktree is still usable; the session shows these
+   * in its chat so the user does not miss a half-prepared checkout.
+   */
+  setupErrors?: string[];
 }
 
 export interface GtrConfig {
@@ -192,6 +216,179 @@ export function copyConfiguredFiles(
   }
 }
 
+// ---- .worktreeinclude ----
+
+/**
+ * Files listing gitignored paths to copy into a new worktree, in gitignore
+ * syntax. Claude Code and the Codex app read `.worktreeinclude`, so one file
+ * serves every provider. Antigravity documents no local equivalent as of agy
+ * 1.6.1 (its `.agents/environment.json` is for remote agents). Add a name here
+ * if a tool introduces its own list with the same semantics.
+ */
+export const WORKTREE_INCLUDE_FILES = [".worktreeinclude"] as const;
+
+const GIT_LIST_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** NUL-separated git output as a list. */
+function gitList(args: string[], cwd: string, input?: string): string[] {
+  const result = spawnSync("git", args, {
+    cwd,
+    input,
+    encoding: "utf-8",
+    maxBuffer: GIT_LIST_MAX_BUFFER,
+  });
+  if (result.error) throw result.error;
+  // check-ignore exits 1 when nothing matched.
+  if (result.status === 1 && args[0] === "check-ignore") return [];
+  if (result.status !== 0) {
+    throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout.split("\0").filter(Boolean);
+}
+
+/**
+ * Which of [paths] the patterns in [includeFile] match, by gitignore rules.
+ * The check runs in an empty repository whose only exclude list is the
+ * include file, so the project's own .gitignore files play no part. A
+ * trailing `/` marks a path as a directory.
+ */
+function matchIncludePatterns(includeFile: string, paths: string[]): Set<string> {
+  if (paths.length === 0) return new Set();
+  const probe = mkdtempSync(join(tmpdir(), "sozoro-worktreeinclude-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: probe, stdio: "ignore" });
+    copyFileSync(includeFile, join(probe, ".git", "info", "exclude"));
+    return new Set(
+      gitList(["check-ignore", "--no-index", "-z", "--stdin"], probe, paths.join("\0") + "\0"),
+    );
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
+
+/** Leading literal path of each positive pattern, e.g. `config/` for `/config/*.json`. */
+function patternPrefixes(includeFile: string): string[] {
+  const prefixes: string[] = [];
+  for (const raw of readFileSync(includeFile, "utf-8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
+    const literal = line.replace(/^\//, "").split(/[*?[]/)[0];
+    if (literal.includes("/")) prefixes.push(literal);
+  }
+  return prefixes;
+}
+
+// Pathspecs go on the command line; stay well under the Windows limit.
+const MAX_PRUNE_ARGS_LENGTH = 24_000;
+
+/**
+ * Relative paths in [projectPath] that match an include file and are ignored
+ * by git. Git does the matching, so negation, anchoring and `**` follow
+ * gitignore rules, and tracked or merely untracked files are never listed,
+ * matching Claude Code and Codex.
+ *
+ * Directories git ignores as a whole (node_modules, build output) are not
+ * searched file by file: such a directory is copied when a pattern matches
+ * the directory itself, or searched when a pattern names a path inside it.
+ * An unanchored pattern such as `.env` therefore does not reach
+ * `node_modules/x/.env`. Searching them all took seconds on large projects.
+ */
+export function listWorktreeIncludeFiles(projectPath: string): string[] {
+  const paths = new Set<string>();
+  const includeFiles = WORKTREE_INCLUDE_FILES
+    .map((name) => join(projectPath, name))
+    .filter((file) => existsSync(file));
+  if (includeFiles.length === 0) return [];
+
+  // `--directory` also folds an untracked folder that merely holds ignored
+  // files; keep only folders an ignore rule matches themselves.
+  const collapsedDirs = gitList(
+    ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+    projectPath,
+  ).filter((entry) => entry.endsWith("/"));
+  const ignoredDirs = collapsedDirs.length === 0 ? [] : gitList(
+    ["check-ignore", "-z", "--stdin"],
+    projectPath,
+    collapsedDirs.join("\0") + "\0",
+  );
+
+  for (const includeFile of includeFiles) {
+    const wholeDirs = matchIncludePatterns(includeFile, ignoredDirs);
+    const prefixes = patternPrefixes(includeFile);
+    const pruned = ignoredDirs.filter(
+      (dir) => !prefixes.some((prefix) => prefix.startsWith(dir)),
+    );
+    const pruneArgs = pruned.map((dir) => `:(exclude,literal)${dir.slice(0, -1)}`);
+    const pruneLength = pruneArgs.reduce((sum, arg) => sum + arg.length + 1, 0);
+
+    const matched = gitList(
+      [
+        "ls-files", "-z", "--others", "--ignored", `--exclude-from=${includeFile}`,
+        ...(pruneLength <= MAX_PRUNE_ARGS_LENGTH ? ["--", ".", ...pruneArgs] : []),
+      ],
+      projectPath,
+    );
+    if (matched.length > 0) {
+      for (const path of gitList(
+        ["check-ignore", "-z", "--stdin"],
+        projectPath,
+        matched.join("\0") + "\0",
+      )) {
+        paths.add(path);
+      }
+    }
+    for (const dir of wholeDirs) {
+      for (const file of walkFiles(join(projectPath, dir))) {
+        paths.add(dir + file.split(sep).join("/"));
+      }
+    }
+  }
+  return [...paths].sort();
+}
+
+/**
+ * Copy the files listed by [listWorktreeIncludeFiles] into [destPath].
+ * Existing files are kept and source symlinks are skipped, as in Claude Code
+ * and Codex. Returns a message for each failure instead of throwing.
+ */
+export function copyWorktreeIncludeFiles(
+  projectPath: string,
+  destPath: string,
+): string[] {
+  const errors: string[] = [];
+  let files: string[];
+  try {
+    files = listWorktreeIncludeFiles(projectPath);
+  } catch (err) {
+    return [`Could not read .worktreeinclude: ${errorText(err)}`];
+  }
+  for (const file of files) {
+    const srcFile = join(projectPath, file);
+    const destFile = join(destPath, file);
+    try {
+      if (!lstatSync(srcFile).isFile()) continue;
+      mkdirSync(dirname(destFile), { recursive: true });
+      copyFileSync(srcFile, destFile, fsConstants.COPYFILE_EXCL);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
+      errors.push(`Could not copy ${file}: ${errorText(err)}`);
+    }
+  }
+  return errors;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** The command's own error output, trimmed for a chat message. */
+function hookFailureText(err: unknown): string {
+  const stderr = (err as { stderr?: unknown }).stderr;
+  const detail =
+    typeof stderr === "string" && stderr.trim() ? stderr.trim() : errorText(err);
+  return detail.length > 1000 ? `…${detail.slice(-1000)}` : detail;
+}
+
 // ---- Config Resolution ----
 
 /** Resolve worktree configuration from .gtrconfig. */
@@ -207,11 +404,13 @@ function resolveProject(projectPath: string): string {
 }
 
 /** Create a git worktree for a session. */
-export function createWorktree(
+export async function createWorktree(
   projectPath: string,
   sessionId: string,
   branch?: string,
-): WorktreeInfo {
+): Promise<WorktreeInfo> {
+  // Every git call is asynchronous: checking out a large repository takes
+  // minutes, and the Bridge must keep serving other sessions meanwhile.
   const resolvedProject = resolveProject(projectPath);
   const branchName = branch || defaultBranch(sessionId);
   const wtPath = worktreePath(resolvedProject, branchName);
@@ -223,49 +422,73 @@ export function createWorktree(
   // SHA or remote ref with the same name would be checked out detached.
   let branchExists = false;
   try {
-    execFileSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
-      cwd: resolvedProject,
-      stdio: "ignore",
-    });
+    await git(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], resolvedProject);
     branchExists = true;
   } catch { /* branch does not exist */ }
 
   // Create worktree
   if (branchExists) {
-    execFileSync("git", ["worktree", "add", wtPath, branchName], {
-      cwd: resolvedProject,
-      encoding: "utf-8",
-    });
+    await git(["worktree", "add", wtPath, branchName], resolvedProject);
+  } else if (worktreeCloneEnabled()) {
+    // A new branch starts at the main checkout's HEAD, so its unchanged
+    // files can be cloned instead of written again.
+    await git(["worktree", "add", "--no-checkout", "-b", branchName, wtPath], resolvedProject);
+    let filled = false;
+    try {
+      filled = await fillWorktreeByCloning(resolvedProject, wtPath);
+    } catch (err) {
+      console.error(`[worktree] Cloning into ${wtPath} failed, checking out instead: ${errorText(err)}`);
+    }
+    if (!filled) await git(["reset", "--hard", "--quiet", "HEAD"], wtPath);
   } else {
-    execFileSync("git", ["worktree", "add", "-b", branchName, wtPath], {
-      cwd: resolvedProject,
-      encoding: "utf-8",
-    });
+    await git(["worktree", "add", "-b", branchName, wtPath], resolvedProject);
   }
 
-  // Parse .gtrconfig and apply copy/hooks
-  const config = getWorktreeConfig(resolvedProject);
-  copyConfiguredFiles(resolvedProject, wtPath, config);
+  // The worktree exists from here on. Later steps report failures instead of
+  // throwing, so the session still runs in the worktree, not the main checkout.
+  const setupErrors: string[] = [];
+
+  // Copy files: .gtrconfig first (overwrites), then .worktreeinclude (keeps
+  // existing files), so .gtrconfig wins when both list the same file.
+  let config: GtrConfig = {
+    copy: { include: [], exclude: [], includeDirs: [], excludeDirs: [] },
+    hook: { postCreate: [], preRemove: [] },
+  };
+  try {
+    config = getWorktreeConfig(resolvedProject);
+    copyConfiguredFiles(resolvedProject, wtPath, config);
+  } catch (err) {
+    setupErrors.push(`Could not apply .gtrconfig: ${errorText(err)}`);
+  }
+  setupErrors.push(...copyWorktreeIncludeFiles(resolvedProject, wtPath));
 
   // Run postCreate hooks
   for (const cmd of config.hook.postCreate) {
     try {
-      execSync(cmd, { cwd: wtPath, encoding: "utf-8", stdio: "pipe" });
+      const hook = execAsync(cmd, { cwd: wtPath, encoding: "utf-8" });
+      closeStdin(hook.child);
+      await hook;
     } catch (err) {
-      console.error("[worktree] postCreate hook failed: " + cmd, err);
+      setupErrors.push(`postCreate hook failed: ${cmd}\n${hookFailureText(err)}`);
     }
+  }
+  for (const error of setupErrors) {
+    console.error(`[worktree] ${error}`);
   }
 
   // Get HEAD commit
   let head: string | undefined;
   try {
-    head = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: wtPath,
-      encoding: "utf-8",
-    }).trim();
+    head = (await git(["rev-parse", "HEAD"], wtPath)).stdout.trim();
   } catch { /* ignore */ }
 
-  return { worktreePath: wtPath, branch: branchName, projectPath: resolvedProject, head };
+  return {
+    worktreePath: wtPath,
+    branch: branchName,
+    projectPath: resolvedProject,
+    head,
+    ...(setupErrors.length > 0 ? { setupErrors } : {}),
+  };
 }
 
 /** Remove a git worktree. */

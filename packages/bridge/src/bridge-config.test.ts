@@ -37,7 +37,6 @@ describe("validateBridgeSettings", () => {
       allowClaudeOAuth: true,
       codexAppServerMode: "managed",
       publicWsUrl: "wss://example.test/bridge",
-      readOnlyDirs: null,
     });
     expect(errors).toEqual({});
     expect(settings).toEqual({
@@ -78,9 +77,23 @@ describe("validateBridgeSettings", () => {
     expect(validateBridgeSettings({ allowedDirs: ["/a,b"] }).errors)
       .toHaveProperty("allowedDirs");
   });
+
+  it("requires at least one project path", () => {
+    expect(validateBridgeSettings({ allowedDirs: [] }).errors)
+      .toHaveProperty("allowedDirs");
+  });
 });
 
 describe("config file", () => {
+  it("ignores retired folders and preserves the existing switch", async () => {
+    const path = await tempConfigPath();
+    await writeBridgeConfigFile({ readOnlyDirs: ["/tmp"], fileDownloadAllowAllPaths: true }, path);
+    expect(await readBridgeConfigFile(path)).toEqual({
+      settings: { fileDownloadAllowAllPaths: true },
+      warnings: [],
+    });
+  });
+
   it("round-trips settings in a file only the user can read", async () => {
     const path = await tempConfigPath();
     await writeBridgeConfigFile({ port: 8770, allowedDirs: ["*"] }, path);
@@ -145,10 +158,6 @@ describe("applyBridgeConfig", () => {
     expect(applied.settings.host).toEqual({
       value: "127.0.0.1",
       source: "file",
-    });
-    expect(applied.settings.readOnlyDirs).toEqual({
-      value: null,
-      source: "default",
     });
     expect(applied.settings.codexAppServerMode).toEqual({
       value: "private",
@@ -310,14 +319,14 @@ describe("applyLiveBridgeSettings", () => {
   it("leaves restart-only, refused and env-locked settings pending", () => {
     const env: NodeJS.ProcessEnv = { BRIDGE_ALLOWED_DIRS: "/locked" };
     const applied = applyBridgeConfig({ sessionMessaging: true }, env, "/home/u");
-    const saved = { port: 9001, allowedDirs: ["/other"], readOnlyDirs: ["/ro"] };
+    const saved = { port: 9001, allowedDirs: ["/other"], fileDownloadAllowAllPaths: true };
     const seen: string[] = [];
     const keys = applyLiveBridgeSettings(
       applied,
       saved,
       (change) => {
         seen.push(change.key);
-        if (change.key === "readOnlyDirs") throw new Error("bad path");
+        if (change.key === "fileDownloadAllowAllPaths") throw new Error("bad path");
         // Turning session messaging off needs a restart.
         return change.key !== "sessionMessaging";
       },
@@ -326,7 +335,7 @@ describe("applyLiveBridgeSettings", () => {
     );
 
     expect(keys).toEqual([]);
-    expect(seen.sort()).toEqual(["readOnlyDirs", "sessionMessaging"]);
+    expect(seen.sort()).toEqual(["fileDownloadAllowAllPaths", "sessionMessaging"]);
     expect(env).toEqual({
       BRIDGE_ALLOWED_DIRS: "/locked",
       BRIDGE_SESSION_MESSAGING: "1",
@@ -334,6 +343,19 @@ describe("applyLiveBridgeSettings", () => {
     expect(describeBridgeConfig(applied, saved, "/c.json").restartRequired).toBe(true);
     // Still pending on the next save, not silently dropped.
     expect(applied.fileSettings).toEqual({ sessionMessaging: true });
+  });
+
+  it("defaults bots on and preserves a saved opt-out unless overridden by the environment", () => {
+    const env: NodeJS.ProcessEnv = {};
+    const defaults = applyBridgeConfig({}, env);
+    expect(defaults.settings.bots).toEqual({ value: true, source: "default" });
+    const saved = applyBridgeConfig({ bots: false }, env);
+    expect(saved.settings.bots).toEqual({ value: false, source: "file" });
+    expect(env.BRIDGE_BOTS).toBe("0");
+    expect(applyBridgeConfig({ bots: true }, { BRIDGE_BOTS: "false" }).settings.bots)
+      .toEqual({ value: false, source: "env" });
+    expect(applyBridgeConfig({ bots: false }, { BRIDGE_BOTS: "1" }).settings.bots)
+      .toEqual({ value: true, source: "env" });
   });
 
   it("has session messaging on unless the environment or the file turns it off", () => {
@@ -374,7 +396,7 @@ describe("applyLiveBridgeSettings", () => {
       resolve({ sessionMessaging: true }, { BRIDGE_SESSION_MESSAGING: "0" }).on,
     ).toBe(false);
 
-    // The other boolean settings stay off unless set.
+    // These boolean settings stay off unless set.
     const others = applyBridgeConfig({}, {}, "/home/u").settings;
     expect(others.sessionMessagingExcludeAntigravity.value).toBe(false);
     expect(others.disableTerminal.value).toBe(false);

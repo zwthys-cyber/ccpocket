@@ -18,6 +18,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PinStore } from "./pin-store.js";
 import { SharedStateStore } from "./shared-state-store.js";
 import { AntigravityStore } from "./antigravity-store.js";
+import {
+  AntigravityApprovalHistoryStore,
+  AntigravityConfigPermissionsStore,
+} from "./antigravity-permissions.js";
 import { resolvePlatformPath } from "./path-utils.js";
 import { MediaStore } from "./media-store.js";
 import { ImageStore } from "./image-store.js";
@@ -43,6 +47,7 @@ const {
   consumeFinderProofMock,
   verifyFinderSocketProofMock,
   revealInFinderMock,
+  openFileExternallyMock,
 } = vi.hoisted(() => ({
   getSessionHistoryMock: vi.fn(),
   getCodexSessionHistoryMock: vi.fn(),
@@ -63,13 +68,19 @@ const {
   consumeFinderProofMock: vi.fn(),
   verifyFinderSocketProofMock: vi.fn(),
   revealInFinderMock: vi.fn(),
+  openFileExternallyMock: vi.fn(),
 }));
 
-vi.mock("./finder-reveal.js", () => ({
-  consumeFinderProof: consumeFinderProofMock,
-  verifyFinderSocketProof: verifyFinderSocketProofMock,
-  revealInFinder: revealInFinderMock,
-}));
+vi.mock("./finder-reveal.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./finder-reveal.js")>();
+  return {
+    ...actual,
+    consumeFinderProof: consumeFinderProofMock,
+    verifyFinderSocketProof: verifyFinderSocketProofMock,
+    revealInFinder: revealInFinderMock,
+    openFileExternally: openFileExternallyMock,
+  };
+});
 
 vi.mock("./sessions-index.js", () => ({
   normalizeWorktreePath: (p: string) =>
@@ -148,7 +159,8 @@ vi.mock("./git-operations.js", async () => {
   };
 });
 
-vi.mock("./session.js", () => ({
+vi.mock("./session.js", async (importOriginal) => ({
+  publicQueuedInput: (await importOriginal<typeof import("./session.js")>()).publicQueuedInput,
   MAX_HISTORY_PER_SESSION: 100,
   SessionManager: class MockSessionManager {
     private sessions = new Map<string, any>();
@@ -160,10 +172,17 @@ vi.mock("./session.js", () => ({
     }
 
     setAssistantImageResolver(): void {}
+    setSessionDeliveryBlocked(): void {}
+    workers = { revoke() {} };
     setAntigravityCompactionHandler(): void {}
     setAntigravityPermissionGrantsHandler(): void {}
+    setAntigravityPermissionHistoryHandlers(): void {}
     hasPendingMessages(): boolean {
       return false;
+    }
+
+    async prepareWorktree(_projectPath: string, worktreeOptions?: unknown) {
+      return worktreeOptions;
     }
 
     create(
@@ -263,6 +282,8 @@ vi.mock("./session.js", () => ({
         answer: vi.fn(),
         installToolSuggestion: vi.fn(async () => {}),
         interrupt: vi.fn(),
+        interruptTurn: vi.fn(),
+        stopBackgroundTasks: vi.fn(),
         getPendingPermission: vi.fn(() => undefined),
       };
       this.sessions.set(id, {
@@ -328,6 +349,9 @@ vi.mock("./session.js", () => ({
         return false;
       }
       session.queuedInput = input;
+      if (input.clientMessageId) {
+        (session.inputReceipts ??= new Map()).set(input.clientMessageId, "queued");
+      }
       return true;
     }
 
@@ -426,6 +450,9 @@ vi.mock("./session.js", () => ({
       session.historyRevision = entry.seq;
       session.history.push(msg);
       session.historyEntries.push(entry);
+      if (msg.type === "user_input" && msg.clientMessageId) {
+        (session.inputReceipts ??= new Map()).set(msg.clientMessageId, entry.seq);
+      }
       if (session.provider === "codex" && msg.type === "user_input") {
         session.codexLatestUserInput = msg;
       }
@@ -626,6 +653,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     consumeFinderProofMock.mockReset().mockResolvedValue(true);
     verifyFinderSocketProofMock.mockReset().mockResolvedValue(true);
     revealInFinderMock.mockReset().mockResolvedValue(undefined);
+    openFileExternallyMock.mockReset().mockResolvedValue(undefined);
     getAllRecentSessionsMock.mockResolvedValue({ sessions: [], hasMore: false });
     listIndexedCodexThreadIdsMock.mockReset().mockResolvedValue(new Set());
     // Never spawn a real Codex app-server for the thread snapshot.
@@ -645,6 +673,99 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     vi.unstubAllEnvs();
     vi.useRealTimers();
     httpServer.close();
+  });
+
+  it.each(["0", "false"])("keeps bots disabled with BRIDGE_BOTS=%s", value => {
+    const dir = mkdtempSync(join(tmpdir(), "sozoro-bots-ws-"));
+    vi.stubEnv("SOZORO_BOTS_DIR", dir);
+    vi.stubEnv("BRIDGE_BOTS", value);
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    try {
+      expect(bridge.bots.capabilities).toEqual([]);
+    } finally {
+      bridge.close();
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it("enables bots by default, limits invalidations to compatible clients and disables live", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sozoro-bots-ws-"));
+    vi.stubEnv("SOZORO_BOTS_DIR", dir);
+    vi.stubEnv("BRIDGE_BOTS", undefined);
+    vi.stubEnv("BRIDGE_BOT_CALLS", undefined);
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    vi.spyOn(bridge as any, "refreshConnectionMetadata").mockImplementation(() => {});
+    httpServer.listen(0, "127.0.0.1");
+    await once(httpServer, "listening");
+    const port = (httpServer.address() as { port: number }).port;
+    const sockets: WebSocket[] = [];
+    async function connect(supportedServerMessages: string[]) {
+      const socket = new WebSocket("ws://127.0.0.1:" + port);
+      sockets.push(socket);
+      const messages: any[] = [];
+      socket.on("message", data => messages.push(JSON.parse(data.toString())));
+      await once(socket, "open");
+      const send = (data: unknown) => socket.send(JSON.stringify(data));
+      send({ type: "client_capabilities", protocolVersion: 1, minimumProtocolVersion: 1, supportedServerMessages });
+      return { send, messages };
+    }
+    try {
+      const legacy = await connect(["projects"]);
+      const app = await connect(["bot_response", "bot_update"]);
+      const command = { op: "create", config: { provider: "codex", projectIds: [], name: "Assistant" } };
+      legacy.send({ type: "bot_request", command, requestId: "old" });
+      app.send({ type: "bot_request", command, requestId: "new" });
+      await vi.waitFor(() => expect(app.messages.some(m => m.requestId === "new")).toBe(true));
+      const botId = app.messages.find(m => m.requestId === "new").result.bot.id;
+      expect(legacy.messages.some(m => m.errorCode === "unsupported_message")).toBe(true);
+      expect(legacy.messages.some(m => m.type.startsWith("bot_"))).toBe(false);
+      expect(app.messages.some(m => m.type === "bot_update" && m.botId === botId)).toBe(true);
+      expect(bridge.bots.capabilities).toEqual([
+        "bots_v1", "bot_watches_v1", "bot_effort_v1", "bot_auto_close_workers_v1", "bot_persona_v1", "bot_schedules_v1",
+        "bot_auto_delegate_v1", "bot_resume_v1", "bot_permissions_v1", "bot_order_v1", "bot_worker_defaults_v1",
+      ]);
+      app.send({ type: "bot_request", requestId: "second",
+        command: { ...command, config: { ...command.config, name: "Second" } } });
+      await vi.waitFor(() => expect(app.messages.some(m => m.requestId === "second")).toBe(true));
+      const secondId = app.messages.find(m => m.requestId === "second").result.bot.id;
+      const peer = await connect(["bot_response", "bot_update"]);
+      peer.send({ type: "bot_request", requestId: "initial", command: { op: "list" } });
+      await vi.waitFor(() => expect(peer.messages.find(m => m.requestId === "initial")?.result.bots)
+        .toMatchObject([{ id: botId }, { id: secondId }]));
+      const workerDefaults = {
+        version: 0, codex: { model: bridge.codexModels[0], effort: "", permissionMode: "default" },
+        antigravity: { model: "", effort: "", permissionMode: "acceptEdits" },
+      };
+      app.send({ type: "bot_request", requestId: "defaults", command: { op: "setWorkerDefaults", workerDefaults } });
+      await vi.waitFor(() => expect(peer.messages).toContainEqual({
+        type: "bot_update", botId: "", reason: "worker_defaults",
+      }));
+      expect(app.messages.find(m => m.requestId === "defaults")?.result.workerDefaults)
+        .toEqual({ ...workerDefaults, version: 1 });
+      expect(legacy.messages.some(m => m.type.startsWith("bot_"))).toBe(false);
+      app.send({ type: "bot_request", requestId: "move", command: { op: "reorder", botId, beforeId: null } });
+      await vi.waitFor(() => expect(peer.messages).toContainEqual({ type: "bot_update", botId }));
+      peer.send({ type: "bot_request", requestId: "after", command: { op: "list" } });
+      await vi.waitFor(() => expect(peer.messages.find(m => m.requestId === "after")?.result.bots)
+        .toMatchObject([{ id: secondId }, { id: botId }]));
+      expect(peer.messages.find(m => m.requestId === "after").result.workerDefaults)
+        .toEqual({ ...workerDefaults, version: 1 });
+      app.send({ type: "bot_request", requestId: "invalid", command: { op: "chat", botId, text: "" } });
+      await vi.waitFor(() => expect(app.messages).toContainEqual({
+        type: "bot_response", requestId: "invalid", botId, error: "invalid_arguments",
+      }));
+      bridge.bots.setEnabled(false);
+      expect(bridge.bots.capabilities).toEqual([]);
+      app.send({ type: "bot_request", requestId: "off", command: { op: "get", botId } });
+      await vi.waitFor(() => expect(app.messages).toContainEqual({
+        type: "bot_response", requestId: "off", botId, error: "disabled",
+      }));
+    } finally {
+      for (const socket of sockets) socket.terminate();
+      for (const socket of (bridge as any).wss.clients) socket.terminate();
+      bridge.close();
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   it("restores recovery over a real reconnect and cancels it through the protocol", async () => {
@@ -1303,7 +1424,44 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       expect(catalog.protocolCapabilities).toContain(
         "recent_sessions_filters_v1",
       );
+      expect(catalog.protocolCapabilities).toContain("recent_session_origin_v1");
+      expect(catalog.protocolCapabilities).toContain("file_index_sync_v1");
       bridge.close();
+    });
+
+    it("pages worker origins across providers and applies pins, project and bot filters before slicing", async () => {
+      const bridge = new BridgeWebSocketServer({ server: httpServer, workspaceStore: workspaceStore as any });
+      try {
+        const internal = bridge as any;
+        internal.antigravityAvailable = true;
+        const rows = fixtureSessions.map(row => ({ ...row, provider: "codex" }));
+        getAllRecentSessionsMock.mockImplementation(async (options: any) => {
+          const filtered = rows.filter(options.sessionFilter);
+          return { sessions: filtered.slice(0, options.limit), hasMore: false };
+        });
+        vi.spyOn(bridge, "listRecentAntigravitySessions").mockResolvedValue(
+          [1, 2].map(i => ({ ...rows[i], provider: "antigravity", sessionId: "agy" + i,
+            modified: "2026-10-2" + (9 - i) + "T00:00:00Z" })) as any,
+        );
+        vi.spyOn(bridge.bots.store, "worker").mockImplementation((_, id) =>
+          id === "a-new" ? undefined : { botId: id === "b-mid" ? "other" : "removed", id } as any);
+        const request = { provider: undefined, includeAntigravity: true, sessionOrigin: "worker", originBotId: "removed" };
+        const first = await list(bridge, { ...request, limit: 2 });
+        expect(ids(first)).toEqual(["c-old", "proj"]);
+        expect(first.hasMore).toBe(true);
+        expect(first.sessions[0].botOrigin.deleted).toBe(true);
+        const next = await list(bridge, { ...request, offset: 2, limit: 2 });
+        expect(ids(next)).toEqual(["agy1", "agy2"]);
+        expect(next.hasMore).toBe(false);
+        expect(ids(await list(bridge, { ...request, projectId: "project-x", requestScope: "project" }))).toEqual(["proj"]);
+        expect(ids(await list(bridge, { ...request, pinnedOnly: true, pinnedSessions: [
+          { provider: "codex", sessionId: "b-mid" }, { provider: "antigravity", sessionId: "agy2" },
+        ] }))).toEqual(["agy2"]);
+        expect(ids(await list(bridge, { provider: "codex", sessionOrigin: "manual" }))).toEqual(["a-new"]);
+        expect(ids(await list(bridge, { provider: "codex", sessionOrigin: "worker" }))).toEqual(["b-mid", "c-old", "proj"]);
+      } finally {
+        bridge.close();
+      }
     });
 
     describe("Antigravity", () => {
@@ -1440,6 +1598,94 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         });
         expect(fetchAntigravityCatalog).toHaveBeenCalledTimes(1);
         restarted.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      it("manages Antigravity shared permissions and Bridge approval history over WebSocket", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "ccpocket-ag-perms-ws-"));
+        const configPath = join(dir, "config.json");
+        const permissionsStore = new AntigravityConfigPermissionsStore(configPath);
+        const historyStore = new AntigravityApprovalHistoryStore(dir);
+        await historyStore.init();
+        historyStore.recordRequest(
+          {
+            toolUseId: "tu-1",
+            toolKind: "execute",
+            toolName: "Bash",
+            command: "gh run list --limit 5",
+            permissionMode: "auto",
+          },
+          { sessionId: "s-1", projectPath: "/repo" },
+        );
+
+        const bridge = new BridgeWebSocketServer({
+          server: httpServer,
+          detectAntigravity: async () => true,
+          antigravityStore: new AntigravityStore(dir),
+          antigravityPermissionsStore: permissionsStore,
+          antigravityApprovalHistoryStore: historyStore,
+        });
+        await (bridge as any).refreshAntigravityAvailability();
+        expect(catalogOf(bridge).protocolCapabilities).toContain(
+          "antigravity_permissions_v1",
+        );
+
+        const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+        await (bridge as any).handleClientMessage(
+          {
+            type: "get_antigravity_permissions",
+            requestId: "ag-perm-1",
+            sessionId: "s-1",
+          },
+          ws,
+        );
+        const first = JSON.parse(ws.send.mock.calls.at(-1)[0]);
+        expect(first).toMatchObject({
+          type: "antigravity_permissions",
+          requestId: "ag-perm-1",
+          configPath,
+          permissions: { allow: [], ask: [], deny: [] },
+        });
+        expect(first.history).toHaveLength(1);
+        expect(first.history[0].suggestedRule).toBe("command(gh run list)");
+        expect(first.history[0].alreadyAllowed).toBe(false);
+
+        await (bridge as any).handleClientMessage(
+          {
+            type: "update_antigravity_permission",
+            requestId: "ag-perm-2",
+            action: "add",
+            list: "allow",
+            rule: "command(gh run list)",
+            sessionId: "s-1",
+          },
+          ws,
+        );
+        const second = JSON.parse(ws.send.mock.calls.at(-1)[0]);
+        expect(second).toMatchObject({
+          type: "antigravity_permissions",
+          requestId: "ag-perm-2",
+          permissions: { allow: ["command(gh run list)"], ask: [], deny: [] },
+        });
+        expect(second.history[0].alreadyAllowed).toBe(true);
+
+        await (bridge as any).handleClientMessage(
+          {
+            type: "dismiss_antigravity_approval_history",
+            requestId: "ag-perm-3",
+            id: second.history[0].id,
+            sessionId: "s-1",
+          },
+          ws,
+        );
+        const third = JSON.parse(ws.send.mock.calls.at(-1)[0]);
+        expect(third).toMatchObject({
+          type: "antigravity_permissions",
+          requestId: "ag-perm-3",
+        });
+        expect(third.history).toEqual([]);
+
+        bridge.close();
         rmSync(dir, { recursive: true, force: true });
       });
 
@@ -1768,6 +2014,12 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
           existingWorktreePath: worktreeDir,
           worktreeBranch: "feat/agy",
         });
+        const resumeCreated = ws.send.mock.calls
+          .map((call: unknown[]) => JSON.parse(call[0] as string))
+          .findLast(
+            (m: any) => m.type === "system" && m.subtype === "session_created",
+          );
+        expect(resumeCreated?.claudeSessionId).toBe("conv-r1");
 
         // 6. resume_session falls back to main repo path when worktree directory was deleted
         vi.spyOn(internal.worktreeStore, "get").mockReturnValue(undefined);
@@ -1812,6 +2064,73 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       });
       expect(getAllRecentSessionsMock.mock.calls[0][0].projectPath).toBeUndefined();
       bridge.close();
+    });
+
+    it("leaves out hidden projects only when asked and enabled", async () => {
+      mockIndexedListing();
+      const dir = mkdtempSync(resolve(tmpdir(), "ccpocket-hidden-projects-"));
+      const sharedStateStore = new SharedStateStore(
+        resolve(dir, "shared-state.json"),
+      );
+      await sharedStateStore.set("hidden_projects", {
+        patterns: ["/tmp/a", "/tmp/x/**"],
+        tempDirs: false,
+      });
+      await sharedStateStore.init();
+      const bridge = new BridgeWebSocketServer({
+        server: httpServer,
+        workspaceStore: workspaceStore as any,
+        sharedStateStore,
+        hiddenProjects: true,
+      });
+      const disabled = new BridgeWebSocketServer({
+        server: httpServer,
+        workspaceStore: workspaceStore as any,
+        sharedStateStore,
+      });
+      const coalesced = (target: any, msg: Record<string, unknown>) =>
+        target.listRecentSessionsCoalesced({
+          type: "list_recent_sessions",
+          provider: "claude",
+          limit: 20,
+          offset: 0,
+          ...msg,
+        });
+      try {
+        // "proj" belongs to project-x, whose primary root is hidden.
+        expect(ids(await coalesced(bridge, { excludeHiddenProjects: true }))).toEqual([
+          "b-mid",
+          "c-old",
+        ]);
+        // Without the flag, for project scope, or on a Bridge without the
+        // feature, nothing is hidden; a client cannot send patterns itself.
+        expect(ids(await coalesced(bridge, {}))).toHaveLength(4);
+        expect(
+          ids(
+            await coalesced(bridge, {
+              excludeHiddenProjects: true,
+              requestScope: "project",
+              projectPath: "/tmp/a",
+            }),
+          ),
+        ).toEqual(["a-new"]);
+        expect(
+          ids(await coalesced(disabled, { excludeHiddenProjects: true })),
+        ).toHaveLength(4);
+        expect(
+          ids(await coalesced(disabled, { hiddenProjectPatterns: ["/tmp/**"] })),
+        ).toHaveLength(4);
+        // Pinned sessions stay visible.
+        const pinned = await coalesced(bridge, {
+          excludeHiddenProjects: true,
+          pinnedSessions: [{ provider: "claude", sessionId: "a-new" }],
+        });
+        expect(ids(pinned)).toEqual(["a-new", "b-mid", "c-old"]);
+      } finally {
+        bridge.close();
+        disabled.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("keeps the fast path for plain listings until the snapshot is ready", async () => {
@@ -1983,6 +2302,12 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       // First page: base budget; next page of the same query: depth + budget;
       // a different query never inherits the depth.
       expect(maxFiles).toEqual([400, 800, 400]);
+      (bridge as any).antigravityAvailable = true;
+      vi.spyOn(bridge, "listRecentAntigravitySessions").mockResolvedValue([]);
+      const merged = { ...query, provider: undefined, includeAntigravity: true, sessionOrigin: "worker" };
+      await list(bridge, merged);
+      await list(bridge, { ...merged, offset: 3 });
+      expect(getAllRecentSessionsMock.mock.calls.at(-1)![0].contentSearchLimits.maxFiles).toBe(800);
       bridge.close();
     });
 
@@ -2179,6 +2504,10 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         { modifiedAfter: "2026-11-01T00:00:00.000Z" },
         { modifiedBefore: "2026-11-01T00:00:00.000Z" },
         { modifiedBefore: "2026-11-01T00:00:00.000Z", dateField: "created" },
+        { sessionOrigin: "manual" },
+        { sessionOrigin: "worker" },
+        { sessionOrigin: "worker", originBotId: "a" },
+        { sessionOrigin: "worker", originBotId: "b" },
         { pinnedOnly: true, pinnedSessions: [{ provider: "claude", sessionId: "x" }] },
         { pinnedOnly: true, pinnedSessions: [{ provider: "claude", sessionId: "y" }] },
         { pinnedOnly: true, pinnedProjects: [{ projectPath: "/tmp/a" }] },
@@ -2465,6 +2794,75 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         sessionId: "claude-recent-uuid",
         projectPath: "/tmp/project",
         resumeCwd: "/tmp/project-worktree",
+        workspace: {
+          kind: "unassigned",
+          rootPaths: ["/tmp/project"],
+        },
+      },
+    });
+
+    bridge.close();
+  });
+
+  it("enriches resolved non-antigravity session links with assigned workspace metadata", async () => {
+    const workspaceStore = {
+      resolveRecentWorkspace: vi.fn().mockReturnValue({
+        kind: "project",
+        projectId: "proj-sozoro",
+        projectName: "sozoro",
+        rootPaths: ["/tmp/sozoro"],
+      }),
+    } as any;
+    const bridge = new BridgeWebSocketServer({
+      server: httpServer,
+      workspaceStore,
+    });
+    const ws = {
+      readyState: OPEN_STATE,
+      send: vi.fn(),
+    } as any;
+    getAllRecentSessionsMock.mockResolvedValue({
+      sessions: [
+        {
+          sessionId: "codex-worker-thread",
+          provider: "codex",
+          projectPath: "/tmp/sozoro",
+          resumeCwd: "/tmp/worktrees/ccpocket-ab34508c",
+          firstPrompt: "worker task",
+        },
+      ],
+      hasMore: false,
+    });
+
+    await (bridge as any).handleClientMessage(
+      {
+        type: "resolve_session_link",
+        requestId: "req-worker-link",
+        sessionId: "codex-worker-thread",
+        provider: "codex",
+      },
+      ws,
+    );
+
+    expect(
+      ws.send.mock.calls
+        .map((call: unknown[]) => JSON.parse(call[0] as string))
+        .find((message: any) => message.type === "session_link_resolution"),
+    ).toMatchObject({
+      requestId: "req-worker-link",
+      sourceSessionId: "codex-worker-thread",
+      status: "recent",
+      provider: "codex",
+      recentSession: {
+        sessionId: "codex-worker-thread",
+        projectPath: "/tmp/sozoro",
+        resumeCwd: "/tmp/worktrees/ccpocket-ab34508c",
+        workspace: {
+          kind: "project",
+          projectId: "proj-sozoro",
+          projectName: "sozoro",
+          rootPaths: ["/tmp/sozoro"],
+        },
       },
     });
 
@@ -2533,7 +2931,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
 
     await (bridge as any).handleClientMessage(
-      { type: "input", sessionId: "missing-session", text: "hello" },
+      { type: "input", sessionId: "missing-session", text: "hello", clientMessageId: "missing" },
       ws,
     );
 
@@ -2546,6 +2944,14 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       sessionId: "missing-session",
       message: "No active session. Send 'start' first.",
     });
+
+    expect(ws.send.mock.calls.map(([body]: string[]) => JSON.parse(body))).toContainEqual(
+      expect.objectContaining({
+        type: "input_rejected",
+        sessionId: "missing-session",
+        clientMessageId: "missing",
+      }),
+    );
 
     bridge.close();
   });
@@ -3139,6 +3545,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       "gpt-5.3-codex-spark",
     ]);
     expect(sessionList.codexModels).not.toContain("gpt-5.2-codex");
+    expect(sessionList.codexFallbackEffortModels).toEqual(sessionList.codexModels);
     expect(sessionList.codexModelReasoningEfforts["gpt-5.6-sol"]).toEqual([
       "low",
       "medium",
@@ -3178,6 +3585,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
           model: "gpt-dynamic-fast",
           supportedReasoningEfforts: ["low"],
         },
+        { model: "gpt-without-levels", supportedReasoningEfforts: [] },
       ]),
       stop: vi.fn(),
     };
@@ -3196,8 +3604,11 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     expect(sessionList.codexModels).toEqual([
       "gpt-dynamic-default",
       "gpt-dynamic-fast",
+      "gpt-without-levels",
     ]);
+    expect(sessionList.codexFallbackEffortModels).toEqual(["gpt-without-levels"]);
     expect(sessionList.codexModelReasoningEfforts).toEqual({
+      "gpt-without-levels": expect.arrayContaining(["low", "high"]),
       "gpt-dynamic-default": ["low", "medium", "high"],
       "gpt-dynamic-fast": ["low"],
     });
@@ -3256,6 +3667,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         itemId: "q-limit", clientMessageId: "cm-limit", text: "after reset",
         createdAt: "2026-11-03T01:00:00.000Z", waitingForUsageLimit: true, retryAt,
         images: [{ base64: "private-payload", mimeType: "image/png" }],
+        attachments: [{ base64: "private-pdf", name: "notes.pdf", mimeType: "application/pdf" }],
+        attachmentSummaries: [{ name: "notes.pdf", mimeType: "application/pdf", size: 10 }],
       },
     });
     const snapshot = JSON.parse(ws.send.mock.calls.at(-1)![0]);
@@ -3263,6 +3676,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       type: "conversation_queue", sessionId: "limited-session", limit: 1,
       items: [{ itemId: "q-limit", clientMessageId: "cm-limit", text: "after reset",
         createdAt: "2026-11-03T01:00:00.000Z", waitingForUsageLimit: true,
+        attachmentSummaries: [{ name: "notes.pdf", mimeType: "application/pdf", size: 10 }],
         ...(retryAt ? { retryAt } : {}),
       }],
     });
@@ -3796,6 +4210,126 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       expect(message.totalFiles).toBeUndefined();
       bridge.close();
     } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("handles sync_file_index full, unchanged, delta, and disallowed paths", async () => {
+    const repo = mkdtempSync(resolve(tmpdir(), "ccpocket-file-index-"));
+    const nowSpy = vi.spyOn(Date, "now");
+    let now = 1_000_000;
+    nowSpy.mockImplementation(() => now);
+    const waitForIndexResponse = async (
+      ws: { send: ReturnType<typeof vi.fn> },
+      requestId: string,
+    ) => {
+      for (let i = 0; i < 100; i++) {
+        const match = ws.send.mock.calls
+          .map((call: unknown[]) => JSON.parse(call[0] as string))
+          .find(
+            (sent: { type: string; requestId?: string }) =>
+              sent.type === "file_index_sync" && sent.requestId === requestId,
+          );
+        if (match) return match;
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+      }
+      throw new Error(`Timed out waiting for file_index_sync ${requestId}`);
+    };
+    try {
+      execFileSync("git", ["init"], { cwd: repo });
+      writeFileSync(resolve(repo, "a.ts"), "a\n");
+      writeFileSync(resolve(repo, "b.ts"), "b\n");
+      writeFileSync(resolve(repo, "c.ts"), "c\n");
+      writeFileSync(resolve(repo, "d.ts"), "d\n");
+
+      const bridge = new BridgeWebSocketServer({
+        server: httpServer,
+        allowedDirs: [repo],
+        fileIndexMaxEntries: 20,
+        fileIndexMaxBytes: 4096,
+      });
+      const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+
+      await (bridge as any).handleClientMessage(
+        { type: "sync_file_index", projectPath: repo, requestId: "sync-1" },
+        ws,
+      );
+      const full = await waitForIndexResponse(ws, "sync-1");
+      expect(full).toMatchObject({
+        type: "file_index_sync",
+        projectPath: repo,
+        requestId: "sync-1",
+        mode: "full",
+        files: ["a.ts", "b.ts", "c.ts", "d.ts"],
+        totalFiles: 4,
+        truncated: false,
+      });
+      expect(full.revision).toMatch(/^[0-9a-f]{24}$/);
+
+      await (bridge as any).handleClientMessage(
+        {
+          type: "sync_file_index",
+          projectPath: repo,
+          requestId: "sync-2",
+          knownRevision: full.revision,
+        },
+        ws,
+      );
+      const unchanged = await waitForIndexResponse(ws, "sync-2");
+      expect(unchanged).toMatchObject({
+        type: "file_index_sync",
+        projectPath: repo,
+        requestId: "sync-2",
+        mode: "unchanged",
+        revision: full.revision,
+        totalFiles: 4,
+        truncated: false,
+      });
+
+      now += 2_000;
+      writeFileSync(resolve(repo, "e.ts"), "e\n");
+      await (bridge as any).handleClientMessage(
+        {
+          type: "sync_file_index",
+          projectPath: repo,
+          requestId: "sync-3",
+          knownRevision: full.revision,
+        },
+        ws,
+      );
+      const delta = await waitForIndexResponse(ws, "sync-3");
+      expect(delta).toMatchObject({
+        type: "file_index_sync",
+        projectPath: repo,
+        requestId: "sync-3",
+        mode: "delta",
+        added: ["e.ts"],
+        removed: [],
+        totalFiles: 5,
+        truncated: false,
+      });
+      expect(delta.revision).not.toBe(full.revision);
+
+      await (bridge as any).handleClientMessage(
+        {
+          type: "sync_file_index",
+          projectPath: "/denied",
+          requestId: "sync-denied",
+        },
+        ws,
+      );
+      const denied = await waitForIndexResponse(ws, "sync-denied");
+      expect(denied).toMatchObject({
+        type: "file_index_sync",
+        projectPath: "/denied",
+        requestId: "sync-denied",
+        mode: "full",
+        files: [],
+        error: expect.stringContaining("Project path not allowed"),
+      });
+      bridge.close();
+    } finally {
+      nowSpy.mockRestore();
       rmSync(repo, { recursive: true, force: true });
     }
   });
@@ -5103,6 +5637,30 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       bridge.close();
     });
 
+    it("keeps synthetic result ids stable across overlapping transcript pages", async () => {
+      getSessionHistoryMock.mockResolvedValue([
+        compactedHistory[0],
+        { role: "tool_result", content: "older output" },
+        compactedHistory[1],
+      ]);
+      const bridge = new BridgeWebSocketServer({ server: httpServer });
+      const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+      const sessionId = await resumeClaude(bridge, ws);
+      const read = async (requestId: string, beforeIndex: number) => {
+        ws.send.mockClear();
+        await (bridge as any).handleClientMessage(
+          { type: "get_session_transcript", sessionId, requestId, beforeIndex, limit: 2 },
+          ws,
+        );
+        return sent(ws).find((m) => m.type === "session_transcript").messages;
+      };
+      const tail = await read("first", 3);
+      const older = await read("older", 2);
+      expect(tail[0]).toMatchObject({ role: "tool_result", toolUseId: expect.any(String) });
+      expect(older[1]).toEqual(tail[0]);
+      bridge.close();
+    });
+
     it("converts Codex compaction history into a deduplicable marker", async () => {
       const bridge = new BridgeWebSocketServer({ server: httpServer });
       const marker = await (bridge as any).codexHistoryMessageToServerMessage(
@@ -6256,6 +6814,79 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     bridge.close();
   });
 
+  it("reads the full output of a Codex transcript page and rejects shifted rows", async () => {
+    codexThreadToSessionHistoryMock.mockImplementation((thread: any) => thread.rows);
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+    await (bridge as any).handleClientMessage(
+      { type: "start", projectPath: "/tmp/project-codex", provider: "codex" },
+      ws,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    const created = ws.send.mock.calls
+      .map((c: unknown[]) => JSON.parse(c[0] as string))
+      .find((m: any) => m.type === "system" && m.subtype === "session_created");
+    const session = (bridge as any).sessionManager.get(created.sessionId);
+    session.claudeSessionId = "thr_transcript";
+    session.codexInitialHistoryPending = false;
+    const rows = (output: string, change?: "append" | "shift") => [
+      ...(change === "shift" ? [{ role: "assistant", uuid: "x", content: [] }] : []),
+      { role: "user", uuid: "codex:user-turn:1", content: [{ type: "text", text: "run" }] },
+      {
+        role: "assistant",
+        uuid: "cmd1",
+        content: [{ type: "tool_use", id: "cmd1", name: "Bash", input: { command: "ls" } }],
+      },
+      { role: "tool_result", toolUseId: "cmd1", toolName: "Bash", content: output },
+      { role: "compaction", content: [], compaction: {} },
+      ...(change === "append" ? [{ role: "assistant", content: [{ type: "text", text: "new" }] }] : []),
+    ];
+    let change: "append" | "shift" | undefined;
+    session.process.readThread.mockImplementation(
+      async (_id: string, _turns: boolean, options?: { fullItemIds?: Set<string> }) => ({
+        rows: options?.fullItemIds?.has("cmd1")
+          ? rows("full output", change)
+          : rows("short"),
+      }),
+    );
+    const read = async (requestId: string) => {
+      ws.send.mockClear();
+      await (bridge as any).handleClientMessage(
+        {
+          type: "get_session_transcript",
+          sessionId: created.sessionId,
+          requestId,
+          untilLatestCompaction: true,
+        },
+        ws,
+      );
+      return ws.send.mock.calls.map((c: unknown[]) => JSON.parse(c[0] as string));
+    };
+
+    const page = (await read("t1")).find((m: any) => m.type === "session_transcript");
+    expect(page).toMatchObject({ startIndex: 0, endIndex: 4, total: 4 });
+    expect(page.messages[2]).toMatchObject({ toolUseId: "cmd1", content: "full output" });
+    expect(session.process.readThread).toHaveBeenLastCalledWith(
+      "thr_transcript",
+      true,
+      { fullItemIds: new Set(["cmd1"]) },
+    );
+
+    change = "append";
+    const appended = (await read("t2")).find((m: any) => m.type === "session_transcript");
+    expect(appended).toMatchObject({ startIndex: 0, endIndex: 4, total: 4 });
+    expect(appended.messages[2]).toMatchObject({ content: "full output" });
+
+    change = "shift";
+    expect(await read("t3")).toContainEqual(expect.objectContaining({
+      type: "error",
+      errorCode: "session_transcript_failed",
+      requestId: "t3",
+    }));
+    bridge.close();
+  });
+
   it("serves empty codex history for unmaterialized threads", async () => {
     codexThreadToSessionHistoryMock.mockReturnValue([]);
 
@@ -7288,6 +7919,29 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     bridge.close();
   });
 
+  it("keeps reference images out of Antigravity generation results when paging history", async () => {
+    const imageStore = new ImageStore();
+    const output = { id: "result", url: "/images/result", mimeType: "image/png" };
+    const register = vi.spyOn(imageStore, "registerImages").mockResolvedValue([output]);
+    const bridge = new BridgeWebSocketServer({ server: httpServer, imageStore });
+    try {
+      const prompt = "status: completed\nrevisedPrompt: Use /workspace/input.png";
+      const base = { role: "tool_result", toolName: "ImageGeneration" };
+      const { pastMessages } = await bridge.preparePastHistoryMessages(
+        { provider: "antigravity", projectPath: "/workspace" } as import("./session.js").SessionInfo,
+        [
+          { ...base, toolUseId: "a", content: prompt },
+          { ...base, toolUseId: "b", content: prompt + "\nsavedPath: /workspace/output.png" },
+        ],
+      );
+      expect(register.mock.calls).toEqual([[["/workspace/output.png"], "/workspace"]]);
+      expect(pastMessages[0]).not.toHaveProperty("images");
+      expect(pastMessages[1]).toMatchObject({ images: [output] });
+    } finally {
+      bridge.close();
+    }
+  });
+
   it("keeps codex canonical user image refs in history snapshots", async () => {
     codexThreadToSessionHistoryMock.mockReturnValue([
       {
@@ -7939,6 +8593,137 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     }
   });
 
+  it("checks whether the connected Bridge is local using the loopback proof", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer, platform: "darwin" });
+    const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+    const request = {
+      type: "check_local_bridge",
+      requestId: "check-1",
+      proofPort: 54321,
+      proofToken: "a".repeat(64),
+    };
+    const send = async () => {
+      ws.send.mockClear();
+      await (bridge as any).handleClientMessage(request, ws);
+      await expect.poll(() => ws.send.mock.calls.length).toBe(1);
+      return JSON.parse(ws.send.mock.calls[0][0]);
+    };
+    try {
+      expect(await send()).toEqual({
+        type: "local_bridge_check_result",
+        requestId: "check-1",
+        isLocal: true,
+        platform: "darwin",
+      });
+      expect(verifyFinderSocketProofMock).toHaveBeenCalledWith(54321, request.proofToken);
+
+      verifyFinderSocketProofMock.mockResolvedValue(false);
+      const remoteReply = await send();
+      expect(remoteReply).toEqual({
+        type: "local_bridge_check_result",
+        requestId: "check-1",
+        isLocal: false,
+      });
+      expect(remoteReply).not.toHaveProperty("platform");
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("opens safe local files and rejects remote proofs, disallowed paths, unsafe file types, and missing files", async () => {
+    const projectPath = mkdtempSync(resolve(tmpdir(), "ccpocket-bridge-"));
+    const outside = mkdtempSync(resolve(tmpdir(), "ccpocket-outside-"));
+    writeFileSync(resolve(projectPath, "page.html"), "<h1>ok</h1>");
+    writeFileSync(resolve(projectPath, "run.command"), "#!/bin/sh\necho hi\n");
+    writeFileSync(resolve(projectPath, "script.sh"), "#!/bin/sh\necho hi\n");
+    writeFileSync(resolve(projectPath, "binfile"), "binary", { mode: 0o755 });
+    symlinkSync(resolve(projectPath, "script.sh"), resolve(projectPath, "link-to-sh.html"));
+    writeFileSync(resolve(outside, "secret.html"), "<h1>secret</h1>");
+    symlinkSync(resolve(outside, "secret.html"), resolve(projectPath, "link.html"));
+    const bridge = new BridgeWebSocketServer({ server: httpServer, allowedDirs: [projectPath], platform: "darwin" });
+    const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+    const request = {
+      type: "open_file_local",
+      projectPath,
+      filePath: "page.html",
+      requestId: "open-1",
+      proofPort: 54321,
+      proofToken: "a".repeat(64),
+    };
+    const send = async (patch = {}) => {
+      ws.send.mockClear();
+      await (bridge as any).handleClientMessage({ ...request, ...patch }, ws);
+      await expect.poll(() => ws.send.mock.calls.length).toBe(1);
+      return JSON.parse(ws.send.mock.calls[0][0]);
+    };
+    try {
+      expect(await send()).toEqual({ type: "open_file_result", requestId: "open-1" });
+      expect(openFileExternallyMock).toHaveBeenCalledTimes(1);
+      expect(openFileExternallyMock.mock.calls[0][0]).toMatch(/\/page\.html$/);
+
+      verifyFinderSocketProofMock.mockResolvedValue(false);
+      expect(await send()).toEqual({ type: "open_file_result", requestId: "open-1", errorCode: "not_local_mac" });
+
+      verifyFinderSocketProofMock.mockResolvedValue(true);
+      expect(await send({ filePath: "link.html" })).toEqual({ type: "open_file_result", requestId: "open-1", errorCode: "path_not_allowed" });
+      expect(await send({ filePath: resolve(outside, "secret.html") })).toEqual({ type: "open_file_result", requestId: "open-1", errorCode: "path_not_allowed" });
+
+      for (const unsafe of ["run.command", "script.sh", "binfile", "link-to-sh.html"]) {
+        expect(await send({ filePath: unsafe }), unsafe).toEqual({
+          type: "open_file_result",
+          requestId: "open-1",
+          errorCode: "unsafe_file_type",
+        });
+      }
+
+      expect(await send({ filePath: "missing.html" })).toEqual({
+        type: "open_file_result",
+        requestId: "open-1",
+        errorCode: "open_failed",
+      });
+      expect(openFileExternallyMock).toHaveBeenCalledTimes(1);
+    } finally {
+      bridge.close();
+      rmSync(projectPath, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects open_file_local on non-darwin servers even when proof succeeds", async () => {
+    const projectPath = mkdtempSync(resolve(tmpdir(), "ccpocket-bridge-"));
+    writeFileSync(resolve(projectPath, "page.html"), "<h1>ok</h1>");
+    const bridge = new BridgeWebSocketServer({
+      server: httpServer,
+      allowedDirs: [projectPath],
+      platform: "linux",
+    });
+    const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+    try {
+      verifyFinderSocketProofMock.mockResolvedValue(true);
+      await (bridge as any).handleClientMessage(
+        {
+          type: "open_file_local",
+          projectPath,
+          filePath: "page.html",
+          requestId: "open-linux",
+          proofPort: 54321,
+          proofToken: "a".repeat(64),
+        },
+        ws,
+      );
+      await expect.poll(() => ws.send.mock.calls.length).toBe(1);
+      expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({
+        type: "open_file_result",
+        requestId: "open-linux",
+        errorCode: "not_local_mac",
+      });
+      expect(openFileExternallyMock).not.toHaveBeenCalled();
+    } finally {
+      bridge.close();
+      rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+
   it("returns base64 image data for image file peek", async () => {
     const projectPath = mkdtempSync(resolve(tmpdir(), "ccpocket-bridge-"));
     const pngBase64 =
@@ -8139,6 +8924,58 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       rmSync(projectPath, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["small.jpg", 32, true, "inline"],
+    ["large.jpg", 5 * 1024 * 1024 + 1, true, "url"],
+    ["large-old-app.jpg", 5 * 1024 * 1024 + 1, undefined, "error"],
+    ["large.svg", 5 * 1024 * 1024 + 1, true, "error"],
+  ] as const)(
+    "serves %s for read_file (largeImageUrl: %s) as %s",
+    async (filePath, size, largeImageUrl, expected) => {
+      const projectPath = mkdtempSync(resolve(tmpdir(), "ccpocket-large-image-"));
+      writeFileSync(resolve(projectPath, filePath), Buffer.alloc(size));
+      const mediaStore = new MediaStore();
+      const register = vi.spyOn(mediaStore, "register");
+      const bridge = new BridgeWebSocketServer({
+        server: httpServer,
+        allowedDirs: [projectPath],
+        mediaStore,
+      });
+      const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+
+      try {
+        await (bridge as any).handleClientMessage({
+          type: "read_file", projectPath, filePath, requestId: "image-1",
+          largeImageUrl,
+        }, ws);
+        await expect.poll(() => ws.send.mock.calls.length).toBeGreaterThan(0);
+        const response = JSON.parse(ws.send.mock.calls[0][0]);
+        expect(response).toMatchObject({
+          type: "file_content", filePath, requestId: "image-1",
+          kind: "image", content: "", sizeBytes: size,
+        });
+        if (expected === "inline") {
+          expect(response.base64).toBe(Buffer.alloc(size).toString("base64"));
+          expect(response.mediaUrl).toBeUndefined();
+          expect(register).not.toHaveBeenCalled();
+        } else if (expected === "url") {
+          expect(response.error).toBeUndefined();
+          expect(response.base64).toBeUndefined();
+          expect(response.mimeType).toBe("image/jpeg");
+          expect(response.mediaUrl).toMatch(/^\/api\/media\/[a-f0-9]{48}$/);
+          expect(register).toHaveBeenCalledOnce();
+        } else {
+          expect(response.error).toMatch(/too large/);
+          expect(response.mediaUrl).toBeUndefined();
+          expect(register).not.toHaveBeenCalled();
+        }
+      } finally {
+        bridge.close();
+        rmSync(projectPath, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("rejects GLB preview symlinks outside the allowed directory", async () => {
     const root = mkdtempSync(resolve(tmpdir(), "ccpocket-glb-policy-"));
@@ -8393,16 +9230,16 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("lets read-only dirs be previewed, downloaded, and revealed but not used as projects", async () => {
+  it.skipIf(process.platform === "win32")("toggles external previews, downloads and Finder without expanding projects", async () => {
     const projectPath = mkdtempSync(resolve(tmpdir(), "ccpocket-bridge-"));
     const readOnly = mkdtempSync(resolve(tmpdir(), "ccpocket-readonly-"));
     const outside = mkdtempSync(resolve(tmpdir(), "ccpocket-outside-"));
     const shot = resolve(readOnly, "shot.txt");
     writeFileSync(shot, "shot");
     writeFileSync(resolve(outside, "secret.txt"), "secret");
-    symlinkSync(resolve(outside, "secret.txt"), resolve(readOnly, "link.txt"));
+    symlinkSync(resolve(outside, "secret.txt"), resolve(projectPath, "link.txt"));
     const bridge = new BridgeWebSocketServer({
-      server: httpServer, allowedDirs: [projectPath], readOnlyDirs: [readOnly],
+      server: httpServer, allowedDirs: [projectPath], fileDownloadAllowAllPaths: true,
       mediaStore: new MediaStore(), platform: "darwin",
     });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
@@ -8416,15 +9253,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     try {
       expect(await send({ type: "read_file", projectPath, filePath: shot }))
         .toMatchObject({ type: "file_content", kind: "text", content: "shot" });
-      expect(await send({ type: "read_file", projectPath, filePath: resolve(readOnly, "link.txt") }))
-        .toMatchObject({ type: "file_content", error: "Path not allowed" });
-      expect(await send({ type: "read_file", projectPath, filePath: resolve(outside, "secret.txt") }))
-        .toMatchObject({ type: "file_content", error: "Path not allowed" });
-
       expect(await send({ type: "prepare_file_download", projectPath, filePath: shot, requestId: "ro-1" }))
         .toMatchObject({ type: "file_download_ready", requestId: "ro-1" });
-      expect(await send({ type: "prepare_file_download", projectPath, filePath: resolve(readOnly, "link.txt"), requestId: "ro-2" }))
-        .toMatchObject({ errorCode: "file_download_not_allowed" });
       expect(await send({ type: "prepare_file_download", projectPath: readOnly, filePath: "shot.txt", requestId: "ro-3" }))
         .toMatchObject({ errorCode: "file_download_not_allowed" });
 
@@ -8432,7 +9262,19 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       expect(await send({ type: "reveal_file", projectPath, filePath: shot, requestId: "ro-4", ...proof }))
         .toEqual({ type: "reveal_file_result", requestId: "ro-4" });
       expect(revealInFinderMock).toHaveBeenCalledTimes(revealsBefore + 1);
-      expect(await send({ type: "reveal_file", projectPath, filePath: resolve(readOnly, "link.txt"), requestId: "ro-5", ...proof }))
+
+      expect(await send({ type: "read_file", projectPath, filePath: "/dev/null" }))
+        .toMatchObject({ type: "file_content", error: "Only regular files can be previewed." });
+
+      bridge.fileDownloadAllowAllPaths = false;
+      expect(await send({ type: "read_file", projectPath, filePath: resolve(projectPath, "link.txt") }))
+        .toMatchObject({ type: "file_content", error: "Path not allowed" });
+      expect(await send({ type: "read_file", projectPath, filePath: resolve(outside, "secret.txt") }))
+        .toMatchObject({ type: "file_content", error: "Path not allowed" });
+
+      expect(await send({ type: "prepare_file_download", projectPath, filePath: resolve(projectPath, "link.txt"), requestId: "ro-2" }))
+        .toMatchObject({ errorCode: "file_download_not_allowed" });
+      expect(await send({ type: "reveal_file", projectPath, filePath: resolve(projectPath, "link.txt"), requestId: "ro-5", ...proof }))
         .toMatchObject({ errorCode: "path_not_allowed" });
 
       const listed = await send({ type: "list_files", projectPath: readOnly });
@@ -8458,7 +9300,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     writeFileSync(resolve(readOnly, "shot.png"), png);
     writeFileSync(resolve(outside, "secret.png"), png);
     const bridge = new BridgeWebSocketServer({
-      server: httpServer, allowedDirs: [projectPath], readOnlyDirs: [readOnly],
+      server: httpServer, allowedDirs: [projectPath], fileDownloadAllowAllPaths: true,
       imageStore: new ImageStore(),
     });
     const text = [
@@ -8473,7 +9315,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         { projectPath },
         [{ role: "assistant", uuid: "u1", content: [{ type: "text", text }] }, plain],
       );
-      expect(pastMessages[0].images).toHaveLength(2);
+      expect(pastMessages[0].images).toHaveLength(3);
       expect(pastMessages[0].images[0]).toMatchObject({
         path: resolve(projectPath, "a.png"), alt: "案A", mimeType: "image/png",
       });
@@ -8481,6 +9323,12 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
         path: resolve(readOnly, "shot.png"), alt: "検証",
       });
       expect(pastMessages[1]).toBe(plain);
+      bridge.fileDownloadAllowAllPaths = false;
+      const restricted = await (bridge as any).preparePastHistoryMessages(
+        { projectPath },
+        [{ role: "assistant", uuid: "u2", content: [{ type: "text", text }] }],
+      );
+      expect(restricted.pastMessages[0].images).toHaveLength(1);
     } finally {
       bridge.close();
       for (const dir of [projectPath, readOnly, outside]) {
@@ -8792,6 +9640,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       projectPath: "/tmp/project-codex",
       resumeRequestId: "link-request-codex",
     });
+    expect(createSpy.mock.calls[0]?.[5].approvalPolicy).toBeUndefined();
+    expect(createSpy.mock.calls[0]?.[5].sandboxMode).toBeUndefined();
     expect(createSpy.mock.calls[0]?.[6]).toEqual({
       deferProcessMessages: true,
     });
@@ -9230,6 +10080,7 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     const created = sends.find((m: any) => m.type === "system" && m.subtype === "session_created");
     expect(created).toBeDefined();
     expect(created.provider).toBe("codex");
+    expect(created.claudeSessionId).toBe("codex-thread-with-mapping");
     expect(created.projectPath).toBe(resolve("/tmp/project-main"));
 
     bridge.close();
@@ -10123,6 +10974,88 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     bridge.close();
   });
 
+  it("includes requested project workspace on claude resume before assignSession finishes", async () => {
+    getSessionHistoryMock.mockResolvedValue([]);
+    let finishAssign!: () => void;
+    const assignPromise = new Promise<void>((res) => {
+      finishAssign = res;
+    });
+    const workspaceStore = {
+      getProject: vi.fn(() => ({
+        id: "project-1",
+        name: "App and API",
+        rootPaths: ["/tmp/project-claude", "/tmp/shared"],
+      })),
+      getAssignment: vi.fn(() => undefined),
+      assignSession: vi.fn(() => assignPromise),
+    };
+    const bridge = new BridgeWebSocketServer({
+      server: httpServer,
+      workspaceStore: workspaceStore as any,
+    });
+    const ws = {
+      readyState: OPEN_STATE,
+      send: vi.fn(),
+    } as any;
+
+    await (bridge as any).handleClientMessage(
+      {
+        type: "resume_session",
+        sessionId: "claude-old-1",
+        projectPath: "/tmp/project-claude",
+        projectId: "project-1",
+        workspaceKind: "project",
+        provider: "claude",
+      },
+      ws,
+    );
+    await vi.waitFor(() => {
+      const sent = ws.send.mock.calls.map((call: unknown[]) =>
+        JSON.parse(call[0] as string),
+      );
+      expect(
+        sent.some(
+          (message: any) =>
+            message.type === "system" && message.subtype === "session_created",
+        ),
+      ).toBe(true);
+    });
+
+    const created = ws.send.mock.calls
+      .map((call: unknown[]) => JSON.parse(call[0] as string))
+      .find(
+        (message: any) =>
+          message.type === "system" && message.subtype === "session_created",
+      );
+    expect(created.workspace).toEqual({
+      kind: "project",
+      projectId: "project-1",
+      projectName: "App and API",
+      rootPaths: ["/tmp/project-claude", "/tmp/shared"],
+    });
+
+    ws.send.mockClear();
+    (bridge as any).sendSessionList(ws);
+    const sessionList = ws.send.mock.calls
+      .map((call: unknown[]) => JSON.parse(call[0] as string))
+      .find((message: any) => message.type === "session_list");
+    expect(sessionList.sessions[0].workspace).toEqual({
+      kind: "project",
+      projectId: "project-1",
+      projectName: "App and API",
+      rootPaths: ["/tmp/project-claude", "/tmp/shared"],
+    });
+
+    finishAssign();
+    await assignPromise;
+    await Promise.resolve();
+    expect((bridge as any).pendingSessionWorkspaces.has(created.sessionId)).toBe(
+      false,
+    );
+
+    bridge.close();
+  });
+
   it("maps set_permission_mode plan to collaborationMode for codex session with restart when active", async () => {
     const workspaceStore = {
       getProject: vi.fn(() => ({
@@ -10708,6 +11641,8 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     const sessionId = created.sessionId as string;
     const session = (bridge as any).sessionManager.get(sessionId);
     session.claudeSessionId = "claude-session-1";
+    session.process.permissionMode = "plan";
+    session.process.modeBeforePlan = "acceptEdits";
     (session.process.getPendingPermission as ReturnType<typeof vi.fn>).mockReturnValue({
       toolUseId: "tool-exit-1",
       toolName: "ExitPlanMode",
@@ -10733,9 +11668,12 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     const newSession = (bridge as any).sessionManager.get(sessions[0].id);
     expect(newSession.startOptions).toMatchObject({
       sessionId: "claude-session-1",
-      continueMode: true,
       initialInput: "original plan text",
+      // Leaves plan mode for the mode used before planning.
+      permissionMode: "acceptEdits",
     });
+    // resume and continue together make the CLI load another conversation.
+    expect(newSession.startOptions.continueMode).toBeUndefined();
     const clearContextCreated = broadcastSpy.mock.calls
       .map((call: unknown[]) => call[0] as Record<string, unknown>)
       .find(
@@ -10848,7 +11786,6 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     const newSession = (bridge as any).sessionManager.get(sessions[0].id);
     expect(newSession.startOptions).toMatchObject({
       sessionId: "claude-session-1",
-      continueMode: true,
       model: "opus",
       effort: "xhigh",
       fastMode: true,
@@ -11972,6 +12909,181 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     ).toBe(false);
 
     bridge.close();
+  });
+
+  it("acknowledges a replayed client id without delivering it twice", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const internal = bridge as any;
+    const first = { readyState: OPEN_STATE, send: vi.fn() };
+    const retry = { readyState: OPEN_STATE, send: vi.fn() };
+    const sessionId = internal.sessionManager.create("/tmp/project-a", {}, undefined, undefined, "claude");
+    const session = internal.sessionManager.get(sessionId);
+    const input = { type: "input", sessionId, text: "hello", clientMessageId: "stable", baseSeq: 0 };
+    try {
+      let resume!: () => void;
+      const gate = new Promise<void>((resolve) => { resume = resolve; });
+      internal.sessionManager.hasPendingMessages = vi.fn().mockReturnValueOnce(true);
+      internal.sessionManager.waitForPendingMessages = () => gate;
+      const initial = internal.handleClientMessage(input, first);
+      const repeated = internal.handleClientMessage(input, retry);
+      resume();
+      await Promise.all([initial, repeated]);
+      expect(session.history.filter((m: any) => m.type === "user_input")).toHaveLength(1);
+      expect(session.process.sendInput).toHaveBeenCalledTimes(1);
+      const acceptedSeq = session.historyRevision;
+      internal.sessionManager.appendHistory(sessionId, { type: "user_input", text: "later" });
+      await internal.handleClientMessage(input, retry);
+      const replies = retry.send.mock.calls.map(([body]) => JSON.parse(body));
+      expect(replies.filter((m) => m.type === "input_ack")).toEqual([
+        expect.objectContaining({ acceptedSeq, clientMessageId: "stable", queued: false }),
+        expect.objectContaining({ acceptedSeq, clientMessageId: "stable", queued: false }),
+      ]);
+      expect(replies.filter((m) => m.type === "input_rejected")).toHaveLength(0);
+      expect(session.process.sendInput).toHaveBeenCalledTimes(1);
+      await internal.handleClientMessage(
+        { ...input, baseSeq: undefined, clientMessageId: "another" }, first,
+      );
+      for (let i = 0; i < 110; i++) {
+        internal.sessionManager.appendHistory(sessionId, { type: "tool_result", toolUseId: String(i) });
+      }
+      expect(session.historyEntries.some((e: any) => e.message.clientMessageId === "stable")).toBe(false);
+      retry.send.mockClear();
+      await internal.handleClientMessage({ ...input, baseSeq: undefined }, retry);
+      expect(JSON.parse(retry.send.mock.calls.at(-1)![0])).toMatchObject({
+        type: "input_ack", acceptedSeq, clientMessageId: "stable", queued: false,
+      });
+      expect(session.process.sendInput).toHaveBeenCalledTimes(2);
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it("restores an already queued delivery without exposing the attachment payload", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const internal = bridge as any;
+    const ws = { readyState: OPEN_STATE, send: vi.fn() };
+    const sessionId = internal.sessionManager.create("/tmp/p", {}, undefined, undefined, "codex");
+    const session = internal.sessionManager.get(sessionId);
+    session.process.isWaitingForInput = false;
+    const input = {
+      type: "input", text: "queued", sessionId, clientMessageId: "queued",
+      images: [{ mimeType: "image/png", base64: "AQID" }],
+    };
+    try {
+      await internal.handleClientMessage({
+        type: "client_capabilities", supportedServerMessages: ["conversation_queue"],
+      }, ws);
+      await internal.handleClientMessage(input, ws);
+      const itemId = session.queuedInput.itemId;
+      ws.send.mockClear();
+      await internal.handleClientMessage(input, ws);
+      const replies = ws.send.mock.calls.map(([body]) => JSON.parse(body));
+      expect(replies).toContainEqual(expect.objectContaining({
+        type: "conversation_queue",
+        items: [expect.objectContaining({ itemId, imageCount: 1, clientMessageId: "queued" })],
+      }));
+      expect(replies).toContainEqual(expect.objectContaining({
+        type: "input_ack", clientMessageId: "queued", queued: true,
+      }));
+      expect(JSON.stringify(replies)).not.toContain("AQID");
+      expect(session.queuedInput.itemId).toBe(itemId);
+      session.queuedInput = undefined;
+      ws.send.mockClear();
+      await internal.handleClientMessage(input, ws);
+      expect(session.queuedInput).toBeUndefined();
+      expect(JSON.parse(ws.send.mock.calls.at(-1)![0])).toMatchObject({
+        type: "input_rejected", clientMessageId: "queued",
+      });
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it("checks the Codex input slot after waiting for earlier history", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const internal = bridge as any;
+    const ws = { readyState: OPEN_STATE, send: vi.fn() };
+    const sessionId = internal.sessionManager.create("/tmp/p", {}, undefined, undefined, "codex");
+    const session = internal.sessionManager.get(sessionId);
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    internal.sessionManager.hasPendingMessages = () => true;
+    internal.sessionManager.waitForPendingMessages = () => gate;
+    session.process.sendInput.mockImplementation(() => { session.process.isWaitingForInput = false; });
+    try {
+      const sends = ["one", "two"].map((id) => internal.handleClientMessage(
+        { type: "input", text: id, sessionId, clientMessageId: id }, ws,
+      ));
+      resume();
+      await Promise.all(sends);
+      expect(session.process.sendInput).toHaveBeenCalledTimes(1);
+      expect(session.history).toHaveLength(1);
+      expect(session.history[0].text).toBe("one");
+      expect(session.queuedInput).toMatchObject({ clientMessageId: "two", text: "two" });
+      const replies = ws.send.mock.calls.map(([body]) => JSON.parse(body));
+      expect(replies.filter((m) => m.type === "input_ack")).toEqual([
+        expect.objectContaining({ clientMessageId: "one", queued: false }),
+        expect.objectContaining({ clientMessageId: "two", queued: true }),
+      ]);
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it("does not acknowledge a legacy image as a text-only turn when the file is gone", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const internal = bridge as any;
+    const ws = { readyState: OPEN_STATE, send: vi.fn() };
+    const sessionId = internal.sessionManager.create("/tmp/p", {}, undefined, undefined, "codex");
+    const session = internal.sessionManager.get(sessionId);
+    session.process.sendInputStructured = vi.fn();
+    internal.galleryStore = { getImageAsBase64: vi.fn(async () => null) };
+    try {
+      const input = { type: "input", text: "describe", sessionId, imageId: "photo", clientMessageId: "cm-gallery" };
+      await internal.handleClientMessage(input, ws);
+      expect(session.history).toHaveLength(0);
+      expect(ws.send.mock.calls.map(([body]) => JSON.parse(body))).toContainEqual(
+        expect.objectContaining({ type: "input_rejected", clientMessageId: "cm-gallery" }),
+      );
+      const image = { base64: "AQID", mimeType: "image/png" };
+      internal.galleryStore.getImageAsBase64.mockResolvedValue(image);
+      await internal.handleClientMessage({ ...input, clientMessageId: "cm-retry" }, ws);
+      expect(session.process.sendInputStructured).toHaveBeenCalledWith(
+        "describe", expect.objectContaining({ images: [image] }),
+      );
+      expect(session.history[0]).toMatchObject({ imageCount: 1 });
+    } finally {
+      bridge.close();
+    }
+  });
+
+  it("rejects an input by id when Antigravity stops during replay", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const internal = bridge as any;
+    const ws = { readyState: OPEN_STATE, send: vi.fn() };
+    const sessionId = internal.sessionManager.create("/tmp/p", {}, undefined, undefined, "antigravity");
+    const session = internal.sessionManager.get(sessionId);
+    let running = true;
+    session.process = Object.create(AntigravityProcess.prototype, {
+      isRunning: { get: () => running },
+      isReplaying: { get: () => true },
+      isTurnActive: { get: () => false },
+      waitUntilReady: { value: async () => { running = false; } },
+      stop: { value: vi.fn() },
+    });
+    try {
+      await internal.handleClientMessage(
+        { type: "input", text: "prompt", sessionId, clientMessageId: "stopped" }, ws,
+      );
+      const replies = ws.send.mock.calls.map(([body]) => JSON.parse(body));
+      expect(replies).toContainEqual(expect.objectContaining({
+        type: "input_rejected", sessionId, clientMessageId: "stopped",
+      }));
+      expect(replies.some((m) => m.type === "input_ack")).toBe(false);
+      expect(session.history).toHaveLength(0);
+    } finally {
+      bridge.close();
+    }
   });
 
   it("rejects input for a Claude session whose query has ended", async () => {
@@ -13419,6 +14531,75 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
     bridge.close();
   });
 
+  it("steers waiting session messages via steer_session_messages and reports errors", async () => {
+    const bridge = new BridgeWebSocketServer({ server: httpServer });
+    const manager = (bridge as any).sessionManager;
+    const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+    (bridge as any).wss.clients.add(ws);
+
+    (bridge as any).handleClientMessage(
+      { type: "start", projectPath: "/tmp/project-sm", provider: "claude" },
+      ws,
+    );
+    await Promise.resolve();
+    const created = ws.send.mock.calls
+      .map((c: unknown[]) => JSON.parse(c[0] as string))
+      .find((m: any) => m.type === "system" && m.subtype === "session_created");
+    const sessionId = created.sessionId as string;
+
+    manager.steerSessionMessages = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: "Waiting message not found." })
+      .mockResolvedValueOnce({ ok: false, error: "Session is waiting for approval." });
+
+    ws.send.mockClear();
+    await (bridge as any).handleClientMessage(
+      { type: "steer_session_messages", sessionId, itemId: "m1" },
+      ws,
+    );
+    expect(manager.steerSessionMessages).toHaveBeenCalledWith(sessionId, "m1");
+    expect(
+      ws.send.mock.calls
+        .map((c: unknown[]) => JSON.parse(c[0] as string))
+        .some((m: any) => m.type === "session_list"),
+    ).toBe(true);
+
+    // Asking to steer a missing message reports session_message_not_found.
+    ws.send.mockClear();
+    await (bridge as any).handleClientMessage(
+      { type: "steer_session_messages", sessionId, itemId: "missing" },
+      ws,
+    );
+    expect(
+      ws.send.mock.calls
+        .map((c: unknown[]) => JSON.parse(c[0] as string))
+        .find((m: any) => m.type === "error"),
+    ).toMatchObject({
+      type: "error",
+      sessionId,
+      errorCode: "session_message_not_found",
+    });
+
+    // Other steer failures report session_message_steer_failed.
+    ws.send.mockClear();
+    await (bridge as any).handleClientMessage(
+      { type: "steer_session_messages", sessionId },
+      ws,
+    );
+    expect(
+      ws.send.mock.calls
+        .map((c: unknown[]) => JSON.parse(c[0] as string))
+        .find((m: any) => m.type === "error"),
+    ).toMatchObject({
+      type: "error",
+      sessionId,
+      errorCode: "session_message_steer_failed",
+    });
+
+    bridge.close();
+  });
+
   it("changes Claude model, effort and fast mode mid-session", async () => {
     const bridge = new BridgeWebSocketServer({ server: httpServer });
     const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
@@ -13670,6 +14851,53 @@ describe("BridgeWebSocketServer resume/get_history flow", () => {
       expect(session.process.dispatchInput).toHaveBeenCalledWith("legacy");
       expect(session.process.interrupt).toHaveBeenCalled();
       expect(session.queuedInput).toBeUndefined();
+      bridge.close();
+    });
+  });
+
+  describe("interrupt target", () => {
+    const startClaude = async (bridge: any, ws: any) => {
+      bridge.handleClientMessage(
+        { type: "start", projectPath: "/tmp/interrupt-target", provider: "claude" },
+        ws,
+      );
+      await Promise.resolve();
+      const created = ws.send.mock.calls
+        .map((c: unknown[]) => JSON.parse(c[0] as string))
+        .find((m: any) => m.type === "system" && m.subtype === "session_created");
+      return bridge.sessionManager.get(created.sessionId as string);
+    };
+
+    it("stops only background tasks, even while a turn runs", async () => {
+      const bridge = new BridgeWebSocketServer({ server: httpServer });
+      const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+      const session = await startClaude(bridge, ws);
+      session.status = "running";
+
+      await (bridge as any).handleClientMessage(
+        { type: "interrupt", sessionId: session.id, target: "background_tasks" },
+        ws,
+      );
+
+      expect(session.process.stopBackgroundTasks).toHaveBeenCalledOnce();
+      expect(session.process.interrupt).not.toHaveBeenCalled();
+      expect(session.process.interruptTurn).not.toHaveBeenCalled();
+      bridge.close();
+    });
+
+    it("interrupts only the turn for target turn", async () => {
+      const bridge = new BridgeWebSocketServer({ server: httpServer });
+      const ws = { readyState: OPEN_STATE, send: vi.fn() } as any;
+      const session = await startClaude(bridge, ws);
+
+      await (bridge as any).handleClientMessage(
+        { type: "interrupt", sessionId: session.id, target: "turn" },
+        ws,
+      );
+
+      expect(session.process.interruptTurn).toHaveBeenCalledOnce();
+      expect(session.process.interrupt).not.toHaveBeenCalled();
+      expect(session.process.stopBackgroundTasks).not.toHaveBeenCalled();
       bridge.close();
     });
   });
@@ -14682,6 +15910,122 @@ describe("performance mode delivery", () => {
       internal.send(client, { ...assistant, sessionId: "full" });
       expect(JSON.parse(client.send.mock.calls[2][0])).toEqual({ ...assistant, sessionId: "full" });
     } finally { bridge.close(); server.close(); }
+  });
+
+  it("validates and forwards Antigravity media attachments while rejecting unsupported providers", async () => {
+    const server = createServer();
+    const bridge = new BridgeWebSocketServer({ server });
+    const internal = bridge as any;
+    const ws = { readyState: 1, send: vi.fn() } as any;
+    internal.wss.clients.add(ws);
+    try {
+      // 1. Claude session rejects media attachments without recording history.
+      await internal.handleClientMessage(
+        { type: "start", projectPath: "/tmp/claude-media", provider: "claude" },
+        ws,
+      );
+      const claudeCreated = ws.send.mock.calls
+        .map((c: unknown[]) => JSON.parse(c[0] as string))
+        .find((m: any) => m.type === "system" && m.subtype === "session_created");
+      const claudeSessionId = claudeCreated.sessionId as string;
+      const claudeSession = internal.sessionManager.get(claudeSessionId);
+      const beforeCount = claudeSession.history.length;
+      ws.send.mockClear();
+
+      await internal.handleClientMessage(
+        {
+          type: "input",
+          sessionId: claudeSessionId,
+          text: "read pdf",
+          clientMessageId: "cm-1",
+          attachments: [
+            { base64: Buffer.from("hello").toString("base64"), mimeType: "application/pdf", name: "doc.pdf" },
+          ],
+        },
+        ws,
+      );
+      const claudeReplies = ws.send.mock.calls.map((c: unknown[]) => JSON.parse(c[0] as string));
+      expect(claudeReplies.some((m: any) => m.type === "input_rejected" && m.clientMessageId === "cm-1")).toBe(true);
+      expect(claudeReplies.some((m: any) => m.type === "error" && /Antigravity/.test(m.message))).toBe(true);
+      expect(claudeSession.history.length).toBe(beforeCount);
+
+      // 2. Antigravity session with supportsMediaAttachments forwards attachments and stores summaries (no base64).
+      const sendInput = vi.fn().mockReturnValue(true);
+      let supportsMediaAttachments = true;
+      const fakeProc = Object.create(AntigravityProcess.prototype, {
+        isRunning: { get: () => true, configurable: true },
+        isReplaying: { get: () => false, configurable: true },
+        isTurnActive: { get: () => false, configurable: true },
+        isReady: { get: () => true, configurable: true },
+        supportsMediaAttachments: {
+          get: () => supportsMediaAttachments,
+          configurable: true,
+        },
+        flushPendingOutput: { value: vi.fn(), configurable: true },
+        sendInput: { value: sendInput, configurable: true },
+      });
+      const agySession = {
+        id: "agy-media-1",
+        provider: "antigravity",
+        projectPath: "/tmp/agy-media",
+        process: fakeProc,
+        status: "idle",
+        history: [] as any[],
+        historyEntries: [] as any[],
+        historyRevision: 0,
+        lastActivityAt: new Date(),
+      };
+      internal.sessionManager.sessions.set("agy-media-1", agySession);
+      ws.send.mockClear();
+
+      const payloadBase64 = Buffer.from("%PDF-1.4 sample").toString("base64");
+      await internal.handleClientMessage(
+        {
+          type: "input",
+          sessionId: "agy-media-1",
+          text: "summarize",
+          clientMessageId: "cm-2",
+          attachments: [
+            { base64: payloadBase64, mimeType: "application/pdf", name: "report.pdf" },
+          ],
+        },
+        ws,
+      );
+
+      expect(sendInput).toHaveBeenCalledWith(
+        "summarize",
+        undefined,
+        [{ base64: payloadBase64, mimeType: "application/pdf", name: "report.pdf" }],
+      );
+      const userInput = agySession.history.find((m: any) => m.type === "user_input");
+      expect(userInput?.attachments).toEqual([
+        { name: "report.pdf", mimeType: "application/pdf", size: 15 },
+      ]);
+      expect(JSON.stringify(userInput)).not.toContain(payloadBase64);
+
+      // 3. Antigravity session on older agy (supportsMediaAttachments = false) rejects cleanly.
+      supportsMediaAttachments = false;
+      sendInput.mockClear();
+      ws.send.mockClear();
+      await internal.handleClientMessage(
+        {
+          type: "input",
+          sessionId: "agy-media-1",
+          text: "summarize",
+          clientMessageId: "cm-3",
+          attachments: [
+            { base64: payloadBase64, mimeType: "application/pdf", name: "report.pdf" },
+          ],
+        },
+        ws,
+      );
+      expect(sendInput).not.toHaveBeenCalled();
+      const oldAgyReplies = ws.send.mock.calls.map((c: unknown[]) => JSON.parse(c[0] as string));
+      expect(oldAgyReplies.some((m: any) => m.type === "input_rejected" && /1\.5\.27\+/.test(m.reason))).toBe(true);
+    } finally {
+      bridge.close();
+      server.close();
+    }
   });
 });
 

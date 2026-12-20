@@ -2,7 +2,13 @@ import type {
   AntigravityCatalog,
   AntigravitySettings,
 } from "./antigravity-process.js";
+import type {
+  AntigravityApprovalHistoryView,
+  AntigravityPermissionList,
+  AntigravityPermissionLists,
+} from "./antigravity-permissions.js";
 import type { AssistantImageRef } from "./markdown-images.js";
+import { commandSchema, type BotRequest, type BotResponse } from "./bots/protocol.js";
 import type { CodexRecoveryState } from "./codex-recovery.js";
 import type { GoalNotification } from "./goal-notifications.js";
 import type {
@@ -38,6 +44,7 @@ export type { PerformanceFilter } from "./performance-mode.js";
 // ---- Assistant message content types (used by ServerMessage and session.ts) ----
 
 export interface AssistantTextContent {
+  asyncInput?: Record<string, unknown>;
   type: "text";
   text: string;
 }
@@ -204,6 +211,8 @@ export function isAgentBackgroundTask(task: BackgroundTaskInfo): boolean {
 
 export interface QueuedInputItem {
   clientMessageId?: string;
+  /** Public metadata only. The queued payload stays on the Bridge. */
+  attachmentSummaries?: MediaAttachmentSummary[];
   waitingForUsageLimit?: boolean;
   /** ISO reset time when this input is waiting for a usage limit. */
   retryAt?: string;
@@ -226,7 +235,20 @@ export type RecentProjectFilter = {
   workspaceKind?: "project" | "unassigned";
 };
 
+export interface MediaAttachmentInput {
+  base64: string;
+  mimeType: string;
+  name?: string;
+}
+
+export interface MediaAttachmentSummary {
+  name: string;
+  mimeType: string;
+  size?: number;
+}
+
 export type ClientMessage =
+  | BotRequest
   | {
       type: "client_capabilities";
       appVersion?: string;
@@ -268,6 +290,8 @@ export type ClientMessage =
       modelReasoningEffort?: string;
       serviceTier?: string;
       networkAccessEnabled?: boolean;
+      /** Wire-only consent marker consumed by parseClientMessage. */
+      workspaceNetworkOptIn?: boolean;
       webSearchMode?: string;
       additionalWritableRoots?: string[];
       projectId?: string;
@@ -286,6 +310,8 @@ export type ClientMessage =
       clientMessageId?: string;
       baseSeq?: number;
       images?: Array<{ base64: string; mimeType: string }>;
+      /** Non-image media attachments (PDF, audio, video) for Antigravity 1.5.27+. */
+      attachments?: MediaAttachmentInput[];
       imageId?: string;
       imageBase64?: string;
       mimeType?: string;
@@ -311,6 +337,8 @@ export type ClientMessage =
   | { type: "cancel_queued_input"; sessionId: string; itemId: string }
   /** Drop messages from other sessions that wait for this one (all, or one). */
   | { type: "discard_session_messages"; sessionId: string; itemId?: string }
+  /** Steer (or immediately deliver when idle) waiting messages from other sessions. */
+  | { type: "steer_session_messages"; sessionId: string; itemId?: string }
   | {
       type: "push_register";
       token: string;
@@ -353,6 +381,29 @@ export type ClientMessage =
       /** Models, thinking levels, modes and plan a new Antigravity session gets. */
       type: "get_antigravity_catalog";
       requestId?: string;
+    }
+  | {
+      /** Shared Antigravity permission rules and Bridge approval history. */
+      type: "get_antigravity_permissions";
+      requestId?: string;
+      sessionId?: string;
+    }
+  | {
+      /** Adds or removes a rule in `~/.gemini/config/config.json`. */
+      type: "update_antigravity_permission";
+      requestId?: string;
+      action: "add" | "remove";
+      list: AntigravityPermissionList;
+      rule: string;
+      sessionId?: string;
+    }
+  | {
+      /** Dismisses one or all entries from Bridge approval history. */
+      type: "dismiss_antigravity_approval_history";
+      requestId?: string;
+      id?: string;
+      clearAll?: boolean;
+      sessionId?: string;
     }
   | {
       type: "set_claude_settings";
@@ -447,9 +498,23 @@ export type ClientMessage =
       modifiedAfter?: string;
       modifiedBefore?: string;
       dateField?: "modified" | "created";
+      /** Capability recent_session_origin_v1. Omit for all origins. */
+      sessionOrigin?: "manual" | "worker";
+      originBotId?: string;
       pinnedOnly?: boolean;
       pinnedProjects?: RecentProjectFilter[];
       searchContent?: boolean;
+      /**
+       * Leave out sessions of hidden projects (capability
+       * `hidden_projects_v1`, docs/hidden-projects.md). Ignored for project
+       * scope and `pinnedOnly`.
+       */
+      excludeHiddenProjects?: boolean;
+      /**
+       * Set by the Bridge from the shared `hidden_projects` value when
+       * `excludeHiddenProjects` applies; a value sent by a client is dropped.
+       */
+      hiddenProjectPatterns?: string[];
     }
   | {
       type: "resume_session";
@@ -478,6 +543,8 @@ export type ClientMessage =
       modelReasoningEffort?: string;
       serviceTier?: string;
       networkAccessEnabled?: boolean;
+      /** Wire-only consent marker consumed by parseClientMessage. */
+      workspaceNetworkOptIn?: boolean;
       webSearchMode?: string;
       additionalWritableRoots?: string[];
       projectId?: string;
@@ -502,6 +569,20 @@ export type ClientMessage =
       proofToken: string;
     }
   | {
+      type: "check_local_bridge";
+      requestId: string;
+      proofPort: number;
+      proofToken: string;
+    }
+  | {
+      type: "open_file_local";
+      projectPath: string;
+      filePath: string;
+      requestId: string;
+      proofPort: number;
+      proofToken: string;
+    }
+  | {
       type: "reveal_file";
       projectPath: string;
       filePath: string;
@@ -515,6 +596,12 @@ export type ClientMessage =
       filePath: string;
       maxLines?: number;
       requestId?: string;
+      /**
+       * Set by apps that can load an image from `mediaUrl`: an image over the
+       * inline base64 limit is served over HTTP instead of being rejected.
+       * Older Bridges ignore it and keep returning the size error.
+       */
+      largeImageUrl?: boolean;
     }
   | {
       type: "read_model_file";
@@ -578,6 +665,12 @@ export type ClientMessage =
   | { type: "cancel_file_upload"; uploadToken: string }
   | { type: "list_files"; projectPath: string; requestId?: string }
   | {
+      type: "sync_file_index";
+      projectPath: string;
+      requestId?: string;
+      knownRevision?: string;
+    }
+  | {
       type: "list_directory";
       path: string;
       requestId?: string;
@@ -606,6 +699,12 @@ export type ClientMessage =
        * Bridges ignore the field and perform a plain interrupt.
        */
       retract?: boolean;
+      /**
+       * What Stop is aimed at. "turn" never stops Claude background tasks;
+       * "background_tasks" stops them even while a turn runs. Absent: the
+       * Bridge decides from the turn state (old apps).
+       */
+      target?: "turn" | "background_tasks";
     }
   | {
       /** Rewind to just before a user message and resend it edited. */
@@ -1014,6 +1113,7 @@ export type ContextCompactionMessage = {
 };
 
 export type ServerMessage =
+  | BotResponse
   | {
       type: "system";
       subtype: string;
@@ -1135,6 +1235,8 @@ export type ServerMessage =
        * GalleryStore entries. Stripped before sending to clients.
        */
       skipGallery?: boolean;
+      /** Internal allowlist for a log replay. Never scan its output for paths. */
+      replayImagePaths?: string[];
     }
   | {
       type: "result";
@@ -1250,6 +1352,7 @@ export type ServerMessage =
       claudeModelEfforts: Record<string, string[]>;
       codexModels: string[];
       codexModelReasoningEfforts: Record<string, string[]>;
+      codexFallbackEffortModels?: string[];
       codexModelServiceTiers: Record<string, string[]>;
       codexModelServiceTierMetadata: Record<string, unknown>;
       codexProfiles: string[];
@@ -1339,6 +1442,21 @@ export type ServerMessage =
       errorCode?: "not_local_mac" | "path_not_allowed" | "reveal_failed";
     }
   | {
+      type: "local_bridge_check_result";
+      requestId: string;
+      isLocal: boolean;
+      platform?: string;
+    }
+  | {
+      type: "open_file_result";
+      requestId: string;
+      errorCode?:
+        | "not_local_mac"
+        | "path_not_allowed"
+        | "unsafe_file_type"
+        | "open_failed";
+    }
+  | {
       type: "file_content";
       projectPath?: string;
       requestId?: string;
@@ -1399,6 +1517,19 @@ export type ServerMessage =
       files: string[];
       ignored?: boolean[];
       modifiedAt?: Record<string, number>;
+      totalFiles?: number;
+      truncated?: boolean;
+      error?: string;
+    }
+  | {
+      type: "file_index_sync";
+      projectPath?: string;
+      requestId?: string;
+      mode: "full" | "delta" | "unchanged";
+      revision?: string;
+      files?: string[];
+      added?: string[];
+      removed?: string[];
       totalFiles?: number;
       truncated?: boolean;
       error?: string;
@@ -1539,6 +1670,8 @@ export type ServerMessage =
       imageCount?: number;
       timestamp?: string;
       images?: ImageRef[];
+      /** Metadata for non-image media attachments (PDF, audio, video). */
+      attachments?: MediaAttachmentSummary[];
     }
   | { type: "window_list"; windows: WindowInfo[] }
   | {
@@ -1588,6 +1721,14 @@ export type ServerMessage =
       type: "antigravity_catalog";
       requestId?: string;
       catalog?: AntigravityCatalog;
+      error?: string;
+    }
+  | {
+      type: "antigravity_permissions";
+      requestId?: string;
+      configPath?: string;
+      permissions?: AntigravityPermissionLists;
+      history?: AntigravityApprovalHistoryView[];
       error?: string;
     }
   | { type: "message_images_result"; messageUuid: string; images: ImageRef[] }
@@ -2052,6 +2193,7 @@ function hasValidSessionOptions(msg: Record<string, unknown>): boolean {
     isOptionalNonEmptyString(msg.modelReasoningEffort) &&
     isOptionalNonEmptyString(msg.serviceTier) &&
     isOptionalBoolean(msg.networkAccessEnabled) &&
+    isOptionalBoolean(msg.workspaceNetworkOptIn) &&
     isOptionalEnum(msg.permissionMode, PERMISSION_MODES) &&
     isOptionalEnum(msg.executionMode, EXECUTION_MODES) &&
     isOptionalEnum(msg.approvalPolicy, APPROVAL_POLICIES) &&
@@ -2163,6 +2305,7 @@ function isValidRecentPinnedSessions(value: unknown): boolean {
 const GALLERY_MAX_PROJECT_PATH_LENGTH = 4096;
 const GALLERY_MAX_SESSION_ID_LENGTH = 512;
 const GALLERY_MAX_REQUEST_ID_LENGTH = 128;
+const FILE_INDEX_MAX_REVISION_LENGTH = 128;
 
 export function parseClientMessage(data: string): ClientMessage | null {
   try {
@@ -2314,6 +2457,18 @@ export function parseClientMessage(data: string): ClientMessage | null {
               return null;
           }
         }
+        // Validate media attachments array if provided (PDF / audio / video)
+        if (msg.attachments !== undefined) {
+          if (!Array.isArray(msg.attachments)) return null;
+          for (const att of msg.attachments) {
+            if (
+              typeof att?.base64 !== "string" ||
+              typeof att?.mimeType !== "string" ||
+              (att.name !== undefined && typeof att.name !== "string")
+            )
+              return null;
+          }
+        }
         if (msg.skills !== undefined) {
           if (!Array.isArray(msg.skills)) return null;
           for (const skill of msg.skills) {
@@ -2380,6 +2535,7 @@ export function parseClientMessage(data: string): ClientMessage | null {
           return null;
         break;
       case "discard_session_messages":
+      case "steer_session_messages":
         if (
           typeof msg.sessionId !== "string" ||
           (msg.itemId !== undefined && typeof msg.itemId !== "string")
@@ -2445,6 +2601,31 @@ export function parseClientMessage(data: string): ClientMessage | null {
         break;
       case "get_antigravity_catalog":
         if (msg.requestId !== undefined && typeof msg.requestId !== "string")
+          return null;
+        break;
+      case "get_antigravity_permissions":
+        if (msg.requestId !== undefined && typeof msg.requestId !== "string")
+          return null;
+        if (msg.sessionId !== undefined && typeof msg.sessionId !== "string")
+          return null;
+        break;
+      case "update_antigravity_permission":
+        if (msg.requestId !== undefined && typeof msg.requestId !== "string")
+          return null;
+        if (msg.action !== "add" && msg.action !== "remove") return null;
+        if (msg.list !== "allow" && msg.list !== "ask" && msg.list !== "deny")
+          return null;
+        if (typeof msg.rule !== "string" || msg.rule.trim() === "") return null;
+        if (msg.sessionId !== undefined && typeof msg.sessionId !== "string")
+          return null;
+        break;
+      case "dismiss_antigravity_approval_history":
+        if (msg.requestId !== undefined && typeof msg.requestId !== "string")
+          return null;
+        if (!isOptionalNonEmptyString(msg.id)) return null;
+        if (!isOptionalBoolean(msg.clearAll)) return null;
+        if (msg.id === undefined && msg.clearAll !== true) return null;
+        if (msg.sessionId !== undefined && typeof msg.sessionId !== "string")
           return null;
         break;
       case "set_claude_settings":
@@ -2655,6 +2836,9 @@ export function parseClientMessage(data: string): ClientMessage | null {
           msg.dateField !== "created"
         )
           return null;
+        if (msg.sessionOrigin !== undefined && msg.sessionOrigin !== "manual" && msg.sessionOrigin !== "worker") return null;
+        if (msg.originBotId !== undefined && (msg.sessionOrigin !== "worker" ||
+            typeof msg.originBotId !== "string" || !msg.originBotId.trim() || msg.originBotId.length > 128)) return null;
         if (
           msg.pinnedOnly !== undefined &&
           typeof msg.pinnedOnly !== "boolean"
@@ -2663,6 +2847,11 @@ export function parseClientMessage(data: string): ClientMessage | null {
         if (
           msg.searchContent !== undefined &&
           typeof msg.searchContent !== "boolean"
+        )
+          return null;
+        if (
+          msg.excludeHiddenProjects !== undefined &&
+          typeof msg.excludeHiddenProjects !== "boolean"
         )
           return null;
         break;
@@ -2725,7 +2914,19 @@ export function parseClientMessage(data: string): ClientMessage | null {
         )
           return null;
         break;
+      case "check_local_bridge":
+        if (
+          !hasOnlyKeys(["type", "requestId", "proofPort", "proofToken"]) ||
+          typeof msg.requestId !== "string" ||
+          msg.requestId.trim().length === 0 ||
+          msg.requestId.length > 4096 ||
+          msg.requestId.includes("\0") ||
+          typeof msg.proofPort !== "number" || !Number.isInteger(msg.proofPort) || msg.proofPort < 1024 || msg.proofPort > 65535 ||
+          typeof msg.proofToken !== "string" || !/^[a-f0-9]{64}$/.test(msg.proofToken)
+        ) return null;
+        break;
       case "reveal_file_local":
+      case "open_file_local":
         if (
           !hasOnlyKeys(["type", "projectPath", "filePath", "requestId", "proofPort", "proofToken"]) ||
           ![msg.projectPath, msg.filePath, msg.requestId].every(
@@ -2752,6 +2953,11 @@ export function parseClientMessage(data: string): ClientMessage | null {
       case "read_model_file":
         if (typeof msg.projectPath !== "string") return null;
         if (typeof msg.filePath !== "string") return null;
+        if (
+          msg.type === "read_file" &&
+          msg.largeImageUrl !== undefined &&
+          typeof msg.largeImageUrl !== "boolean"
+        ) return null;
         break;
       case "read_file_for_edit":
         if (
@@ -2860,6 +3066,19 @@ export function parseClientMessage(data: string): ClientMessage | null {
       case "list_files":
         if (typeof msg.projectPath !== "string") return null;
         break;
+      case "sync_file_index":
+        if (
+          !hasOnlyKeys(["type", "projectPath", "requestId", "knownRevision"]) ||
+          typeof msg.projectPath !== "string" ||
+          msg.projectPath.trim().length === 0 ||
+          !isOptionalNonEmptyString(msg.requestId) ||
+          (msg.knownRevision !== undefined &&
+            (typeof msg.knownRevision !== "string" ||
+              msg.knownRevision.trim().length === 0 ||
+              msg.knownRevision.length > FILE_INDEX_MAX_REVISION_LENGTH))
+        )
+          return null;
+        break;
       case "list_directory":
         if (msg.includeFiles !== undefined && typeof msg.includeFiles !== "boolean") return null;
         if (!hasOnlyKeys(["type", "path", "requestId", "includeHidden", "includeFiles"]))
@@ -2896,6 +3115,12 @@ export function parseClientMessage(data: string): ClientMessage | null {
       case "interrupt":
         if (msg.retract !== undefined && typeof msg.retract !== "boolean")
           return null;
+        if (
+          msg.target !== undefined &&
+          msg.target !== "turn" &&
+          msg.target !== "background_tasks"
+        )
+          return null;
         break;
       case "edit_message":
         if (typeof msg.sessionId !== "string") return null;
@@ -2909,6 +3134,12 @@ export function parseClientMessage(data: string): ClientMessage | null {
       case "remove_project_history":
         if (typeof msg.projectPath !== "string") return null;
         break;
+      case "bot_request": {
+        if (!hasOnlyKeys(["type", "requestId", "command"]) || !isNonEmptyString(msg.requestId)) return null;
+        const command = commandSchema.safeParse(msg.command);
+        if (!command.success) return null;
+        return { type: "bot_request", requestId: msg.requestId, command: command.data };
+      }
       case "list_projects":
         if (msg.requestId !== undefined && typeof msg.requestId !== "string")
           return null;
@@ -3471,6 +3702,14 @@ export function parseClientMessage(data: string): ClientMessage | null {
         return null;
     }
 
+    // Older clients always sent true by default. Never convert that into
+    // a new workspace network grant on upgrade.
+    if (msg.type === "start" || msg.type === "resume_session") {
+      if (msg.networkAccessEnabled === true && msg.workspaceNetworkOptIn !== true) {
+        delete msg.networkAccessEnabled;
+      }
+      delete msg.workspaceNetworkOptIn;
+    }
     return msg as unknown as ClientMessage;
   } catch {
     return null;
