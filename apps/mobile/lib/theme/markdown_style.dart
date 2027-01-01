@@ -76,12 +76,20 @@ Future<void> handleMarkdownLink(String text, String? href, String title) async {
 
 /// Opens a markdown URI and reports whether the platform accepted it.
 Future<bool> launchMarkdownUri(Uri uri) async {
+  if (await _tryLaunchMarkdownUri(uri, LaunchMode.externalApplication)) {
+    return true;
+  }
+  if ((uri.scheme == 'https' || uri.scheme == 'http') &&
+      await _tryLaunchMarkdownUri(uri, LaunchMode.inAppBrowserView)) {
+    return true;
+  }
+  logger.warning('Failed to open URL: $uri');
+  return false;
+}
+
+Future<bool> _tryLaunchMarkdownUri(Uri uri, LaunchMode mode) async {
   try {
-    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!launched) {
-      logger.warning('Failed to open URL: $uri');
-    }
-    return launched;
+    return await launchUrl(uri, mode: mode);
   } catch (error, stackTrace) {
     logger.error('Failed to open URL: $uri', error, stackTrace);
     return false;

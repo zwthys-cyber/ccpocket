@@ -56,6 +56,16 @@ MarkdownLinkTarget classifyMarkdownLink(
     return MarkdownLinkTarget.file(_fileUriPath(uri));
   }
 
+  if (uri.scheme == 'sandbox') {
+    final path = Uri.decodeComponent(uri.path);
+    if (!uri.hasAuthority &&
+        path.startsWith('/mnt/data/') &&
+        !path.split('/').contains('..')) {
+      return MarkdownLinkTarget.file(path);
+    }
+    return MarkdownLinkTarget.unsupported(raw);
+  }
+
   if (uri.hasScheme) return MarkdownLinkTarget.external(uri);
 
   if (uri.hasAuthority) {

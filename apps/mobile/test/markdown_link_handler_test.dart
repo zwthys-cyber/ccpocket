@@ -53,6 +53,19 @@ void main() {
       expect(relative.value, 'docs/My report.md');
     });
 
+    test('rejects sandbox links outside the artifact directory', () {
+      for (final href in [
+        'sandbox:/etc/passwd',
+        'sandbox://remote/mnt/data/report.txt',
+        'sandbox:/mnt/data/..%2F..%2Fetc/passwd',
+      ]) {
+        expect(
+          classifyMarkdownLink(href).kind,
+          MarkdownLinkTargetKind.unsupported,
+        );
+      }
+    });
+
     test('uses the project file list for simple file names', () {
       final target = classifyMarkdownLink(
         'README.md',
@@ -93,6 +106,50 @@ void main() {
     await tester.pump();
 
     expect(openedPath, path);
+  });
+
+  testWidgets('sandbox download opens the decoded path in File Peek', (
+    tester,
+  ) async {
+    String? openedPath;
+
+    await tester.pumpWidget(
+      _wrap(
+        AssistantBubble(
+          message: _messageWithText(
+            '[下载清单](sandbox:/mnt/data/Surge%20modules.txt)',
+          ),
+          onFileTap: (path) => openedPath = path,
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('下载清单'));
+    await tester.pump();
+
+    expect(openedPath, '/mnt/data/Surge modules.txt');
+  });
+
+  testWidgets('GitHub link falls back to the in-app browser', (tester) async {
+    final originalLauncher = UrlLauncherPlatform.instance;
+    final launcher = _FakeUrlLauncher(openInApp: true);
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = originalLauncher);
+    const url = 'https://github.com/Reukix/ukix/tree/main/Script';
+
+    await tester.pumpWidget(
+      _wrap(AssistantBubble(message: _messageWithText('[Script/]($url)'))),
+    );
+
+    await tester.tap(find.text('Script/'));
+    await tester.pumpAndSettle();
+
+    expect(launcher.lastUrl, url);
+    expect(launcher.modes, [
+      PreferredLaunchMode.externalApplication,
+      PreferredLaunchMode.inAppBrowserView,
+    ]);
+    expect(find.text('Could not open this link.'), findsNothing);
   });
 
   testWidgets('unsupported link shows a copyable error', (tester) async {
@@ -181,6 +238,10 @@ Widget _wrap(Widget child, {List<String> files = const []}) {
 }
 
 class _FakeUrlLauncher extends UrlLauncherPlatform {
+  _FakeUrlLauncher({this.openInApp = false});
+
+  final bool openInApp;
+  final modes = <PreferredLaunchMode>[];
   String? lastUrl;
 
   @override
@@ -189,6 +250,7 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
   @override
   Future<bool> launchUrl(String url, LaunchOptions options) async {
     lastUrl = url;
-    return false;
+    modes.add(options.mode);
+    return openInApp && options.mode == PreferredLaunchMode.inAppBrowserView;
   }
 }
