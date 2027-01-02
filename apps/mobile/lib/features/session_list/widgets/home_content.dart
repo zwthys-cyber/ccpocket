@@ -1,4 +1,5 @@
 import 'package:auto_route/auto_route.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
@@ -633,7 +634,10 @@ class HomeContentState extends State<HomeContent> {
       currentProjectNames: currentProjectNames,
     ).where((group) => group.sessions.isNotEmpty).toList();
     final liveSessions = prioritizePinned(
-      widget.sessions,
+      widget.sessions.sortedByCompare(
+        (session) => session.lastActivityAt,
+        (a, b) => b.compareTo(a),
+      ),
       isPinned: (session) {
         final key = runningSessionPinKey(session);
         return key != null && widget.pinnedSessionKeys.contains(key);
