@@ -115,6 +115,13 @@ class _RunningSessionCardState extends State<RunningSessionCard> {
       SessionPrimaryStatus.ready =>
         isReadyUnseen ? appColors.statusOnline : appColors.statusIdle,
     };
+    final isWorking = visualStatus.primary == SessionPrimaryStatus.working;
+    final badgeColor = isWorking
+        ? switch (theme.brightness) {
+            Brightness.light => const Color(0xFF1746A2),
+            Brightness.dark => const Color(0xFF8AB4FF),
+          }
+        : statusColor;
     final statusLabel = switch (visualStatus.primary) {
       SessionPrimaryStatus.working => l.statusWorking,
       SessionPrimaryStatus.needsYou => l.statusNeedsYou,
@@ -181,14 +188,16 @@ class _RunningSessionCardState extends State<RunningSessionCard> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.10),
+                          color: badgeColor.withValues(
+                            alpha: isWorking ? 0.16 : 0.10,
+                          ),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _StatusDot(
-                              color: statusColor,
+                              color: badgeColor,
                               animate:
                                   visualStatus.animate &&
                                   !MediaQuery.disableAnimationsOf(context),
@@ -203,7 +212,7 @@ class _RunningSessionCardState extends State<RunningSessionCard> {
                                 statusLabel,
                                 style: theme.textTheme.labelMedium?.copyWith(
                                   fontWeight: FontWeight.w600,
-                                  color: statusColor,
+                                  color: badgeColor,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -216,7 +225,7 @@ class _RunningSessionCardState extends State<RunningSessionCard> {
                                   visualStatus.detail!,
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: statusColor.withValues(alpha: 0.82),
+                                    color: badgeColor.withValues(alpha: 0.82),
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
